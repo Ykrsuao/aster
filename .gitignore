@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+Cargo.lock.bak
+.DS_Store
+# 真机截图验证的中间产物(置顶截图→裁切→放大),每次视觉验收都会重写
+.shot*.png
+_shot*.png
+.crop.png

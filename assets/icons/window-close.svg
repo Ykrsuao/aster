@@ -1,0 +1,15 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="11"
+  height="11"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <!-- 窗口控制一族(抗锯齿软线):斜叉,渲染参数对齐邻居图标(24 网格 · 描边 2 · 圆端圆角)。
+       2026-07-15 叉墨迹放大到 16 格(4..20),与 maximize 方框(17 格)视觉外框同大,消除偏小。 -->
+  <path d="M4 4l16 16M20 4L4 20" />
+</svg>

@@ -1,0 +1,7 @@
+<!-- clock 的指针层:与 clock-dial.svg 叠放合成一枚完整钟表,单独旋转做「走一圈」。
+     只保留时针(长针),分针画在表盘层不参与旋转——悬停时只有时针顺时针转一圈。
+     时针从 viewBox 正中 (12,12) 起笔指向 12 点——Transformation::rotate 绕元素
+     中心转(gpui svg.rs into_matrix:translate(center)→rotate→translate(-center)),
+     支点必须落在正中,否则整根针会绕着圆心画圈而不是自转。
+     形状与 Lucide clock 原版一致,描边 1.5 跟 clock-dial/folder 一族对齐。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12V6"/></svg>

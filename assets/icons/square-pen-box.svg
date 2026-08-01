@@ -1,0 +1,5 @@
+<!-- square-pen 的方框层:永远静止,直边的像素实度不受动效影响
+     (与 clock-dial.svg 同一套路,见 CLAUDE.md 小尺寸图标准则)。
+     网格/描边与定稿的 square-pen 一致:viewBox 0 0 24 24 不内缩、stroke-width 1.67
+     ——方形按 Lucide 规范占 18 单位做光学补偿,线宽同比例补 1.5 × 20/18。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.67" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/></svg>

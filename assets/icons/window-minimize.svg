@@ -1,0 +1,15 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="11"
+  height="11"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <!-- 窗口控制一族(2026-07-15 改抗锯齿软线):形状不变,渲染参数对齐邻居图标
+       (24 网格 · 描边 2 · 圆端圆角),与侧栏/底栏图标同一抗锯齿路径,消除实心线显深。 -->
+  <path d="M2.2 12h19.6" />
+</svg>

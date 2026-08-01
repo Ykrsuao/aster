@@ -1,0 +1,21 @@
+[package]
+name = "rivus"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# gpui / gpui_platform 必须钉到 gpui-component 期望的同一 rev,否则两个 gpui 源冲突。
+# rev 来自 gpui-component 根 Cargo.toml 的 [workspace.dependencies]。
+gpui = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe", features = ["font-kit"] }
+# gpui-component 跟随 main;Cargo.lock 锁定具体 commit。包名用连字符。
+gpui-component = { git = "https://github.com/longbridge/gpui-component" }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component" }
+rust-embed = "8"
+anyhow = "1"
+
+# Local visual patch: gpui-component exposes no caret-width setting, so keep
+# the input caret at 1px without relying on edits in Cargo's git cache.
+[patch."https://github.com/longbridge/gpui-component"]
+gpui-component = { path = "vendor/gpui-component/crates/ui" }
+gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
