@@ -73,6 +73,7 @@ mod tests {
         "icons/clock-dial.svg",
         "icons/clock-hands.svg",
         "icons/shapes.svg",
+        "icons/shapes-tri.svg",
     ];
 
     #[test]

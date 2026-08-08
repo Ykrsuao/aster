@@ -1,13 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
+use crate::reveal::{RevealPhase, RevealState, ANIMATION_DURATION, HIDE_DELAY};
 use crate::theme;
 
-/// 露出/盖回动画时长(秒):渲染动画与 size_now 推算共用,保证反向续走的
-/// 起点对准屏上实际尺寸(与三栏 reveal 同式)。
-const ANIM_SECS: f32 = 0.15;
 /// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围 [MIN_W, MAX_W]。
 const PANEL_W: f32 = 280.;
 /// 拖拽宽度上下限。
@@ -17,6 +15,8 @@ const MAX_W: f32 = 480.;
 const HANDLE_W: f32 = 8.;
 /// 「落笔」动效的位移峰值(像素):13px 图标上约 9%,看得见又不越出图标盒。
 const DIP_PX: f32 = 1.2;
+/// 技能三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
+const LIFT_PX: f32 = 1.4;
 /// 换枚式动效(folder 开盖)的保持时长(毫秒)。硬切没有中间帧,要比 Dip 停久一点
 /// 才读得出「掀了一下盖」;取 Spin 同值,三行的节奏落在同一档。
 const SWAP_MS: u64 = 700;
@@ -28,14 +28,6 @@ impl Render for PanelResizeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         Empty
     }
-}
-
-/// 展开状态:隐藏 / 展开 / 收回动画中(盖回动画播完后转 Hidden 卸载)。
-#[derive(PartialEq)]
-enum Reveal {
-    Hidden,
-    Open,
-    Closing,
 }
 
 /// 模式选择:Cowork(协作) / Code(编码)。
@@ -96,6 +88,8 @@ enum Motion {
     Spin,
     /// 沿笔轴 45° 落下再抬回:square-pen 的笔,半波正弦,终点回原位。
     Dip,
+    /// 垂直上浮再落回:技能图标只移动上方三角形。
+    Lift,
 }
 
 impl Motion {
@@ -104,6 +98,7 @@ impl Motion {
         match self {
             Self::Spin => 700,
             Self::Dip => 380,
+            Self::Lift => 460,
         }
     }
 
@@ -116,16 +111,17 @@ impl Motion {
                 let t = (delta * std::f32::consts::PI).sin() * DIP_PX;
                 Transformation::translate(point(px(-t), px(t)))
             }
+            Self::Lift => {
+                let t = (delta * std::f32::consts::PI).sin() * LIFT_PX;
+                Transformation::translate(point(px(0.), px(-t)))
+            }
         }
     }
 }
 
-/// 入口行图标的三种形态。带动效的两种一律只在 hover 时发生(见 panel_entry_row)。
+/// 入口行图标的两种形态,一律只在 hover 时发生(见 panel_entry_row)。
 #[derive(Clone, Copy)]
 enum RowIcon {
-    /// 单枚直出,无动效。图形拆不出合适的动层、或本行就不想要动效时用。
-    /// 这一行因此没有「可点提示」,只靠行的悬停底色示意可点(见 panel_entry_row)。
-    Static { path: &'static str },
     /// 悬停时换另一枚(folder → folder-open 的开盖),保持 [`SWAP_MS`] 后自动换回。
     /// 闭合的 folder 拆不出动层——唯一的非轴对齐段是折角那一小截斜线,动它会把轮廓
     /// 撕开,所以这一行做不成 Layered 的位移动效,改走换枚。两枚同为 Lucide 24 网格、
@@ -156,13 +152,7 @@ enum RowIcon {
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
 /// 内容:顶部模式切换器(Cowork/Code)+ 空列表区(暂无后端,不放假数据)。
 pub struct SidebarPanel {
-    state: Reveal,
-    /// 每次状态切换自增:动画按新段参数重放 + 收回定时器防串台。
-    epoch: usize,
-    /// 本段动画的起点宽度:中途反向时从当前宽度续走,不从端点重放闪跳。
-    anim_from: f32,
-    /// 本段动画的开始时刻,配合缓动式推算当前宽度。
-    anim_started: Instant,
+    reveal: RevealState,
     /// 展开宽度:右缘拖拽实时改写,收回后再展开保持用户拖出的值。
     width: f32,
     /// 拖拽起点(鼠标 x + 起始宽度):on_drag 开始时记录,drag move 据此算新宽。
@@ -185,10 +175,7 @@ pub struct SidebarPanel {
 impl SidebarPanel {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
-            state: Reveal::Open,
-            epoch: 0,
-            anim_from: 0.,
-            anim_started: Instant::now(),
+            reveal: RevealState::open(),
             width: PANEL_W,
             drag_origin: None,
             mode: Mode::Cowork,
@@ -201,35 +188,20 @@ impl SidebarPanel {
 
     /// 是否处于展开态(供底栏图标点亮 active 用)。
     pub fn is_open(&self) -> bool {
-        self.state == Reveal::Open
-    }
-
-    /// 当前屏上宽度:按本段动画的起点、目标与已播时长推算(与渲染动画同式)。
-    fn size_now(&self) -> f32 {
-        let target = if self.state == Reveal::Open {
-            self.width
-        } else {
-            0.
-        };
-        let t = (self.anim_started.elapsed().as_secs_f32() / ANIM_SECS).min(1.);
-        let eased = 1. - (1. - t).powi(5); // 与 ease_out_quint 同式
-        self.anim_from + (target - self.anim_from) * eased
+        self.reveal.is_open()
     }
 
     /// 点击开关:开则收、收则开(从当前屏上尺寸续走,不闪跳)。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        match self.state {
-            Reveal::Open => self.collapse(cx),
-            _ => self.expand(cx),
+        if self.reveal.is_open() {
+            self.collapse(cx);
+        } else {
+            self.expand(cx);
         }
     }
 
     fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.state != Reveal::Open {
-            self.anim_from = self.size_now();
-            self.anim_started = Instant::now();
-            self.state = Reveal::Open;
-            self.epoch += 1;
+        if self.reveal.expand(self.width) {
             // 外层 reveal 的 epoch 变了,滑块动画状态随祖先 id 重置、会重放一遍:
             // 把起点对齐到当前模式的位置,from==to 动画自然静止,重开面板不闪滑
             self.slider_from = if self.mode == Mode::Cowork { 0. } else { 1. };
@@ -238,23 +210,14 @@ impl SidebarPanel {
     }
 
     fn collapse(&mut self, cx: &mut Context<Self>) {
-        if self.state != Reveal::Open {
+        let Some(epoch) = self.reveal.collapse(self.width) else {
             return;
-        }
-        self.anim_from = self.size_now();
-        self.anim_started = Instant::now();
-        self.state = Reveal::Closing;
-        self.epoch += 1;
+        };
         cx.notify();
-        // 盖回动画播完后转 Hidden;epoch 不匹配说明期间又展开过,本定时器作废
-        let epoch = self.epoch;
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(160))
-                .await;
+            cx.background_executor().timer(HIDE_DELAY).await;
             this.update(cx, |panel, cx| {
-                if panel.epoch == epoch && panel.state == Reveal::Closing {
-                    panel.state = Reveal::Hidden;
+                if panel.reveal.finish_collapse(epoch) {
                     cx.notify();
                 }
             })
@@ -450,12 +413,6 @@ fn panel_entry_row(
     entity: &Entity<SidebarPanel>,
 ) -> impl IntoElement {
     let icon_el: AnyElement = match icon {
-        RowIcon::Static { path } => div()
-            .w(px(13.))
-            .h(px(13.))
-            .flex_none()
-            .child(Icon::empty().path(path).size(px(13.)))
-            .into_any_element(),
         RowIcon::Swap {
             idle,
             hover,
@@ -547,22 +504,17 @@ fn panel_entry_row(
             // 按压瞬间再深一档:点击有落点感,松手即转选中态
             .active(|s| s.bg(rgb(0xE4E7EC)))
     };
-    // 带动效的行统一用 on_hover 点火(CSS group_hover 既重放不了 Rust Animation,也没法
+    // 统一用 on_hover 点火(CSS group_hover 既重放不了 Rust Animation,也没法
     // 自己熄灯);只管进入,熄灯由 play_row_motion 里的定时器负责——见该方法注释。
-    // Static 无动效,不挂 on_hover,也就不占 row_motion 的槽。
     let hold_ms = match icon {
-        RowIcon::Static { .. } => None,
-        RowIcon::Swap { .. } => Some(SWAP_MS),
-        RowIcon::Layered { motion, .. } => Some(motion.ms()),
+        RowIcon::Swap { .. } => SWAP_MS,
+        RowIcon::Layered { motion, .. } => motion.ms(),
     };
-    let row = match hold_ms {
-        Some(ms) => row.on_hover(move |hovering, _, cx| {
-            if *hovering {
-                e2.update(cx, |p, cx| p.play_row_motion(entry, ms, cx));
-            }
-        }),
-        None => row,
-    };
+    let row = row.on_hover(move |hovering, _, cx| {
+        if *hovering {
+            e2.update(cx, |p, cx| p.play_row_motion(entry, hold_ms, cx));
+        }
+    });
     row.on_click(move |_, _, cx| {
         e.update(cx, |p, cx| {
             if p.selected_entry != Some(entry) {
@@ -678,12 +630,16 @@ fn entry_rows(
             )),
         Mode::Code => rows,
     };
-    // 技能行:不做悬停动效,单枚静态图标(可点提示只靠行的悬停底色)
+    // 技能行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
     rows.child(panel_entry_row(
         w,
         3.,
-        RowIcon::Static {
-            path: "icons/shapes.svg",
+        RowIcon::Layered {
+            still: "icons/shapes.svg",
+            moving: "icons/shapes-tri.svg",
+            motion: Motion::Lift,
+            playing: motion_of(PanelEntry::Skills).0,
+            epoch: motion_of(PanelEntry::Skills).1,
         },
         "技能",
         PanelEntry::Skills,
@@ -732,10 +688,10 @@ fn panel_body(
 
 impl Render for SidebarPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.state == Reveal::Hidden {
+        let Some(animation) = self.reveal.animation() else {
             // 隐藏态:完全不渲染
             return div().into_any_element();
-        }
+        };
         // 右缘拖拽柄:on_drag 记起点(渲染 Empty 无拖影),on_drag_move 全局跟手
         // (GPUI drag session 内 mouse move 走 capture 广播,鼠标拖出柄外不丢)。
         let entity = cx.entity();
@@ -775,7 +731,7 @@ impl Render for SidebarPanel {
         };
         // 外层裁切包装:做宽度动画把面板露出/盖回;内容固定 self.width 宽不缩放。
         // 起点取 anim_from:中途反向时从当前宽度续走,不闪跳。
-        let from = self.anim_from;
+        let from = animation.from;
         let open_w = self.width;
         let mode = self.mode;
         let mode_epoch = self.mode_epoch;
@@ -800,24 +756,22 @@ impl Render for SidebarPanel {
                 ))
                 .child(make_handle())
         };
-        match self.state {
-            Reveal::Open => wrap()
+        match animation.phase {
+            RevealPhase::Open => wrap()
                 .with_animation(
-                    ("sidepanel-uncover", self.epoch),
-                    Animation::new(Duration::from_secs_f32(ANIM_SECS))
-                        .with_easing(ease_out_quint()),
+                    ("sidepanel-uncover", animation.epoch),
+                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
                     move |w, delta| w.w(px(from + (open_w - from) * delta)),
                 )
                 .into_any_element(),
-            Reveal::Closing => wrap()
+            RevealPhase::Closing => wrap()
                 .with_animation(
-                    ("sidepanel-cover", self.epoch),
-                    Animation::new(Duration::from_secs_f32(ANIM_SECS))
-                        .with_easing(ease_out_quint()),
+                    ("sidepanel-cover", animation.epoch),
+                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
                     move |w, delta| w.w(px(from * (1. - delta))),
                 )
                 .into_any_element(),
-            Reveal::Hidden => unreachable!(),
+            RevealPhase::Hidden => unreachable!(),
         }
     }
 }

@@ -1,8 +1,7 @@
-use std::time::{Duration, Instant};
-
 use gpui::*;
 use gpui_component::{h_flex, Icon};
 
+use crate::reveal::{RevealPhase, RevealState, ANIMATION_DURATION, HIDE_DELAY};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -129,87 +128,42 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
         )
 }
 
-/// 露出/盖回动画时长(秒):渲染动画与 size_now 推算共用,保证反向续走的
-/// 起点对准屏上实际尺寸。
-const ANIM_SECS: f32 = 0.15;
 /// 栏体高度。
 const BAR_H: f32 = 31.;
-
-/// 展开状态:隐藏 / 展开 / 收回动画中(盖回动画播完后转 Hidden 卸载)。
-#[derive(PartialEq)]
-enum Reveal {
-    Hidden,
-    Open,
-    Closing,
-}
 
 /// 上缘垫片:流内的透明让位块,高 0→31 的动画把白纸上缘推开/放回,
 /// 垫片区露出钉在图层1 的顶条。展开/收回统一由 app.rs 根视图的 mouse-move
 /// 策略驱动(朝上缘的纵向移动才展开,越过收回线才收)。
 pub struct TitleBarReveal {
-    state: Reveal,
-    /// 每次状态切换自增:动画按新段参数重放 + 收回定时器防串台。
-    epoch: usize,
-    /// 本段动画的起点高度:中途反向时从当前高度续走,不从端点重放闪跳。
-    anim_from: f32,
-    /// 本段动画的开始时刻,配合缓动式推算当前高度。
-    anim_started: Instant,
+    reveal: RevealState,
 }
 
 impl TitleBarReveal {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
-            state: Reveal::Hidden,
-            epoch: 0,
-            anim_from: 0.,
-            anim_started: Instant::now(),
+            reveal: RevealState::hidden(),
         }
     }
 
     pub fn is_expanded(&self) -> bool {
-        self.state == Reveal::Open
-    }
-
-    /// 当前屏上高度:按本段动画的起点、目标与已播时长推算(与渲染动画同式)。
-    fn size_now(&self) -> f32 {
-        let target = if self.state == Reveal::Open {
-            BAR_H
-        } else {
-            0.
-        };
-        let t = (self.anim_started.elapsed().as_secs_f32() / ANIM_SECS).min(1.);
-        let eased = 1. - (1. - t).powi(5); // 与 ease_out_quint 同式
-        self.anim_from + (target - self.anim_from) * eased
+        self.reveal.is_open()
     }
 
     pub fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.state != Reveal::Open {
-            self.anim_from = self.size_now();
-            self.anim_started = Instant::now();
-            self.state = Reveal::Open;
-            self.epoch += 1;
+        if self.reveal.expand(BAR_H) {
             cx.notify();
         }
     }
 
     pub fn collapse(&mut self, cx: &mut Context<Self>) {
-        if self.state != Reveal::Open {
+        let Some(epoch) = self.reveal.collapse(BAR_H) else {
             return;
-        }
-        self.anim_from = self.size_now();
-        self.anim_started = Instant::now();
-        self.state = Reveal::Closing;
-        self.epoch += 1;
+        };
         cx.notify();
-        // 盖回动画播完后转 Hidden;epoch 不匹配说明期间又展开过,本定时器作废
-        let epoch = self.epoch;
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(160))
-                .await;
+            cx.background_executor().timer(HIDE_DELAY).await;
             this.update(cx, |bar, cx| {
-                if bar.epoch == epoch && bar.state == Reveal::Closing {
-                    bar.state = Reveal::Hidden;
+                if bar.reveal.finish_collapse(epoch) {
                     cx.notify();
                 }
             })
@@ -221,33 +175,31 @@ impl TitleBarReveal {
 
 impl Render for TitleBarReveal {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        if self.state == Reveal::Hidden {
+        let Some(animation) = self.reveal.animation() else {
             // 隐藏态:完全不渲染(触发由 app.rs 根视图统一处理)
             return div().into_any_element();
-        }
+        };
         // 透明垫片:无内容,只做高度动画把纸的上缘推开/放回,露出图层1
         // 钉死的顶条——图标不参与动画("纸伸缩、栏不动")。
         // 起点取 anim_from:中途反向时从当前高度续走,不闪跳。
-        let from = self.anim_from;
+        let from = animation.from;
         let spacer = || div().w_full().flex_none();
-        match self.state {
-            Reveal::Open => spacer()
+        match animation.phase {
+            RevealPhase::Open => spacer()
                 .with_animation(
-                    ("titlebar-uncover", self.epoch),
-                    Animation::new(Duration::from_secs_f32(ANIM_SECS))
-                        .with_easing(ease_out_quint()),
+                    ("titlebar-uncover", animation.epoch),
+                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
                     move |bar, delta| bar.h(px(from + (BAR_H - from) * delta)),
                 )
                 .into_any_element(),
-            Reveal::Closing => spacer()
+            RevealPhase::Closing => spacer()
                 .with_animation(
-                    ("titlebar-cover", self.epoch),
-                    Animation::new(Duration::from_secs_f32(ANIM_SECS))
-                        .with_easing(ease_out_quint()),
+                    ("titlebar-cover", animation.epoch),
+                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
                     move |bar, delta| bar.h(px(from * (1. - delta))),
                 )
                 .into_any_element(),
-            Reveal::Hidden => unreachable!(),
+            RevealPhase::Hidden => unreachable!(),
         }
     }
 }

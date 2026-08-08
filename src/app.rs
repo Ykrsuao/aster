@@ -21,7 +21,7 @@ const EXPAND_TRAVEL: f32 = 8.;
 /// "出口点→入口点"的虚构大位移,超阈值按瞬移处理,不参与展开累计。
 const TELEPORT: f32 = 300.;
 
-pub struct RivusApp {
+pub struct AetherApp {
     title_bar: Entity<TitleBarReveal>,
     sidebar: Entity<Sidebar>,
     status_bar: Entity<StatusBarReveal>,
@@ -41,7 +41,7 @@ pub struct RivusApp {
     status_travel: Pixels,
 }
 
-impl RivusApp {
+impl AetherApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title_bar = cx.new(|cx| TitleBarReveal::new(cx));
         let sidebar = cx.new(|cx| Sidebar::new(cx));
@@ -170,7 +170,7 @@ impl RivusApp {
     }
 }
 
-impl Render for RivusApp {
+impl Render for AetherApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 输入卡的两个视觉态输入:聚焦(描边加深)、有内容(发送钮点亮)
         let focused = self.input.focus_handle(cx).is_focused(window);
