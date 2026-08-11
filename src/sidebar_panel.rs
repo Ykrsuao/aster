@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
-use crate::reveal::{RevealPhase, RevealState, ANIMATION_DURATION, HIDE_DELAY};
+use crate::reveal::{collapse_and_unmount, HasReveal, RevealState, ANIMATION_DURATION};
 use crate::theme;
 
 /// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围 [MIN_W, MAX_W]。
@@ -17,9 +17,12 @@ const HANDLE_W: f32 = 8.;
 const DIP_PX: f32 = 1.2;
 /// 技能三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
 const LIFT_PX: f32 = 1.4;
-/// 换枚式动效(folder 开盖)的保持时长(毫秒)。硬切没有中间帧,要比 Dip 停久一点
-/// 才读得出「掀了一下盖」;取 Spin 同值,三行的节奏落在同一档。
+/// 换枚式动效(folder 开盖)的总时长(毫秒):淡入 + 保持全开 + 淡出。
+/// 取 Spin 同值,三行的节奏落在同一档。
 const SWAP_MS: u64 = 700;
+/// 换枚式动效两端淡入/淡出的时长(毫秒)。硬切没有中间帧,13px 下像闪屏;
+/// 90ms 足够读出过渡又不拖节奏,剩下的时长全部留给「开盖」本身。
+const SWAP_FADE_MS: u64 = 90;
 
 /// 右缘拖拽的拖拽值标记:渲染为 Empty(无拖影),只在 drag session 里做类型匹配。
 struct PanelResizeDrag;
@@ -119,19 +122,61 @@ impl Motion {
     }
 }
 
+/// 换枚淡化的进度→不透明度映射:淡入(0→1)、保持全开、淡出(1→0)。
+/// 总时长 = SWAP_MS,与熄灯定时器同拍(定时器晚 20ms,见 play_row_motion);
+/// 静止层取 1-op、悬停层取 op,两枚对向同步,互不叠影。
+fn swap_fade_opacity(delta: f32, fade: f32) -> f32 {
+    if delta < fade {
+        delta / fade
+    } else if delta > 1. - fade {
+        (1. - delta) / fade
+    } else {
+        1.
+    }
+}
+
+/// 换枚淡化的一层:path 图标按 `fade_out` 方向随 SWAP_MS 动画走,
+/// 与另一层对向同步(fade_out 层取 1-op、fade_in 层取 op),互不叠影。
+/// 动画以「本层回到原位」收尾,熄灯换分支时画面无跳变。
+/// epoch 必须进**动画 id**——gpui 按动画元素自身 id 存进度,id 不变就
+/// 永不重放;layer 后缀区分两层,避免同名 id 撞车。
+fn swap_fade_layer(
+    entry: PanelEntry,
+    layer: &'static str,
+    path: &'static str,
+    epoch: usize,
+    fade_out: bool,
+) -> impl IntoElement {
+    let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
+    Icon::empty()
+        .path(path)
+        .size(px(13.))
+        .with_animation(
+            (SharedString::from(format!("{}-{}", entry.key(), layer)), epoch),
+            Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
+            move |icon, delta| {
+                let op = swap_fade_opacity(delta, fade);
+                icon.opacity(if fade_out { 1. - op } else { op })
+            },
+        )
+}
+
 /// 入口行图标的两种形态,一律只在 hover 时发生(见 panel_entry_row)。
 #[derive(Clone, Copy)]
 enum RowIcon {
     /// 悬停时换另一枚(folder → folder-open 的开盖),保持 [`SWAP_MS`] 后自动换回。
     /// 闭合的 folder 拆不出动层——唯一的非轴对齐段是折角那一小截斜线,动它会把轮廓
     /// 撕开,所以这一行做不成 Layered 的位移动效,改走换枚。两枚同为 Lucide 24 网格、
-    /// 描边 1.5(与 clock 一族同规格);换枚全程不带 transform,直边不会在动效中途
-    /// 被劈进两列。节奏与 Layered 一致:同样是 hover 点火、定时器熄灯、回落原样。
+    /// 描边 1.5(与 clock 一族同规格);换枚靠透明度交叉淡化出中间帧,全程不带
+    /// transform,直边不会在动效中途被劈进两列。节奏与 Layered 一致:同样是 hover
+    /// 点火、定时器熄灯、回落原样。
     Swap {
         idle: &'static str,
         hover: &'static str,
-        /// 本行动效状态,由 [`SidebarPanel::row_motion`] 下传;true 时显示 hover 那枚。
+        /// 本行动效状态,由 [`SidebarPanel::row_motion`] 下传;true 时播淡入淡出。
         playing: bool,
+        /// 动效纪元,进动画 id 驱动重放(与 Layered 同式)。
+        epoch: usize,
     },
     /// 两层叠放:still 层静止,moving 层悬停时做一次 motion 动效。
     /// 拆层是为了保住静止层直边的像素实度——13px 下运动中的直边会落半像素发虚,
@@ -172,6 +217,12 @@ pub struct SidebarPanel {
     row_motion: [(bool, usize); PanelEntry::COUNT],
 }
 
+impl HasReveal for SidebarPanel {
+    fn reveal(&mut self) -> &mut RevealState {
+        &mut self.reveal
+    }
+}
+
 impl SidebarPanel {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
@@ -210,20 +261,9 @@ impl SidebarPanel {
     }
 
     fn collapse(&mut self, cx: &mut Context<Self>) {
-        let Some(epoch) = self.reveal.collapse(self.width) else {
-            return;
-        };
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HIDE_DELAY).await;
-            this.update(cx, |panel, cx| {
-                if panel.reveal.finish_collapse(epoch) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        // 收回 + 延迟卸载与三条边垫片同一条路径(见 reveal::collapse_and_unmount)
+        let open_w = self.width;
+        collapse_and_unmount(self, open_w, cx);
     }
 
     /// 切换模式:滑块从旧位续走,并把在新模式里不存在的选中态收回「新建」行。
@@ -417,18 +457,42 @@ fn panel_entry_row(
             idle,
             hover,
             playing,
-        } => div()
-            .w(px(13.))
-            .h(px(13.))
-            .flex_none()
-            // 单枚直出、按动效状态选路径:两枚同尺寸同轮廓坐标,换枚不横跳,
-            // 不必叠两层再切可见性(那是 group_hover 时代的写法,熄不了灯)
-            .child(
-                Icon::empty()
-                    .path(if playing { hover } else { idle })
-                    .size(px(13.)),
-            )
-            .into_any_element(),
+            epoch,
+        } => {
+            // 两枚叠放、对向同步交叉淡化(静止层 1→0 的同时悬停层 0→1):
+            // 只淡一枚、另一枚常显会把两副轮廓叠在一起,看起来加粗加黑;
+            // 保持期静止层完全不可见,悬停层独占。全程不动像素、直边不落
+            // 半像素——换枚硬切在 13px 上像闪屏,交叉淡化是这行唯一能出
+            // 中间帧又不糊像素的走法(具体淡法见 swap_fade_layer)。
+            let root = div()
+                .relative()
+                .w(px(13.))
+                .h(px(13.))
+                .flex_none()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(if playing {
+                            swap_fade_layer(entry, "idle", idle, epoch, true).into_any_element()
+                        } else {
+                            Icon::empty().path(idle).size(px(13.)).into_any_element()
+                        }),
+                );
+            // 悬停层只在播放时入树;熄灯时静止层回到常显、画面无跳变
+            // (与 Layered「动画以原位收尾」同式)。
+            let root = if playing {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(swap_fade_layer(entry, "hover", hover, epoch, false)),
+                )
+            } else {
+                root
+            };
+            root.into_any_element()
+        }
         RowIcon::Layered {
             still,
             moving,
@@ -606,6 +670,7 @@ fn entry_rows(
                     idle: "icons/folder.svg",
                     hover: "icons/folder-open.svg",
                     playing: motion_of(PanelEntry::Project).0,
+                    epoch: motion_of(PanelEntry::Project).1,
                 },
                 "项目",
                 PanelEntry::Project,
@@ -730,8 +795,6 @@ impl Render for SidebarPanel {
                 })
         };
         // 外层裁切包装:做宽度动画把面板露出/盖回;内容固定 self.width 宽不缩放。
-        // 起点取 anim_from:中途反向时从当前宽度续走,不闪跳。
-        let from = animation.from;
         let open_w = self.width;
         let mode = self.mode;
         let mode_epoch = self.mode_epoch;
@@ -740,38 +803,70 @@ impl Render for SidebarPanel {
         let row_motion = self.row_motion;
         let entity = cx.entity();
         // child 需在 with_animation 之前挂上(AnimationElement 不再暴露 .child)。
-        let wrap = || {
-            div()
-                .h_full()
-                .flex_none()
-                .overflow_hidden()
-                .child(panel_body(
-                    open_w,
-                    mode,
-                    mode_epoch,
-                    slider_from,
-                    selected_entry,
-                    row_motion,
-                    &entity,
-                ))
-                .child(make_handle())
-        };
-        match animation.phase {
-            RevealPhase::Open => wrap()
-                .with_animation(
-                    ("sidepanel-uncover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |w, delta| w.w(px(from + (open_w - from) * delta)),
-                )
-                .into_any_element(),
-            RevealPhase::Closing => wrap()
-                .with_animation(
-                    ("sidepanel-cover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |w, delta| w.w(px(from * (1. - delta))),
-                )
-                .into_any_element(),
-            RevealPhase::Hidden => unreachable!(),
+        // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前宽度
+        // 续走,不从端点重放闪跳。
+        div()
+            .h_full()
+            .flex_none()
+            .overflow_hidden()
+            .child(panel_body(
+                open_w,
+                mode,
+                mode_epoch,
+                slider_from,
+                selected_entry,
+                row_motion,
+                &entity,
+            ))
+            .child(make_handle())
+            .with_animation(
+                ("sidepanel-reveal", animation.epoch),
+                Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
+                move |wrap, delta| wrap.w(px(animation.size_at(delta, open_w))),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // 只导纯逻辑项:`use super::*` 会把 gpui 的巨型泛型元素类型一并导入,
+    // 撑爆 #[test] 宏展开的递归限制(本文件是元素工厂,几乎全是泛型)。
+    use super::{swap_fade_opacity, SWAP_FADE_MS, SWAP_MS};
+
+    /// 淡化映射的数学性质:端点归零、保持期全开、任意时刻两层之和恒为 1
+    /// (互补是「互不叠影」的前提——各取一半时重合描边只到 75% 有效浓度,
+    /// 不会出现双线加粗)。
+    #[test]
+    fn swap_fade_opacity_is_complementary_and_holds() {
+        let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
+        // 端点与保持期
+        assert_eq!(swap_fade_opacity(0., fade), 0.);
+        assert_eq!(swap_fade_opacity(1., fade), 0.);
+        assert_eq!(swap_fade_opacity(0.5, fade), 1.);
+        // 淡入中段线性:delta = fade/2 时恰好半透明
+        assert!((swap_fade_opacity(fade / 2., fade) - 0.5).abs() < 1e-6);
+        // 淡出中段线性:delta = 1 - fade/2 时恰好半透明
+        assert!((swap_fade_opacity(1. - fade / 2., fade) - 0.5).abs() < 1e-6);
+        // 全程互补且不越界
+        for i in 0..=1000 {
+            let d = i as f32 / 1000.;
+            let op = swap_fade_opacity(d, fade);
+            assert!((0.0..=1.0).contains(&op), "opacity out of range at {d}");
+            assert!((op + (1. - op) - 1.).abs() < 1e-6);
+        }
+    }
+
+    /// 淡出与淡入关于中点镜像对称:op(d) == op(1 - d),合回路径与掀开路径同形,
+    /// 动画回到端点时恰好回到原样(熄灯换分支无跳变的前提)。
+    #[test]
+    fn swap_fade_out_mirrors_fade_in() {
+        let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
+        for i in 0..=1000 {
+            let d = i as f32 / 1000.;
+            let l = swap_fade_opacity(d, fade);
+            let r = swap_fade_opacity(1. - d, fade);
+            assert!((l - r).abs() < 1e-4, "asymmetry at {d}: {l} vs {r}");
         }
     }
 }

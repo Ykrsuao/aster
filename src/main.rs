@@ -2,6 +2,8 @@ mod ai_input;
 mod app;
 mod assets;
 mod content;
+mod edge_gesture;
+mod edge_spacer;
 mod project;
 mod reveal;
 mod sidebar;

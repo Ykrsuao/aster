@@ -5,7 +5,6 @@ use gpui_component::{
     Icon,
 };
 
-use crate::reveal::{RevealPhase, RevealState, ANIMATION_DURATION, HIDE_DELAY};
 use crate::sidebar::refined_tooltip;
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
@@ -102,80 +101,4 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                 .child(divider())
                 .child(bar_icon("icons/folder-tree.svg", "树视图")),
         )
-}
-
-/// 栏体高度。
-const BAR_H: f32 = 31.;
-
-/// 下缘垫片:流内的透明让位块,高 0→31 的动画把白纸下缘推开/放回,
-/// 垫片区露出钉在图层1 的底条。展开/收回统一由 app.rs 根视图的 mouse-move
-/// 策略驱动(朝下缘的纵向移动才展开,越过收回线才收)。
-pub struct StatusBarReveal {
-    reveal: RevealState,
-}
-
-impl StatusBarReveal {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self {
-            reveal: RevealState::hidden(),
-        }
-    }
-
-    pub fn is_expanded(&self) -> bool {
-        self.reveal.is_open()
-    }
-
-    pub fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.expand(BAR_H) {
-            cx.notify();
-        }
-    }
-
-    pub fn collapse(&mut self, cx: &mut Context<Self>) {
-        let Some(epoch) = self.reveal.collapse(BAR_H) else {
-            return;
-        };
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HIDE_DELAY).await;
-            this.update(cx, |bar, cx| {
-                if bar.reveal.finish_collapse(epoch) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-}
-
-impl Render for StatusBarReveal {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(animation) = self.reveal.animation() else {
-            // 隐藏态:完全不渲染(触发由 app.rs 根视图统一处理)
-            return div().into_any_element();
-        };
-        // 透明垫片:无内容,只做高度动画把纸的下缘推开/放回,露出图层1
-        // 钉死的底条——图标不参与动画("纸伸缩、栏不动")。
-        // 起点取 anim_from:中途反向时从当前高度续走,不闪跳。
-        let from = animation.from;
-        let spacer = || div().w_full().flex_none();
-        match animation.phase {
-            RevealPhase::Open => spacer()
-                .with_animation(
-                    ("statusbar-uncover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |bar, delta| bar.h(px(from + (BAR_H - from) * delta)),
-                )
-                .into_any_element(),
-            RevealPhase::Closing => spacer()
-                .with_animation(
-                    ("statusbar-cover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |bar, delta| bar.h(px(from * (1. - delta))),
-                )
-                .into_any_element(),
-            RevealPhase::Hidden => unreachable!(),
-        }
-    }
 }

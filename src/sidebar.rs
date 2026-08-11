@@ -4,7 +4,6 @@ use gpui_component::{
     v_flex, Icon,
 };
 
-use crate::reveal::{RevealPhase, RevealState, ANIMATION_DURATION, HIDE_DELAY};
 use crate::theme;
 
 /// 精致 tooltip:白底浮层、12px 蓝灰字、圆角 6px、发丝边框、两层软阴影
@@ -76,83 +75,4 @@ pub fn sidebar_rail() -> impl IntoElement {
                 .child(rail_icon("icons/layout-dashboard.svg", "工作台"))
                 .child(rail_icon("icons/library.svg", "知识库")),
         )
-}
-
-/// 栏体宽度。
-const RAIL_W: f32 = 31.;
-
-/// 左缘垫片:流内的透明让位块,宽 0→31 的动画把白纸左缘推开/放回,
-/// 垫片区露出钉在图层1 的左柱。展开/收回统一由 app.rs 根视图的 mouse-move
-/// 策略驱动(朝左缘的横向移动才展开,越过收回线才收)。
-pub struct Sidebar {
-    reveal: RevealState,
-}
-
-impl Sidebar {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self {
-            reveal: RevealState::hidden(),
-        }
-    }
-
-    pub fn is_expanded(&self) -> bool {
-        self.reveal.is_open()
-    }
-
-    pub fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.expand(RAIL_W) {
-            cx.notify();
-        }
-    }
-
-    pub fn collapse(&mut self, cx: &mut Context<Self>) {
-        let Some(epoch) = self.reveal.collapse(RAIL_W) else {
-            return;
-        };
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HIDE_DELAY).await;
-            this.update(cx, |bar, cx| {
-                if bar.reveal.finish_collapse(epoch) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-}
-
-impl Render for Sidebar {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(animation) = self.reveal.animation() else {
-            // 隐藏态:完全不渲染(触发由 app.rs 根视图统一处理)
-            return div().into_any_element();
-        };
-        // 透明垫片:无内容,只做宽度动画把纸的左缘推开/放回,露出图层1
-        // 钉死的左柱——图标不参与动画("纸伸缩、栏不动")。
-        // 起点取 anim_from:中途反向时从当前宽度续走,不闪跳。
-        let from = animation.from;
-        match animation.phase {
-            RevealPhase::Open => div()
-                .h_full()
-                .flex_none()
-                .with_animation(
-                    ("sidebar-uncover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |wrap, delta| wrap.w(px(from + (RAIL_W - from) * delta)),
-                )
-                .into_any_element(),
-            RevealPhase::Closing => div()
-                .h_full()
-                .flex_none()
-                .with_animation(
-                    ("sidebar-cover", animation.epoch),
-                    Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                    move |wrap, delta| wrap.w(px(from * (1. - delta))),
-                )
-                .into_any_element(),
-            RevealPhase::Hidden => unreachable!(),
-        }
-    }
 }

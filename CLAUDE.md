@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Aether 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2300 行、12 个源文件。
+Aether 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2400 行、14 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -43,28 +43,34 @@ cargo test all_required_icons_present    # 单测按名字过滤
 根视图 `app.rs::AetherApp` 渲染两张平面:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #F2F1ED)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
-- **图层2 纸**:`v_flex` 竖切——顶垫片(`TitleBarReveal`)+ 中段 `h_flex`(左垫片 `Sidebar` + 会话面板 `SidebarPanel` + 白纸 `content.rs`)+ 底垫片(`StatusBarReveal`)。
+- **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸 `content.rs`)+ 底垫片。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
 
-三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。
+三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `RevealState` 开合状态机。
 
 两条硬规矩:**chrome 上禁止带底色/描边的浮起小控件**(裸形态与底同平面);**布局一律 flex,不做像素坐标绝对定位**,唯一例外是吸满窗口的 `inset_0` 覆盖层(缩放安全)。
 
-### 边缘展开策略(`app.rs::handle_mouse_move`)
+### 边缘展开策略(`edge_gesture.rs`)
 
 三条垫片由根视图统一的全窗 mouse-move 驱动,四个常量:`TRIGGER 31` / `RELEASE 40` / `EXPAND_TRAVEL 8` / `TELEPORT 300`。
 
+规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、三条边开合态,输出该展开/收回哪几条边。`app.rs::handle_mouse_move` 只负责读开合态、把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——四条规则每条都有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
+
+三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。
+
 - **展开**:在某边 31px 触发区内,**朝该边累计净移动 ≥8px** 才展开(150ms ease-out)。纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
+- **反向即清零,且不留负债**:累计 clamp 到 0。不 clamp 的话反向走得越远越难唤出栏,手感是「刚从栏上挪开一点就唤不动了」。
 - **收回**:越过距边 40px 的收回线才收,轻微移出不抖。
 - **同屏最多一条栏**:已展开栏的「领地」= 栏体 + 保持带(一直到收回线),领地内屏蔽其它栏的累计。只盖栏体的话,从底栏斜向进保持带再往左仍会凑够侧栏阈值而双开。
 - **瞬移过滤**:单事件位移 >300px 判为虚构增量(鼠标离窗再入、弹窗遮罩冻结后的首个事件),一次就能凑满 8px 阈值造成「路过就弹栏」;瞬移事件跳过累计,但仍按位置做收回检查。
 
 ### Reveal 状态模块
 
-`reveal.rs::RevealState` 是四个开合视图共用的深模块。调用方只需要选择初始态、传入展开尺寸,并消费 `animation()` 返回的阶段、起点与 epoch;反向续走、150ms 动画时长、160ms 延迟卸载和过期定时器校验都集中在模块内部。
+`reveal.rs::RevealState` 是四个开合视图共用的深模块。调用方只需要选择初始态、传入展开尺寸,消费 `animation()` 返回的 epoch(进动画 id)与 `size_at(delta, open_size)`(按进度求尺寸);阶段、起点、反向续走、150ms 动画时长、160ms 延迟卸载和过期定时器校验全部关在模块内部,渲染侧**不再按开/合分两个分支各写一遍插值**。
 
-- `RevealState` 内部用与渲染动画**同一个缓动式**(`1-(1-t)^5`)推算屏上实际尺寸,中途反向时从当前尺寸续走,不从端点重放闪跳。
-- **`epoch` 必须放进 `with_animation` 的动画 id**——gpui 按动画元素自身的 id 存进度,oneshot 播完即停,id 不变就永不重放;挂在内层 `div` 的 id 上无效。三垫片、模式滑块、入口行图标动效都是这个写法。
+- `RevealState` 内部用与渲染动画**同一个缓动式**(`1-(1-t)^5`)推算屏上实际尺寸,中途反向时从当前尺寸续走,不从端点重放闪跳。插值只有 `lerp_size` 一处实现,渲染与反向续走的估算共用。
+- **`epoch` 必须放进 `with_animation` 的动画 id**——gpui 按动画元素自身的 id 存进度,oneshot 播完即停,id 不变就永不重放;挂在内层 `div` 的 id 上无效。三垫片、模式滑块、入口行图标动效都是这个写法。每次开合 `epoch` 自增,所以开与合可以共用同一个 id 前缀。
 - `finish_collapse(epoch)` 把 epoch 当作定时器的防串台票据:不匹配说明期间又切过状态,本次作废。
+- **收回 + 延迟卸载走 `collapse_and_unmount`**(`reveal.rs`,配 `HasReveal` trait):`EdgeSpacer` 与 `SidebarPanel` 共用同一条路径,不各自抄 spawn 定时器。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 
@@ -79,7 +85,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 状态组件 vs 纯函数
 
-有状态的是上面四个 `Entity<T>` + `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `AetherApp` 持有并下传。
+有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `AetherApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 的纯函数**,垫片视图已全部搬进 `edge_spacer.rs`。
 
 - 输入卡的 `InputState` 由 `AetherApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
 - `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(`cx.prompt_for_paths`,单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
