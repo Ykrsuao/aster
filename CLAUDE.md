@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Aether 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2400 行、14 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2400 行、14 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -20,7 +20,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
 - 测试集中在资源完整性(`src/assets.rs`)与共享开合状态机(`src/reveal.rs`)。UI 渲染代码不强套单测,只有有逻辑处才写。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
-- **运行行为与代码树矛盾时,先删 `target/debug/aether.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
+- **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
 
 ### Windows 构建环境
 
@@ -40,7 +40,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 两层平面模型(核心,不是普通三段布局)
 
-根视图 `app.rs::AetherApp` 渲染两张平面:
+根视图 `app.rs::RivusApp` 渲染两张平面:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #F2F1ED)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
 - **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸 `content.rs`)+ 底垫片。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
@@ -85,9 +85,9 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 状态组件 vs 纯函数
 
-有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `AetherApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 的纯函数**,垫片视图已全部搬进 `edge_spacer.rs`。
+有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 的纯函数**,垫片视图已全部搬进 `edge_spacer.rs`。
 
-- 输入卡的 `InputState` 由 `AetherApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
+- 输入卡的 `InputState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
 - `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(`cx.prompt_for_paths`,单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
 
 ### 主题 / 字体 / 资源
@@ -111,7 +111,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ## 仓库现状与约定
 
 - **当前树无后端**,只有 UI 外壳。
-- **仓库历史被刻意清空过**:远端 `origin` 仍使用重命名前的仓库地址,只有 `feat/shell-dnfzt` 一条分支、一个初始提交。本地品牌与包名迁移不会擅自改写远端地址;远端仓库完成重命名后再同步 `origin`。所以 `git log` / `git blame` 查不出任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
+- **仓库历史被刻意清空过**:只有 `feat/shell-dnfzt` 一条分支、一个初始提交。包名曾短暂改叫 aether,现已改回 `rivus`,与远端 `origin`(`Ykrsuao/Rivus`)重新一致。所以 `git log` / `git blame` 查不出任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
 - 早期迭代做过一版后端(`src/alveus/*`:Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化),后被整体撤销,**当前树里没有这些文件**;还有一份未完成的 bash/shell 工具工作同样不在树内。这些连同清理前的 62 条历史只可能留在本地分支(`history/pre-clean` / `backup/bash-shell-wip` / `master`,从不推送,也可能已被删除)。看到它们时注意那是历史不是现状。
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。

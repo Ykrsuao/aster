@@ -11,7 +11,7 @@ use crate::status_bar::status_bar;
 use crate::theme;
 use crate::title_bar::{logo_img, title_bar};
 
-pub struct AetherApp {
+pub struct RivusApp {
     title_bar: Entity<EdgeSpacer>,
     sidebar: Entity<EdgeSpacer>,
     status_bar: Entity<EdgeSpacer>,
@@ -25,7 +25,7 @@ pub struct AetherApp {
     gesture: EdgeGesture,
 }
 
-impl AetherApp {
+impl RivusApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // 三条边的透明让位块:key 各不相同,否则 gpui 按 id 存的动画进度会串台
         let title_bar = cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "titlebar-spacer"));
@@ -103,7 +103,7 @@ impl AetherApp {
     }
 }
 
-impl Render for AetherApp {
+impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 输入卡的两个视觉态输入:聚焦(描边加深)、有内容(发送钮点亮)
         let focused = self.input.focus_handle(cx).is_focused(window);

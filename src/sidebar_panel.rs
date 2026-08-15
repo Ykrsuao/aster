@@ -15,7 +15,7 @@ const MAX_W: f32 = 480.;
 const HANDLE_W: f32 = 8.;
 /// 「落笔」动效的位移峰值(像素):13px 图标上约 9%,看得见又不越出图标盒。
 const DIP_PX: f32 = 1.2;
-/// 技能三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
+/// 拓展三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
 const LIFT_PX: f32 = 1.4;
 /// 换枚式动效(folder 开盖)的总时长(毫秒):淡入 + 保持全开 + 淡出。
 /// 取 Spin 同值,三行的节奏落在同一档。
@@ -46,7 +46,7 @@ pub enum PanelEntry {
     NewTask,
     Project,
     Schedule,
-    Skills,
+    Extensions,
 }
 
 impl PanelEntry {
@@ -59,7 +59,7 @@ impl PanelEntry {
             Self::NewTask => 0,
             Self::Project => 1,
             Self::Schedule => 2,
-            Self::Skills => 3,
+            Self::Extensions => 3,
         }
     }
 
@@ -70,7 +70,7 @@ impl PanelEntry {
             Self::NewTask => "panel-entry-new-task",
             Self::Project => "panel-entry-project",
             Self::Schedule => "panel-entry-schedule",
-            Self::Skills => "panel-entry-skills",
+            Self::Extensions => "panel-entry-extensions",
         }
     }
 
@@ -79,7 +79,7 @@ impl PanelEntry {
     fn visible_in(self, mode: Mode) -> bool {
         match self {
             Self::Project | Self::Schedule => mode == Mode::Cowork,
-            Self::NewTask | Self::Skills => true,
+            Self::NewTask | Self::Extensions => true,
         }
     }
 }
@@ -91,7 +91,7 @@ enum Motion {
     Spin,
     /// 沿笔轴 45° 落下再抬回:square-pen 的笔,半波正弦,终点回原位。
     Dip,
-    /// 垂直上浮再落回:技能图标只移动上方三角形。
+    /// 垂直上浮再落回:拓展图标只移动上方三角形。
     Lift,
 }
 
@@ -626,7 +626,7 @@ fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoE
 
 /// 入口行组:按模式决定排哪几行。
 ///
-/// Cowork 四行(新建任务 / 项目 / 定时任务 / 技能);Code 两行——编码模式不带项目管理
+/// Cowork 四行(新建任务 / 项目 / 定时任务 / 拓展);Code 两行——编码模式不带项目管理
 /// 与调度入口,「新建任务」也改叫「新建会话」。改 label 而不新增 `PanelEntry`:两种
 /// 模式下它是同一个入口(同图标、同落笔动效、选中态跨模式保持),只有叫法随模式变。
 /// 切模式时选中态的回落见 [`SidebarPanel::set_mode`]。
@@ -695,7 +695,7 @@ fn entry_rows(
             )),
         Mode::Code => rows,
     };
-    // 技能行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
+    // 拓展行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
     rows.child(panel_entry_row(
         w,
         3.,
@@ -703,12 +703,12 @@ fn entry_rows(
             still: "icons/shapes.svg",
             moving: "icons/shapes-tri.svg",
             motion: Motion::Lift,
-            playing: motion_of(PanelEntry::Skills).0,
-            epoch: motion_of(PanelEntry::Skills).1,
+            playing: motion_of(PanelEntry::Extensions).0,
+            epoch: motion_of(PanelEntry::Extensions).1,
         },
-        "技能",
-        PanelEntry::Skills,
-        selected == Some(PanelEntry::Skills),
+        "拓展",
+        PanelEntry::Extensions,
+        selected == Some(PanelEntry::Extensions),
         entity,
     ))
 }
