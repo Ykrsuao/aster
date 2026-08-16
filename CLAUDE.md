@@ -29,10 +29,11 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ## 依赖铁律
 
-- `gpui` / `gpui_platform` 必须钉到 gpui-component 期望的**同一个 zed rev**(当前 `1d217ee3`,值取自 gpui-component 根 Cargo.toml 的 `[workspace.dependencies]`),否则两份 gpui 源冲突、编译不过。升级需四个依赖成对手动同步。
+- `gpui` / `gpui_platform` 必须钉到 gpui-component 期望的**同一个 zed rev**(当前 `cc053a4a`,2026-08-07),否则两份 gpui 源冲突、编译不过。**上游已不在根 Cargo.toml 钉 rev(跟 zed main 走)**,rev 改从上游 Cargo.lock 的解析值抄;同时 `vendor/gpui-component/Cargo.toml` 里五条 zed 系条目也钉同一值(上游刷新后要重钉)。升级需这些依赖成对手动同步。2026-08-16 已从 1d217ee3(06-12) 升到当前组合,vendor 快照为上游 `fd3bc2b`(根 Cargo.toml + crates/ 共 657 文件)。
 - Cargo.toml 里包名用连字符(`gpui-component-assets`),代码里 `use` 下划线(`gpui_component_assets`)。
-- `[patch]` 把 gpui-component 指向 **`vendor/gpui-component/`**(本地 fork,370 个文件已入库,保证换机可编译)。当前补丁只有一处:`crates/ui/src/input/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 1.5px)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/git/checkouts/` 缓存。**
+- `[patch]` 把 gpui-component 指向 **`vendor/gpui-component/`**(本地 fork,文件已入库,保证换机可编译)。当前本地补丁**四处**:① `crates/base/src/input/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 2026-08 起为 2;文件已随重构从 crates/ui 迁到 crates/base);② `crates/ui/src/tooltip.rs` 把 `ManagedTooltipExt` 从 `pub(crate)` 改 `pub`——上游迁移到窗口级 TooltipOverlay 引擎时收掉了这个 trait,外部应用就没有给裸 div 挂自绘 tooltip 的入口了(实现本身零改动);③ `crates/ui/src/input/input.rs` 的 `set_editor_paddings` 加 `&& self.appearance` 守卫——多行输入的引擎内边距存在 state 里,元素上的 `.p_0()` 够不着,`appearance(false)` 的生输入框会被塞进上下各 8px 隐藏 padding(输入卡曾因此从 125 涨到 141);④ `crates/base/src/tooltip.rs` 的 `SHOW_DELAY` 500→200ms——上游半秒悬停延迟在手感上偏迟钝(2026-08-16 用户反馈)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/git/checkouts/` 缓存。刷新 vendor 快照时这四处要重打。**
 - gpui / gpui-component 的 API 以 `~/.cargo/git/checkouts/` 里已检出的源码(以及 `vendor/`)为准。某个 `Styled` 方法名编译不过时去源码查最接近的助手(如 `.rounded_2xl()`),不要臆造。
+- 2026-08-16 起 gpui-component 的输入 API 按模式拆分:单行 `InputState`、多行 `TextareaState`(auto_grow/soft_wrap 只在这档)、代码 `EditorState`。输入卡用的是 `TextareaState` + `Textarea` 元素(UI 层样式壳,有 `Styled`/`appearance`,无 `.small()`)。tooltip 定位枚举 `TooltipPlacement::Above/Right` 改为根导出的 `Placement::Top/Right`。
 
 ## 架构
 
@@ -87,7 +88,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 的纯函数**,垫片视图已全部搬进 `edge_spacer.rs`。
 
-- 输入卡的 `InputState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
+- 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
 - `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(`cx.prompt_for_paths`,单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
 
 ### 主题 / 字体 / 资源

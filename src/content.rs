@@ -1,5 +1,5 @@
 use gpui::*;
-use gpui_component::input::InputState;
+use gpui_component::input::TextareaState;
 
 use crate::project::Project;
 use crate::theme;
@@ -9,7 +9,7 @@ use crate::theme;
 /// 点击卡外的纸面任意处失焦(光标消失、聚焦描边还原):blur 挂在卡的容器上,
 /// 用 on_mouse_down_out——只响应"没点到卡"的点击,不拦卡本身的鼠标事件。
 pub fn content(
-    input: &Entity<InputState>,
+    input: &Entity<TextareaState>,
     focused: bool,
     has_text: bool,
     project: &Entity<Project>,

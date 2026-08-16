@@ -1,9 +1,5 @@
 use gpui::*;
-use gpui_component::{
-    h_flex,
-    tooltip::{ManagedTooltipExt as _, TooltipPlacement},
-    Icon,
-};
+use gpui_component::{h_flex, tooltip::ManagedTooltipExt as _, Placement, Icon};
 
 use crate::sidebar::refined_tooltip;
 use crate::sidebar_panel::SidebarPanel;
@@ -16,7 +12,7 @@ fn bar_icon(path: &'static str, tooltip: &'static str) -> impl IntoElement {
         .cursor_pointer()
         .text_color(rgb(theme::ICON))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(TooltipPlacement::Above, refined_tooltip(tooltip))
+        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(13.)))
 }
 
@@ -37,7 +33,7 @@ fn toggle_icon(
         .cursor_pointer()
         .text_color(base)
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(TooltipPlacement::Above, refined_tooltip(tooltip))
+        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(Icon::empty().path(path).size(px(13.)))
 }
@@ -65,7 +61,8 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
         .items_center()
         .justify_between()
         .px(px(9.))
-        // 左组:侧栏开关 | Agent | 搜索
+        // 左组:侧栏开关 (空槽) Agent | 搜索——开关与 Agent 间的分割线暂不需要
+        // (2026-08-16 用户要求),先用等宽线槽保住 17px 目视距;要恢复把 slot 换回 divider。
         .child(
             h_flex()
                 .items_center()
@@ -81,7 +78,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     panel_open,
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
                 ))
-                .child(divider())
+                .child(slot())
                 .child(bar_icon("icons/origami.svg", "Agent"))
                 .child(divider())
                 .child(bar_icon("icons/search.svg", "搜索")),

@@ -1,5 +1,5 @@
 use gpui::*;
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
 use crate::edge_gesture::{Edge, EdgeGesture, EdgeSet};
@@ -17,8 +17,9 @@ pub struct RivusApp {
     status_bar: Entity<EdgeSpacer>,
     /// 会话列表面板(点击底栏 panel-left 开合,主区内推开的真实面板)。
     sidebar_panel: Entity<SidebarPanel>,
-    /// AI 输入卡的编辑状态(gpui-component InputState,经 content → ai_input 下传)。
-    input: Entity<InputState>,
+    /// AI 输入卡的编辑状态(gpui-component TextareaState,经 content → ai_input 下传;
+    /// 2026-08-16 升级后 InputState 拆成单行/多行/代码三模式,auto_grow 只在多行档)。
+    input: Entity<TextareaState>,
     /// 当前工作文件夹(点输入卡下的项目托盘直接选,路径回显在托盘上)。
     project: Entity<Project>,
     /// 三条边的自动展开手势(纯决策,规则与测试见 edge_gesture.rs)。
@@ -36,7 +37,7 @@ impl RivusApp {
         // 输入卡编辑状态:多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
         // Enter 提交、Shift+Enter 换行(submit_on_enter)
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
                 .placeholder("请输入您的问题...")

@@ -1,8 +1,5 @@
 use gpui::*;
-use gpui_component::{
-    tooltip::{ManagedTooltipExt as _, TooltipPlacement},
-    v_flex, Icon,
-};
+use gpui_component::{tooltip::ManagedTooltipExt as _, Placement, v_flex, Icon};
 
 use crate::theme;
 
@@ -48,7 +45,7 @@ fn rail_icon(path: &'static str, tooltip: &'static str) -> impl IntoElement {
         .cursor_pointer()
         .text_color(rgb(theme::ICON))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(TooltipPlacement::Right, refined_tooltip(tooltip))
+        .managed_tooltip_at(Placement::Right, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(13.)))
 }
 

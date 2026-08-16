@@ -5,9 +5,11 @@ edition = "2021"
 
 [dependencies]
 # gpui / gpui_platform 必须钉到 gpui-component 期望的同一 rev,否则两个 gpui 源冲突。
-# rev 来自 gpui-component 根 Cargo.toml 的 [workspace.dependencies]。
-gpui = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe", features = ["font-kit"] }
+# 上游已不再在根 Cargo.toml 钉 rev(跟 zed main 走),rev 改取上游 Cargo.lock 的解析值;
+# 同时 vendor/gpui-component/Cargo.toml 里的 zed 系条目也钉同一值(见 CLAUDE.md 依赖铁律)。
+# 2026-08-16 升级:1d217ee3(06-12)→ cc053a4a(08-07),vendor 快照 fd3bc2b。
+gpui = { git = "https://github.com/zed-industries/zed", rev = "cc053a4a6fa2fd0e8793201ed9099466af1be0b1" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "cc053a4a6fa2fd0e8793201ed9099466af1be0b1", features = ["font-kit"] }
 # gpui-component 跟随 main;Cargo.lock 锁定具体 commit。包名用连字符。
 gpui-component = { git = "https://github.com/longbridge/gpui-component" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component" }

@@ -1,10 +1,9 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{
     h_flex,
-    tooltip::{ManagedTooltipExt as _, TooltipPlacement},
-    v_flex, Icon, Sizable,
+    tooltip::ManagedTooltipExt as _, Placement, v_flex, Icon,
 };
 
 use crate::project::Project;
@@ -19,7 +18,7 @@ fn hover_icon(id: &'static str, path: &'static str, tooltip: &'static str) -> im
         .cursor_pointer()
         .text_color(rgb(theme::ICON))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(TooltipPlacement::Above, refined_tooltip(tooltip))
+        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(13.)))
 }
 
@@ -41,7 +40,7 @@ fn model_selector() -> impl IntoElement {
 
 /// 发送圆钮:空内容呈浅灰禁用感、不可点;有内容黑色实钮,hover 变亮,点击清空输入
 /// (现阶段无后端,发送 = 清空回占位符;将来会话管道接在这里)。
-fn send_button(input: &Entity<InputState>, has_text: bool) -> impl IntoElement {
+fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
     let input = input.clone();
     div()
         .id("send-button")
@@ -86,7 +85,9 @@ fn project_tray(
     h_flex()
         // 不定死宽:随卡收窄;mx(8) 让托盘两侧各比卡收 8px(第二层纸的探出感)
         .mx(px(8.))
-        .h(px(40.))
+        // 31 与底栏同规格(13px 图标的横条),且 (31-13)/2=9 落整像素;
+        // 原 40 偏松,2026-08-16 随输入卡一起收紧。
+        .h(px(31.))
         .flex_none()
         .items_center()
         .px(px(14.))
@@ -183,7 +184,7 @@ fn project_tray(
 /// 居中 AI 输入卡(上限 760px,窄纸时随 content 的包装层收窄):真实文本输入 +
 /// 底部一行(附件 · 模型选择 · 发送),卡下挂项目托盘条(卡+托盘整体随纸居中)。
 pub fn ai_input(
-    input: &Entity<InputState>,
+    input: &Entity<TextareaState>,
     focused: bool,
     has_text: bool,
     project: &Entity<Project>,
@@ -196,7 +197,7 @@ pub fn ai_input(
 }
 
 /// 输入卡本体(卡面、描边、阴影、文本区与底部图标行)。宽度由外层约束。
-fn input_card(input: &Entity<InputState>, focused: bool, has_text: bool) -> impl IntoElement {
+fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> impl IntoElement {
     v_flex()
         .w_full()
         .rounded(px(12.))
@@ -227,21 +228,24 @@ fn input_card(input: &Entity<InputState>, focused: bool, has_text: bool) -> impl
         ])
         .px(px(14.))
         .pb(px(10.))
-        // 文本输入区:无边框透明嵌入,去掉组件默认内边距,由卡片统一留白;
-        // 行高补回 23px(gpui 默认 φ×14px,即原静态占位行盒),否则组件的 1.25rem 会让卡矮 3px;
-        // small 尺寸只为把光标降到 0.75×行高≈17px 贴合 14px 字(内边距/字号均已显式覆盖,无其它影响)。
+        // 文本输入区:appearance(false) 走生输入框(vendor 补丁保证引擎内边距为零,
+        // 见 CLAUDE.md 依赖铁律),留白全由卡片统一控制;行高补回 23px(引擎默认
+        // 1.25rem=20px,会让卡矮 3px)。
         // 包裹层是点击热区:图标行以上的整片(顶留白+文本行+下方空白,约卡面上 2/3)按下即聚焦出光标,
-        // 不只文字基线;点在文字上时 Input 自会精确定位,这里的 focus 幂等不冲突。
-        // 竖向节奏不变:pt14 + 行23 + pb32(原 gap12+留白8+gap12)。
+        // 不只文字基线;点在文字上时输入组件自会精确定位,这里的 focus 幂等不冲突。
+        // 竖向节奏:pt14 + 行23 + pb42 + 图标行26 + 卡底pb10 = 卡高115。
+        // pb 的三档史:52(旧)→32(嫌高收回)→42(32 嫌矮,取两档正中,2026-08-16);
+        // 引擎曾各塞 8px 内边距(卡高 141)已靠 vendor 补丁③归零,勿再调 pb 补偿引擎。
         .child(
             v_flex()
                 .cursor_text()
                 .pt(px(14.))
-                .pb(px(52.))
+                .pb(px(42.))
                 .child(
-                    Input::new(input)
+                    // Textarea 是 UI 层样式壳(Styled/appearance 可用);.small() 不再
+                    // 存在——appearance(false) 下尺寸本就被下面显式样式全覆盖,删之无视觉差
+                    Textarea::new(input)
                         .appearance(false)
-                        .small()
                         .p_0()
                         .text_size(px(14.))
                         .line_height(px(23.)),

@@ -601,9 +601,10 @@ fn panel_entry_row(
 /// 不是它们的子项,不缩进到入口行文字那一列(280 宽的窄柱也省不起那 21px)。
 /// 标题不可点、不需要底色矩形,所以直接 px(20),不走入口行 mx8+px12 的分离。
 ///
-/// 标题取 ICON_STRONG(面板里最实的一档字,与入口行选中态同色),空态文案取
-/// TEXT_PLACEHOLDER(与输入卡占位符同值)——两者都是「此处暂无内容」,同语义同色。
-/// 分组之间靠字重/字色落差与留白分层,不画分隔线(与「面板和纸靠色差分界」同规矩)。
+/// 标题色 2026-08-16 由 ICON_STRONG 改 TEXT_MUTED(用户要求:面板文字色统一,
+/// 标题与入口行同色,分层只靠 MEDIUM 字重与留白);空态文案取 TEXT_PLACEHOLDER
+/// (与输入卡占位符同值)——「此处暂无内容」语义,刻意比正文浅一档。
+/// 分组之间不画分隔线(与「面板和纸靠色差分界」同规矩)。
 fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoElement {
     v_flex()
         .w_full()
@@ -615,7 +616,7 @@ fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoE
             div()
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::ICON_STRONG))
+                .text_color(rgb(theme::TEXT_MUTED))
                 .child(title),
         )
         .child(
