@@ -1,6 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, Icon};
 
+use crate::chrome::{BAR_SIZE, ICON_SIZE};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -26,9 +27,12 @@ fn control_button(
 ) -> impl IntoElement {
     // 关闭钮沿用 Windows 惯例:悬停红底白叉;其余悬停浅灰底 + 图标加深
     let (hover_bg, hover_fg) = if danger {
-        (rgb(0xC42B1C), rgb(0xFFFFFF))
+        (
+            rgb(theme::WINDOW_CLOSE_HOVER_BG),
+            rgb(theme::WINDOW_CLOSE_HOVER_FG),
+        )
     } else {
-        (rgb(0xE9E9E9), rgb(theme::ICON_STRONG))
+        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(theme::ICON_STRONG))
     };
     div()
         .id(id)
@@ -74,7 +78,11 @@ fn login_area() -> impl IntoElement {
                 .text_color(rgb(theme::ICON))
                 .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
                 // 13px 盒在 31px 栏居中即整数偏移 9,不加补偿
-                .child(Icon::empty().path("icons/chevron-down.svg").size(px(13.))),
+                .child(
+                    Icon::empty()
+                        .path("icons/chevron-down.svg")
+                        .size(px(ICON_SIZE)),
+                ),
         )
 }
 
@@ -85,7 +93,7 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
     h_flex()
         .id("title-bar")
         .w_full()
-        .h(px(31.))
+        .h(px(BAR_SIZE))
         .flex_none()
         .justify_between()
         // 左侧:纯可拖拽空白

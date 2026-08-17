@@ -1,5 +1,6 @@
 //! 设计稿配色令牌(hex,0xRRGGBB)。用 `gpui::rgb(theme::X)` 使用。
-#![allow(dead_code)]
+//!
+//! 没有 `allow(dead_code)`:令牌一旦没人引用就该删,靠编译器提醒。
 
 /// 窗口底 / chrome 底:四级明度阶梯最暗档(暖调族)。
 /// 阶梯(2026-07-23 定,v2 整体提亮):输入卡 FFFFFF > 主区纸 FCFCFA > 会话面板
@@ -30,8 +31,8 @@ pub const CARD_SHADOW_FAR: u32 = 0x1018280F;
 /// 发送按钮底色与悬停底色(gray-900 / gray-800)。
 pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
-/// 墨色主按钮按压底色(gray-950):悬停向上提亮、按压向下压暗,方向分明,读作"按进去"。
-pub const SEND_BG_ACTIVE: u32 = 0x030712;
+/// 发送钮上的箭头:墨底上的反白前景。
+pub const SEND_FG: u32 = 0xFFFFFF;
 pub const ICON: u32 = 0x666666;
 pub const ICON_STRONG: u32 = 0x344054;
 /// 菜单栏未选中项文字(与 ICON_STRONG 同族 gray-500)。
@@ -42,8 +43,37 @@ pub const TEXT_MUTED: u32 = 0x667085;
 pub const TEXT_PLACEHOLDER: u32 = 0xB4BCC8;
 /// 输入卡面:纯白,浮于暖灰纸面之上(与 CONTENT_BG 构成纸/卡两层)。
 pub const INPUT_BG: u32 = 0xFFFFFF;
-pub const PANEL_BG: u32 = 0xF6F6F6;
-pub const BADGE_BG: u32 = 0xF2F4F7;
+/// 输入光标 gray-600:#344054 看着近黑、品牌蓝太跳,取中间档。
+/// 由 `main.rs` 覆盖进 gpui-component 全局主题(与 TEXT_PLACEHOLDER 同为三槽之一,
+/// 那两槽已引用本模块,这一槽不该再是裸字面量)。
+pub const CARET: u32 = 0x475467;
+
+// ── 会话面板行三档反馈底色 ─────────────────────────────────────────────
+// 以面板底 PANEL_SIDE_BG 的**绿通道**(0xF9F8F5 → G=248)为基准记亮度差:
+// 悬停 Δ6(G=242)/ 选中 Δ11(G=237)/ 按下 Δ17(G=231),三档递进。
+// 2026-07-29 悬停 Δ4.3→6、选中 Δ7.9→11 各提约 1.4 倍——原值太淡,选中行与面板底
+// 几乎分不开;先试过 1.8 倍(Δ8/Δ14)嫌过。加深时色度要同比加浓(悬停 R-B 6→7,
+// 选中 B-R 4→7),否则会褪成灰、丢掉冷暖分工。
+// 改 PANEL_SIDE_BG 时这三档要一起重算——Δ 关系没有编译期约束,只有这段注释。
+/// 悬停:暖调平铺底色(取面板暖色族),扁平不浮起,与面板同温。
+pub const ROW_BG_HOVER: u32 = 0xF4F2ED;
+/// 选中:常亮冷灰底,标示当前所在页,常驻不随光标走。
+pub const ROW_BG_SELECTED: u32 = 0xEBEDF2;
+/// 按压:瞬间再深一档,点击有落点感,松手即转选中态。
+pub const ROW_BG_ACTIVE: u32 = 0xE4E7EC;
+
+// ── 模式切换器(Cowork / Code)─────────────────────────────────────────
+/// 槽底:比面板底深半档(G=240,Δ8),显形但不抢眼。
+pub const SWITCH_TRACK_BG: u32 = 0xEFF0F3;
+/// 滑块:纯白,从槽底浮起一层(同输入卡的纸/卡分层手法)。
+pub const SWITCH_SLIDER_BG: u32 = 0xFFFFFF;
+
+// ── 自绘窗控钮 ─────────────────────────────────────────────────────────
+/// 最小化/最大化悬停底:中性浅灰,只作命中反馈,不进暖调阶梯。
+pub const WINDOW_CTRL_HOVER_BG: u32 = 0xE9E9E9;
+/// 关闭钮悬停:沿用 Windows 惯例的红底白叉。
+pub const WINDOW_CLOSE_HOVER_BG: u32 = 0xC42B1C;
+pub const WINDOW_CLOSE_HOVER_FG: u32 = 0xFFFFFF;
 
 /// Tooltip 配色:白底浮层,文字用 ICON_STRONG 蓝灰(比纯黑柔,比 ICON 灰实)。
 pub const TOOLTIP_BG: u32 = 0xFFFFFF;

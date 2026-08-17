@@ -1,11 +1,13 @@
 mod ai_input;
 mod app;
 mod assets;
+mod chrome;
 mod content;
 mod edge_gesture;
 mod edge_spacer;
 mod project;
 mod reveal;
+mod row_icon;
 mod sidebar;
 mod sidebar_panel;
 mod status_bar;
@@ -28,16 +30,17 @@ fn main() {
             .add_fonts(vec![font.data])
             .expect("failed to register embedded Noto Sans SC");
         gpui_component::init(cx);
+        // 组件库全局主题的三槽覆盖(一次性拿 global_mut,不分三次)
+        let global = gpui_component::Theme::global_mut(cx);
         // 组件库「muted」文字(输入框占位符等)取 gray-400/gray-300 之间:真实输入框
         // 占位符应比正文明显浅(原设计稿是静态图,#666666 画得偏深),也让光标凸显;
         // gray-400 #98A2B3 仍偏深,再浅一档,但不到 gray-300 #D0D5DD 那么虚
-        gpui_component::Theme::global_mut(cx).muted_foreground =
-            rgb(theme::TEXT_PLACEHOLDER).into();
-        // 输入光标 gray-600:#344054 看着近黑、品牌蓝太跳,取中间档
-        gpui_component::Theme::global_mut(cx).caret = rgb(0x475467).into();
+        global.muted_foreground = rgb(theme::TEXT_PLACEHOLDER).into();
+        // 输入光标 gray-600(取值理由见 theme::CARET)
+        global.caret = rgb(theme::CARET).into();
         // 整窗字体 Noto Sans SC(思源黑体,系统已装):中英文同族一致,
         // 替代 .SystemUIFont(Windows 下 Segoe UI + 雅黑混排的"出厂感"来源)
-        gpui_component::Theme::global_mut(cx).font_family = "Noto Sans SC".into();
+        global.font_family = "Noto Sans SC".into();
 
         let window_options = WindowOptions {
                 titlebar: Some(TitleBar::title_bar_options()),

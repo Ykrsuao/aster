@@ -1,26 +1,11 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::{
-    h_flex,
-    tooltip::ManagedTooltipExt as _, Placement, v_flex, Icon,
-};
+use gpui_component::{h_flex, v_flex, Icon, Placement};
 
+use crate::chrome::{card_shadow, chrome_icon, BAR_SIZE, ICON_SIZE};
 use crate::project::Project;
-use crate::sidebar::refined_tooltip;
 use crate::theme;
-
-/// 可 hover 的操作图标:静置灰、悬停加深 + 手型 + 悬停文字提示(同族浮层)。
-/// 颜色设在包装层,Icon 不设色时继承 window 文字色,hover 才能生效。
-fn hover_icon(id: &'static str, path: &'static str, tooltip: &'static str) -> impl IntoElement {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .text_color(rgb(theme::ICON))
-        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
-        .child(Icon::empty().path(path).size(px(13.)))
-}
 
 /// 模型选择(文字 + 下拉箭头):整体 hover 加深 + 手型;下拉菜单是后续工作。
 fn model_selector() -> impl IntoElement {
@@ -58,7 +43,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
             Icon::empty()
                 .path("icons/arrow-up.svg")
                 .size(px(14.))
-                .text_color(rgb(0xFFFFFF)),
+                .text_color(rgb(theme::SEND_FG)),
         )
         .when(has_text, |btn| {
             btn.cursor_pointer()
@@ -85,9 +70,9 @@ fn project_tray(
     h_flex()
         // 不定死宽:随卡收窄;mx(8) 让托盘两侧各比卡收 8px(第二层纸的探出感)
         .mx(px(8.))
-        // 31 与底栏同规格(13px 图标的横条),且 (31-13)/2=9 落整像素;
+        // 与底栏同规格的横条(13px 图标的横条,且 (31-13)/2=9 落整像素);
         // 原 40 偏松,2026-08-16 随输入卡一起收紧。
-        .h(px(31.))
+        .h(px(BAR_SIZE))
         .flex_none()
         .items_center()
         .px(px(14.))
@@ -141,15 +126,17 @@ fn project_tray(
                         .child(
                             div()
                                 .relative()
-                                .w(px(13.))
-                                .h(px(13.))
+                                .w(px(ICON_SIZE))
+                                .h(px(ICON_SIZE))
                                 .child(
                                     div()
                                         .absolute()
                                         .inset_0()
                                         .group_hover("project-tray-hit", |s| s.invisible())
                                         .child(
-                                            Icon::empty().path("icons/folder.svg").size(px(13.)),
+                                            Icon::empty()
+                                                .path("icons/folder.svg")
+                                                .size(px(ICON_SIZE)),
                                         ),
                                 )
                                 .child(
@@ -158,7 +145,7 @@ fn project_tray(
                                         .inset_0()
                                         .invisible()
                                         .group_hover("project-tray-hit", |s| s.visible())
-                                        .child(Icon::empty().path(hover_path).size(px(13.))),
+                                        .child(Icon::empty().path(hover_path).size(px(ICON_SIZE))),
                                 ),
                         )
                 })
@@ -209,23 +196,8 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
         } else {
             rgba(theme::CARD_BORDER)
         })
-        // 两层软阴影把卡从纸面"浮"起:近层贴触 + 远层环境,均为低透明度
-        .shadow(vec![
-            BoxShadow {
-                color: rgba(theme::CARD_SHADOW_NEAR).into(),
-                offset: point(px(0.), px(2.)),
-                blur_radius: px(6.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-            BoxShadow {
-                color: rgba(theme::CARD_SHADOW_FAR).into(),
-                offset: point(px(0.), px(12.)),
-                blur_radius: px(28.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-        ])
+        // 两层软阴影把卡从纸面"浮"起(与悬停提示同族,见 chrome::card_shadow)
+        .shadow(card_shadow())
         .px(px(14.))
         .pb(px(10.))
         // 文本输入区:appearance(false) 走生输入框(vendor 补丁保证引擎内边距为零,
@@ -265,7 +237,11 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
                 .w_full()
                 .items_end()
                 .gap(px(16.))
-                .child(hover_icon("attach", "icons/paperclip.svg", "添加附件"))
+                .child(chrome_icon(
+                    "icons/paperclip.svg",
+                    "添加附件",
+                    Placement::Top,
+                ))
                 .child(div().flex_1())
                 .child(model_selector())
                 .child(send_button(input, has_text)),

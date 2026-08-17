@@ -1,9 +1,7 @@
 use gpui::*;
 
+use crate::chrome::BAR_SIZE;
 use crate::reveal::{collapse_and_unmount, HasReveal, RevealState, ANIMATION_DURATION};
-
-/// 栏体尺寸:三条边一律 31px。触发区宽度同源(见 `app.rs::TRIGGER`)。
-pub const BAR_SIZE: f32 = 31.;
 
 /// 垫片让位的方向:决定动画改的是宽还是高。
 #[derive(Clone, Copy)]

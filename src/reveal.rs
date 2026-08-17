@@ -44,6 +44,16 @@ fn lerp_size(phase: RevealPhase, from: f32, delta: f32, open_size: f32) -> f32 {
     from + (target - from) * delta
 }
 
+/// gpui `ease_out_quint` 的手抄件:反向续走要推算「此刻屏上的实际尺寸」,
+/// 而 gpui 只把缓动交给渲染管线,拿不到进度值,只能自己算一遍。
+///
+/// **两者必须逐点一致**——换一条式子推算就与画面对不上,反向那一瞬间即是一次闪跳。
+/// 这条约束跨 crate,升级 gpui 时没有任何编译期信号,靠
+/// [`tests::hand_copy_matches_gpui_ease_out_quint`] 钉住。
+fn ease_out_quint_copy(t: f32) -> f32 {
+    1. - (1. - t).powi(5)
+}
+
 /// 边栏与面板共用的开合状态机:统一处理反向续走、动画票据与延迟卸载。
 pub struct RevealState {
     phase: RevealPhase,
@@ -119,10 +129,12 @@ impl RevealState {
     fn size_now(&self, open_size: f32) -> f32 {
         let elapsed = self.animation_started.elapsed().as_secs_f32();
         let t = (elapsed / ANIMATION_DURATION.as_secs_f32()).min(1.);
-        // 与渲染同一个缓动式(ease_out_quint):换一条式子推算就与画面对不上,
-        // 反向那一瞬间即是一次闪跳。
-        let eased = 1. - (1. - t).powi(5);
-        lerp_size(self.phase, self.animation_from, eased, open_size)
+        lerp_size(
+            self.phase,
+            self.animation_from,
+            ease_out_quint_copy(t),
+            open_size,
+        )
     }
 }
 
@@ -155,6 +167,22 @@ pub fn collapse_and_unmount<T: HasReveal>(view: &mut T, open_size: f32, cx: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 反向续走的估算式必须与渲染用的 gpui `ease_out_quint` 逐点一致,否则
+    /// 「从当前屏上尺寸续走」算出来的起点与画面上那一帧对不上,反向即闪跳。
+    /// 这条约束跨 crate,升级 gpui 时没有编译期信号——只有这里会红。
+    #[test]
+    fn hand_copy_matches_gpui_ease_out_quint() {
+        let gpui_easing = gpui::ease_out_quint();
+        for i in 0..=100 {
+            let t = i as f32 / 100.;
+            let (ours, theirs) = (ease_out_quint_copy(t), gpui_easing(t));
+            assert!(
+                (ours - theirs).abs() < 1e-6,
+                "缓动式与 gpui 漂移:t={t} 手抄={ours} gpui={theirs}"
+            );
+        }
+    }
 
     #[test]
     fn collapse_only_finishes_for_the_active_epoch() {

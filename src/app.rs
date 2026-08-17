@@ -2,6 +2,7 @@ use gpui::*;
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
+use crate::chrome::BAR_SIZE;
 use crate::edge_gesture::{Edge, EdgeGesture, EdgeSet};
 use crate::edge_spacer::{EdgeSpacer, SpacerAxis};
 use crate::project::Project;
@@ -12,9 +13,12 @@ use crate::theme;
 use crate::title_bar::{logo_img, title_bar};
 
 pub struct RivusApp {
-    title_bar: Entity<EdgeSpacer>,
-    sidebar: Entity<EdgeSpacer>,
-    status_bar: Entity<EdgeSpacer>,
+    /// 三条边的透明让位块,下标 = [`Edge::index`]。
+    ///
+    /// 名字带 `spacer` 后缀是必要的:图层1 那三条栏的纯函数叫 `title_bar` /
+    /// `sidebar_rail` / `status_bar`,而这里装的是图层2 的垫片——两层平面模型里
+    /// 最容易读串的一对概念,曾经字段与函数同名。
+    spacers: [Entity<EdgeSpacer>; Edge::COUNT],
     /// 会话列表面板(点击底栏 panel-left 开合,主区内推开的真实面板)。
     sidebar_panel: Entity<SidebarPanel>,
     /// AI 输入卡的编辑状态(gpui-component TextareaState,经 content → ai_input 下传;
@@ -28,10 +32,12 @@ pub struct RivusApp {
 
 impl RivusApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // 三条边的透明让位块:key 各不相同,否则 gpui 按 id 存的动画进度会串台
-        let title_bar = cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "titlebar-spacer"));
-        let sidebar = cx.new(|_| EdgeSpacer::new(SpacerAxis::Width, "sidebar-spacer"));
-        let status_bar = cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "statusbar-spacer"));
+        // 三条边的透明让位块:动画 key 各不相同,否则 gpui 按 id 存的动画进度会串台
+        let spacers = [
+            cx.new(|_| EdgeSpacer::new(SpacerAxis::Width, "sidebar-spacer")),
+            cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "titlebar-spacer")),
+            cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "statusbar-spacer")),
+        ];
         let sidebar_panel = cx.new(|cx| SidebarPanel::new(cx));
         let project = cx.new(|_| Project::new());
         // 输入卡编辑状态:多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
@@ -61,9 +67,7 @@ impl RivusApp {
         })
         .detach();
         Self {
-            title_bar,
-            sidebar,
-            status_bar,
+            spacers,
             sidebar_panel,
             input,
             project,
@@ -80,20 +84,17 @@ impl RivusApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let spacer_open = |edge: Edge| self.spacers[edge.index()].read(cx).is_expanded();
         let open = EdgeSet {
-            left: self.sidebar.read(cx).is_expanded(),
-            top: self.title_bar.read(cx).is_expanded(),
-            bottom: self.status_bar.read(cx).is_expanded(),
+            left: spacer_open(Edge::Left),
+            top: spacer_open(Edge::Top),
+            bottom: spacer_open(Edge::Bottom),
         };
         let decision = self
             .gesture
             .on_move(ev.position, window.viewport_size().height, open);
         for edge in Edge::ALL {
-            let spacer = match edge {
-                Edge::Left => &self.sidebar,
-                Edge::Top => &self.title_bar,
-                Edge::Bottom => &self.status_bar,
-            };
+            let spacer = &self.spacers[edge.index()];
             if decision.expand.get(edge) {
                 spacer.update(cx, |spacer, cx| spacer.expand(cx));
             }
@@ -134,8 +135,8 @@ impl Render for RivusApp {
                             .absolute()
                             .left_0()
                             .top_0()
-                            .w(px(31.))
-                            .h(px(31.))
+                            .w(px(BAR_SIZE))
+                            .h(px(BAR_SIZE))
                             .flex()
                             .items_center()
                             .pl(px(9.))
@@ -148,7 +149,7 @@ impl Render for RivusApp {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .h(px(31.))
+                            .h(px(BAR_SIZE))
                             .child(title_bar(window)),
                     )
                     // 左柱:左缘 31px(导航图标)
@@ -158,7 +159,7 @@ impl Render for RivusApp {
                             .left_0()
                             .top_0()
                             .bottom_0()
-                            .w(px(31.))
+                            .w(px(BAR_SIZE))
                             .child(sidebar_rail()),
                     )
                     // 底条:下缘 31px(左右两组图标)
@@ -168,7 +169,7 @@ impl Render for RivusApp {
                             .bottom_0()
                             .left_0()
                             .right_0()
-                            .h(px(31.))
+                            .h(px(BAR_SIZE))
                             .child(status_bar(&self.sidebar_panel, panel_open)),
                     ),
             )
@@ -178,11 +179,11 @@ impl Render for RivusApp {
             .child(
                 v_flex()
                     .size_full()
-                    .child(self.title_bar.clone())
+                    .child(self.spacers[Edge::Top.index()].clone())
                     .child(
                         h_flex()
                             .flex_1()
-                            .child(self.sidebar.clone())
+                            .child(self.spacers[Edge::Left.index()].clone())
                             .child(self.sidebar_panel.clone())
                             .child(crate::content::content(
                                 &self.input,
@@ -192,7 +193,7 @@ impl Render for RivusApp {
                                 project_label,
                             )),
                     )
-                    .child(self.status_bar.clone()),
+                    .child(self.spacers[Edge::Bottom.index()].clone()),
             )
     }
 }

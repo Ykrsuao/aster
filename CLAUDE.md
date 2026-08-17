@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2400 行、14 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2850 行、16 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -18,7 +18,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 测试集中在资源完整性(`src/assets.rs`)与共享开合状态机(`src/reveal.rs`)。UI 渲染代码不强套单测,只有有逻辑处才写。
+- 当前 31 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
 
@@ -31,7 +32,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - `gpui` / `gpui_platform` 必须钉到 gpui-component 期望的**同一个 zed rev**(当前 `cc053a4a`,2026-08-07),否则两份 gpui 源冲突、编译不过。**上游已不在根 Cargo.toml 钉 rev(跟 zed main 走)**,rev 改从上游 Cargo.lock 的解析值抄;同时 `vendor/gpui-component/Cargo.toml` 里五条 zed 系条目也钉同一值(上游刷新后要重钉)。升级需这些依赖成对手动同步。2026-08-16 已从 1d217ee3(06-12) 升到当前组合,vendor 快照为上游 `fd3bc2b`(根 Cargo.toml + crates/ 共 657 文件)。
 - Cargo.toml 里包名用连字符(`gpui-component-assets`),代码里 `use` 下划线(`gpui_component_assets`)。
-- `[patch]` 把 gpui-component 指向 **`vendor/gpui-component/`**(本地 fork,文件已入库,保证换机可编译)。当前本地补丁**四处**:① `crates/base/src/input/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 2026-08 起为 2;文件已随重构从 crates/ui 迁到 crates/base);② `crates/ui/src/tooltip.rs` 把 `ManagedTooltipExt` 从 `pub(crate)` 改 `pub`——上游迁移到窗口级 TooltipOverlay 引擎时收掉了这个 trait,外部应用就没有给裸 div 挂自绘 tooltip 的入口了(实现本身零改动);③ `crates/ui/src/input/input.rs` 的 `set_editor_paddings` 加 `&& self.appearance` 守卫——多行输入的引擎内边距存在 state 里,元素上的 `.p_0()` 够不着,`appearance(false)` 的生输入框会被塞进上下各 8px 隐藏 padding(输入卡曾因此从 125 涨到 141);④ `crates/base/src/tooltip.rs` 的 `SHOW_DELAY` 500→200ms——上游半秒悬停延迟在手感上偏迟钝(2026-08-16 用户反馈)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/git/checkouts/` 缓存。刷新 vendor 快照时这四处要重打。**
+- `[patch]` 把 gpui-component 指向 **`vendor/gpui-component/`**(本地 fork,文件已入库,保证换机可编译)。当前本地补丁**四处**,每处注释都以 `Local fork patch` 开头:① `crates/base/src/input/base/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 2026-08 起为 2);② `crates/ui/src/tooltip.rs` 把 `ManagedTooltipExt` 从 `pub(crate)` 改 `pub`——上游迁移到窗口级 TooltipOverlay 引擎时收掉了这个 trait,外部应用就没有给裸 div 挂自绘 tooltip 的入口了(实现本身零改动);③ `crates/ui/src/input/input.rs` 的 `set_editor_paddings` 加 `&& self.appearance` 守卫——多行输入的引擎内边距存在 state 里,元素上的 `.p_0()` 够不着,`appearance(false)` 的生输入框会被塞进上下各 8px 隐藏 padding(输入卡曾因此从 125 涨到 141);④ `crates/base/src/tooltip.rs` 的 `SHOW_DELAY` 500→200ms——上游半秒悬停延迟在手感上偏迟钝(2026-08-16 用户反馈)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/git/checkouts/` 缓存。刷新 vendor 快照时这四处要重打**——`tests/vendor_patches.rs` 会校验四处都在(标记计数 + 逐条特征值),丢了就是红灯,不必靠肉眼记。改动补丁数量时同步更新那份清单与本节。
 - gpui / gpui-component 的 API 以 `~/.cargo/git/checkouts/` 里已检出的源码(以及 `vendor/`)为准。某个 `Styled` 方法名编译不过时去源码查最接近的助手(如 `.rounded_2xl()`),不要臆造。
 - 2026-08-16 起 gpui-component 的输入 API 按模式拆分:单行 `InputState`、多行 `TextareaState`(auto_grow/soft_wrap 只在这档)、代码 `EditorState`。输入卡用的是 `TextareaState` + `Textarea` 元素(UI 层样式壳,有 `Styled`/`appearance`,无 `.small()`)。tooltip 定位枚举 `TooltipPlacement::Above/Right` 改为根导出的 `Placement::Top/Right`。
 
@@ -48,7 +49,18 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `RevealState` 开合状态机。
 
+三个垫片在 `RivusApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,下标 = `Edge::index()`。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
+
 两条硬规矩:**chrome 上禁止带底色/描边的浮起小控件**(裸形态与底同平面);**布局一律 flex,不做像素坐标绝对定位**,唯一例外是吸满窗口的 `inset_0` 覆盖层(缩放安全)。
+
+### 图层1 公共构件 `chrome.rs`
+
+横跨三条栏与输入卡的规格与构件收在这里,不要在各文件里再抄一份:
+
+- **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
+- **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
+- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏 / 输入卡的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id。返回 `Stateful<Div>` 而非 `impl IntoElement`,好让底栏的开关图标在其上再挂 `on_click` 与 active 基色(`status_bar::toggle_icon`)。
+- **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
 
 ### 边缘展开策略(`edge_gesture.rs`)
 
@@ -56,7 +68,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、三条边开合态,输出该展开/收回哪几条边。`app.rs::handle_mouse_move` 只负责读开合态、把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——四条规则每条都有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
 
-三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。
+三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。触发区宽度取 `chrome::BAR_SIZE`。
 
 - **展开**:在某边 31px 触发区内,**朝该边累计净移动 ≥8px** 才展开(150ms ease-out)。纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
 - **反向即清零,且不留负债**:累计 clamp 到 0。不 clamp 的话反向走得越远越难唤出栏,手感是「刚从栏上挪开一点就唤不动了」。
@@ -77,16 +89,25 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 200–480 并记住用户拖出的值。
 
+- **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
 - **拖拽**:`on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源,不能相减**;改由首个 `drag_move` 用绝对坐标记锚、后续算纯增量。
-- **模式切换器**:Cowork / Code。滑块起点取**旧**模式位置滑向新位。重开面板时 `expand()` 会把 `slider_from` 对齐到当前模式,`from == to` 动画自然静止,不闪滑。
-- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask。Project / Schedule 只在 Cowork 出现(判据 `visible_in`);NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,`set_mode` 把选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页。
-- **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。底色以面板底亮度为基准记差:悬停 Δ6(暖调)/ 选中 Δ11(冷灰)/ 按下 Δ17。加深时色度要同比加浓,否则会褪成灰、丢掉冷暖分工。
-- **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**(`play_row_motion`):① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(两种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在 true。播放中再次进入直接返回,不重放。
-- **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。技能行同样拆层:方块和圆静止,只让三角形上浮。动效状态收在 `RowIcon` 变体里,不做成 `panel_entry_row` 的独立参数。
+- **模式切换器**:Cowork / Code。滑块起点取**旧**模式位置滑向新位。重开面板时 `expand()` 会把 `slider_from` 对齐到当前模式,`from == to` 动画自然静止,不闪滑。两项(`mode_item`)与滑块位置(`Mode::slider_pos`)都只有一份实现——原先两项是 36 行逐字复制,漏改一处切换器就左右不对称。
+- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask。Project / Schedule 只在 Cowork 出现(判据 `visible_in`);NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
+- **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
+- **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**(`play_row_motion`):① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在 true。播放中再次进入直接返回,不重放。熄灯时长向图标形态自己要(`RowIcon::hold_ms`),与渲染动画同源。
+
+### 入口行图标动效 `row_icon.rs`
+
+与「会话面板」这个概念零耦合:输入图标**规格** + 动效**状态**,输出一个元素。
+
+- **规格与状态分开**:`RowIcon` 只描述「图标是什么」(编译期常量),`RowMotion { playing, epoch }` 是每帧在变的状态。两者曾塞在同一个 enum 变体里,后果是四行入口的每个构造点都要把状态元组拆开写进图标定义中间。
+- **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。技能行同样拆层:方块和圆静止,只让三角形上浮。
+- **位移类动效共用 `half_wave` 半波正弦包络**,「终点回原位」这条不变量因此只需守一次;它单独成函数也是为了能测——`Transformation` 的字段与 `into_matrix` 都是私有的,拿到变换值之后反而验不了。
+- **换枚两层的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
 
 ### 状态组件 vs 纯函数
 
-有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 的纯函数**,垫片视图已全部搬进 `edge_spacer.rs`。
+有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
 - 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
 - `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(`cx.prompt_for_paths`,单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
@@ -94,7 +115,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ### 主题 / 字体 / 资源
 
 - **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。核心是**四级暖调明度阶梯**:输入卡 `FFFFFF` > 主区纸 `FDFDFC` > 会话面板 `F9F8F5` > 栏 `F2F1ED`,每档落差 3–6,全族统一暖调。加新表面时插进这个阶梯,别引入冷调白。
-- `main.rs` 覆盖 gpui-component 全局主题三槽:`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `0x475467`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
+- **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),这层关系只有注释守着,改 `PANEL_SIDE_BG` 时那三档要一起重算。
+- `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
 - **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律 `Icon::empty().path("icons/<name>.svg")` 显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。新增图标/资源要同步 `assets.rs` 测试的 `REQUIRED` 清单——当前 34 项,与 `assets/icons/` 全量一一对应(其中 4 枚备而未渲染:archive、panel-right、panel-right-filled、user-round)。
 

@@ -7,7 +7,7 @@
 
 use gpui::{point, Pixels, Point};
 
-use crate::edge_spacer::BAR_SIZE;
+use crate::chrome::BAR_SIZE;
 
 /// 边缘触发区宽度,与栏体同宽——触发区正好盖住展开后栏体占的那一条。
 const TRIGGER: f32 = BAR_SIZE;
@@ -33,8 +33,12 @@ pub enum Edge {
 
 impl Edge {
     pub const ALL: [Edge; 3] = [Edge::Left, Edge::Top, Edge::Bottom];
+    /// 边数 = 垫片数组与累计数组的长度。加边时这里跟着加,下面的 match 漏改
+    /// 编译器会点出来。
+    pub const COUNT: usize = Self::ALL.len();
 
-    fn idx(self) -> usize {
+    /// 定序下标,用作 `RivusApp::spacers` 与 [`EdgeGesture::travel`] 的索引。
+    pub fn index(self) -> usize {
         match self {
             Edge::Left => 0,
             Edge::Top => 1,
@@ -102,8 +106,8 @@ pub struct EdgeGesture {
     /// 上一次鼠标位置,用于算移动增量。
     last: Option<Point<f32>>,
     /// 各边触发区内朝该边的净位移(≥0,越大越接近展开);离区或反向即清零。
-    /// 下标 = [`Edge::idx`]。
-    travel: [f32; 3],
+    /// 下标 = [`Edge::index`]。
+    travel: [f32; Edge::COUNT],
 }
 
 impl EdgeGesture {
@@ -139,7 +143,7 @@ impl EdgeGesture {
 
             // 已展开的边只判收回;它的累计一律清零,收回后要重新攒够才再展开
             if open.get(edge) {
-                self.travel[edge.idx()] = 0.;
+                self.travel[edge.index()] = 0.;
                 if distance > RELEASE {
                     decision.collapse.set(edge, true);
                 }
@@ -148,17 +152,17 @@ impl EdgeGesture {
 
             // 未展开的边:出了触发区、瞬移事件、或落在别的栏的领地里,都不累计
             if distance >= TRIGGER || teleport || self.shadowed(edge, pos, viewport_h, open) {
-                self.travel[edge.idx()] = 0.;
+                self.travel[edge.index()] = 0.;
                 continue;
             }
 
             // 反向即清零(max 0):来回蹭凑不满阈值,只有持续朝该边推才展开
-            let travel = (self.travel[edge.idx()] + edge.toward(dx, dy)).max(0.);
+            let travel = (self.travel[edge.index()] + edge.toward(dx, dy)).max(0.);
             if travel > EXPAND_TRAVEL {
-                self.travel[edge.idx()] = 0.;
+                self.travel[edge.index()] = 0.;
                 decision.expand.set(edge, true);
             } else {
-                self.travel[edge.idx()] = travel;
+                self.travel[edge.index()] = travel;
             }
         }
         decision

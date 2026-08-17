@@ -1,0 +1,100 @@
+//! `vendor/gpui-component/` 四处本地补丁的存在性护栏。
+//!
+//! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
+//! 只有跑起来才看得出光标变粗、tooltip 变迟钝、输入卡凭空长高 16px。CLAUDE.md
+//! 的「依赖铁律」记着要重打,但那是给人看的;这里让它变成红灯。
+//!
+//! 两层校验各有分工:
+//! - **标记计数**恰为 4 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
+//! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
+//!
+//! 本 crate 是 binary 无 lib target,这里只读文件、不 `use` 主 crate,所以能当
+//! 集成测试跑。
+
+use std::fs;
+use std::path::PathBuf;
+
+/// 补丁标记:四处补丁的注释统一以此开头,兼作计数锚点。
+const MARKER: &str = "Local fork patch";
+const VENDOR: &str = "vendor/gpui-component/crates";
+
+fn read(relative: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(VENDOR)
+        .join(relative);
+    fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("读不到 vendor 补丁文件 {}: {e}", path.display()))
+}
+
+/// 每处补丁:文件、说明、必须出现的特征串。
+/// 特征串取「补丁改出来的那个值」本身,不取周边代码——上游重排格式不该误报。
+const PATCHES: &[(&str, &str, &str)] = &[
+    (
+        "base/src/input/base/blink_cursor.rs",
+        "① 桌面端光标宽钉 1px(上游 2026-08 起为 2)",
+        "pub(super) const CURSOR_WIDTH: Pixels = px(1.);",
+    ),
+    (
+        "ui/src/tooltip.rs",
+        "② ManagedTooltipExt 由 pub(crate) 放开为 pub,\
+         否则外部应用没有给裸 div 挂自绘 tooltip 的入口",
+        "pub trait ManagedTooltipExt",
+    ),
+    (
+        "ui/src/input/input.rs",
+        "③ set_editor_paddings 加 appearance 守卫,\
+         否则 appearance(false) 的生输入框被塞进上下各 8px 隐藏 padding",
+        "&& self.appearance",
+    ),
+    (
+        "base/src/tooltip.rs",
+        "④ tooltip 悬停延迟 500→200ms",
+        "const SHOW_DELAY: Duration = Duration::from_millis(200);",
+    ),
+];
+
+#[test]
+fn all_vendor_patches_are_still_applied() {
+    for (file, what, needle) in PATCHES {
+        let source = read(file);
+        assert!(
+            source.contains(needle),
+            "vendor 补丁丢了:{what}\n  文件 {VENDOR}/{file}\n  找不到 `{needle}`\n\
+             刷新 vendor 快照后要重打这处补丁(见 CLAUDE.md 依赖铁律)"
+        );
+        assert!(
+            source.contains(MARKER),
+            "{VENDOR}/{file} 里的 `{MARKER}` 标记没了,补丁注释被覆盖"
+        );
+    }
+}
+
+/// 补丁总数锁死为 4:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 那份清单是换机重打补丁时唯一的依据。
+#[test]
+fn vendor_patch_count_is_pinned() {
+    let mut found: Vec<String> = Vec::new();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(VENDOR);
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("vendor 目录读不到") {
+            let path = entry.expect("vendor 目录项读不到").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && fs::read_to_string(&path).is_ok_and(|s| s.contains(MARKER))
+            {
+                let shown = path.strip_prefix(&root).unwrap_or(&path);
+                found.push(shown.display().to_string());
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found.len(),
+        PATCHES.len(),
+        "vendor 补丁数变了(实际带 `{MARKER}` 标记的文件:{found:#?})——\
+         同步更新本测试的 PATCHES 与 CLAUDE.md 的依赖铁律"
+    );
+}

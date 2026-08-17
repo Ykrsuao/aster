@@ -1,41 +1,25 @@
 use gpui::*;
-use gpui_component::{h_flex, tooltip::ManagedTooltipExt as _, Placement, Icon};
+use gpui_component::{h_flex, Placement};
 
-use crate::sidebar::refined_tooltip;
+use crate::chrome::{chrome_icon, BAR_SIZE};
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
 
-/// 栏内工具图标:静置灰、悬停加深 + 手型 + 悬停文字提示(颜色设在包装层,Icon 继承)。
-fn bar_icon(path: &'static str, tooltip: &'static str) -> impl IntoElement {
-    div()
-        .id(path)
-        .cursor_pointer()
-        .text_color(rgb(theme::ICON))
-        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
-        .child(Icon::empty().path(path).size(px(13.)))
-}
-
-/// 可切换的开关图标:同 bar_icon,但带点击回调 + active 常亮(展开态点亮为 ICON_STRONG)。
+/// 可切换的开关图标:在 [`chrome_icon`] 之上加点击回调 + active 常亮
+/// (展开态把静置基色提到 ICON_STRONG;悬停态仍由 chrome_icon 统一给)。
 fn toggle_icon(
     path: &'static str,
     tooltip: &'static str,
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let base = if active {
-        rgb(theme::ICON_STRONG)
-    } else {
-        rgb(theme::ICON)
-    };
-    div()
-        .id(path)
-        .cursor_pointer()
-        .text_color(base)
-        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
-        .managed_tooltip_at(Placement::Top, refined_tooltip(tooltip))
+    chrome_icon(path, tooltip, Placement::Top)
+        .text_color(rgb(if active {
+            theme::ICON_STRONG
+        } else {
+            theme::ICON
+        }))
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child(Icon::empty().path(path).size(px(13.)))
 }
 
 fn divider() -> impl IntoElement {
@@ -56,7 +40,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
     let panel_toggle = panel.clone();
     h_flex()
         .w_full()
-        .h(px(31.))
+        .h(px(BAR_SIZE))
         .flex_none()
         .items_center()
         .justify_between()
@@ -79,23 +63,35 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
                 ))
                 .child(slot())
-                .child(bar_icon("icons/origami.svg", "Agent"))
+                .child(chrome_icon("icons/origami.svg", "Agent", Placement::Top))
                 .child(divider())
-                .child(bar_icon("icons/search.svg", "搜索")),
+                .child(chrome_icon("icons/search.svg", "搜索", Placement::Top)),
         )
         // 右组:终端 bug | git 文件树 | 树视图
         .child(
             h_flex()
                 .items_center()
                 .gap(px(8.))
-                .child(bar_icon("icons/square-terminal.svg", "终端"))
+                .child(chrome_icon(
+                    "icons/square-terminal.svg",
+                    "终端",
+                    Placement::Top,
+                ))
                 .child(slot())
-                .child(bar_icon("icons/bug.svg", "调试"))
+                .child(chrome_icon("icons/bug.svg", "调试", Placement::Top))
                 .child(divider())
-                .child(bar_icon("icons/git-branch.svg", "Git 分支"))
+                .child(chrome_icon(
+                    "icons/git-branch.svg",
+                    "Git 分支",
+                    Placement::Top,
+                ))
                 .child(slot())
-                .child(bar_icon("icons/list-tree.svg", "文件树"))
+                .child(chrome_icon("icons/list-tree.svg", "文件树", Placement::Top))
                 .child(divider())
-                .child(bar_icon("icons/folder-tree.svg", "树视图")),
+                .child(chrome_icon(
+                    "icons/folder-tree.svg",
+                    "树视图",
+                    Placement::Top,
+                )),
         )
 }
