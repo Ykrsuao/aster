@@ -5,6 +5,8 @@ mod chrome;
 mod content;
 mod edge_gesture;
 mod edge_spacer;
+#[cfg(target_os = "windows")]
+mod folder_picker;
 mod project;
 mod reveal;
 mod row_icon;

@@ -110,7 +110,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
 - 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
-- `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(`cx.prompt_for_paths`,单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
+- `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(Windows 走独立 STA 的原生 `IFileOpenDialog`,其他平台走 `cx.prompt_for_paths`,均为单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
 
 ### 主题 / 字体 / 资源
 

@@ -94,8 +94,8 @@ fn project_tray(
                 .cursor_pointer()
                 .on_click({
                     let project = project.clone();
-                    move |_, _, cx| {
-                        project.update(cx, |p, cx| p.pick(cx));
+                    move |_, window, cx| {
+                        project.update(cx, |p, cx| p.pick(window, cx));
                     }
                 })
                 .child({

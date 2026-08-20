@@ -458,7 +458,7 @@ fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoE
 
 /// 入口行组:按模式决定排哪几行。
 ///
-/// Cowork 四行(新建任务 / 项目 / 定时任务 / 拓展);Code 两行——编码模式不带项目管理
+/// Cowork 四行(新建任务 / 项目 / 定时任务 / 扩展);Code 两行——编码模式不带项目管理
 /// 与调度入口,「新建任务」也改叫「新建会话」。改 label 而不新增 `PanelEntry`:两种
 /// 模式下它是同一个入口(同图标、同落笔动效、选中态跨模式保持),只有叫法随模式变。
 /// 切模式时选中态的回落见 [`SidebarPanel::set_mode`]。
@@ -510,7 +510,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
             )),
         Mode::Code => rows,
     };
-    // 拓展行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
+    // 扩展行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
     rows.child(row(
         3.,
         RowIcon::Layered {
@@ -518,7 +518,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
             moving: "icons/shapes-tri.svg",
             motion: Motion::Lift,
         },
-        "拓展",
+        "扩展",
         PanelEntry::Extensions,
     ))
 }

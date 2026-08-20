@@ -5204,11 +5204,14 @@ name = "rivus"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures",
  "gpui",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
+ "raw-window-handle",
  "rust-embed",
+ "windows 0.61.3",
 ]
 
 [[package]]
