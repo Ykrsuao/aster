@@ -247,37 +247,22 @@ impl SidebarPanel {
         cx.notify();
     }
 
-    /// 入口行图标的一次性动效:悬停进入时点起,`hold_ms` 后由定时器熄灭。
-    /// 时长由图标形态自己给(见 [`RowIcon::hold_ms`]),位移动效与换枚同一条熄灯路径。
+    /// 入口行图标的一次性动效:悬停进入时点起,定时器到点熄灭。
     ///
-    /// 熄灯交给定时器而不是 hover 的 false 边沿,解决两件事:
-    /// - 半程撤走鼠标,原先立刻切回静止分支,动层从当前位置瞬跳回原位;
-    ///   改成让它自然播完(三种 Motion 都以原位收尾),收尾无跳变。
-    /// - 面板收回时整行卸载,hover 的 false 边沿再也发不出来,状态会永久卡在 true,
-    ///   重开面板后首次悬停不动(得先移出行一次才恢复);定时器不依赖 hover 事件。
-    ///
-    /// 播放中再次进入直接返回:不重放,避免半程跳回起点的抽搐。
-    fn play_row_motion(&mut self, entry: PanelEntry, hold_ms: u64, cx: &mut Context<Self>) {
+    /// 规则本身在 [`RowMotion::start`] / [`RowMotion::finish`] 里(纯转移,连测试):
+    /// 已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。这里只剩
+    /// 「起个定时器、到点回来问一句」——`cx.spawn` 是接线,不是规则。
+    fn play_row_motion(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
         let i = entry.idx();
-        if self.row_motion[i].playing {
+        let Some(wait) = self.row_motion[i].start(entry.icon()) else {
             return;
-        }
-        let epoch = self.row_motion[i].epoch + 1;
-        self.row_motion[i] = RowMotion {
-            playing: true,
-            epoch,
         };
+        let ticket = self.row_motion[i].epoch();
         cx.notify();
-        // 比动画多 20ms:确保熄灯落在最后一帧之后,不切掉收尾
-        let wait = hold_ms + 20;
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(wait))
-                .await;
+            cx.background_executor().timer(wait).await;
             this.update(cx, |panel, cx| {
-                // epoch 不匹配说明期间又起了新一轮,本定时器作废(与 collapse 同式)
-                if panel.row_motion[i].epoch == epoch {
-                    panel.row_motion[i].playing = false;
+                if panel.row_motion[i].finish(ticket) {
                     cx.notify();
                 }
             })
@@ -459,7 +444,7 @@ fn panel_entry_row(
     // 自己熄灯);只管进入,熄灯由 play_row_motion 里的定时器负责——见该方法注释。
     let row = row.on_hover(move |hovering, _, cx| {
         if *hovering {
-            e2.update(cx, |p, cx| p.play_row_motion(entry, icon.hold_ms(), cx));
+            e2.update(cx, |p, cx| p.play_row_motion(entry, cx));
         }
     });
     row.on_click(move |_, _, cx| {

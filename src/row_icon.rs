@@ -71,18 +71,66 @@ fn half_wave(delta: f32, peak: f32) -> f32 {
     (delta * std::f32::consts::PI).sin() * peak
 }
 
+/// 熄灯定时器比动画多等的余量(毫秒):确保熄灯落在最后一帧之后,不切掉收尾定格。
+///
+/// 这个值以前住在 `SidebarPanel::play_row_motion` 里(一句 `hold_ms + 20`),而
+/// 它的理由却写在本文件的注释里——一个决定,两个文件,谁都不知道对方会不会改。
+const EXTINGUISH_MARGIN_MS: u64 = 20;
+
 /// 一行图标当前的动效状态。
 ///
 /// 与 [`RowIcon`](图标**规格**)分开:规格是编译期常量,状态每帧都在变。
 /// 两者原先塞在同一个 enum 变体里,后果是每个构造点都要把状态元组拆成两个
 /// 字段写进图标定义中间,四行入口重复了八处。
+///
+/// **两个字段不对外开放写**——只能经 [`Self::start`] / [`Self::finish`] 转移。
+/// 原先它们是 `pub`,调用方得记住「置 `playing` 的同时必须递增 `epoch`」:
+/// 只置前者的话 [`layer_anim_id`] 算出的 id 不变,gpui 的 oneshot 播完即停,
+/// 动效永不重放;而类型拦不住那种写法。
 #[derive(Clone, Copy, Default)]
 pub struct RowMotion {
-    /// 播放中。悬停点起、定时器熄灭——不在鼠标离开时熄,理由见
-    /// `SidebarPanel::play_row_motion`。
-    pub playing: bool,
+    /// 播放中。悬停点起、定时器熄灭——理由见 [`Self::start`]。
+    playing: bool,
     /// 动效纪元:进**动画 id** 驱动重放,兼作熄灯定时器的防串台票据。
-    pub epoch: usize,
+    epoch: usize,
+}
+
+impl RowMotion {
+    /// 悬停点火。返回**该等多久熄灯**;已在播放中则返回 `None`(不重放,
+    /// 避免半程跳回起点的抽搐)。
+    ///
+    /// 返回的时长已含 [`EXTINGUISH_MARGIN_MS`] 余量,调用方直接拿去起定时器,
+    /// 不必自己加——余量与 [`RowIcon::hold_ms`] 现在同在本模块。
+    ///
+    /// **熄灯必须交给定时器,不能用 hover 的 false 边沿**,这是两个坑换来的:
+    /// - 半程撤走鼠标,原先立刻切回静止分支,动层从当前位置瞬跳回原位;
+    ///   改成让它自然播完(三种 [`Motion`] 都以原位收尾),收尾无跳变。
+    /// - 面板收回时整行卸载,hover 的 false 边沿再也发不出来,状态会永久卡在
+    ///   播放中,重开后首次悬停不动(得先移出行一次才恢复);定时器不依赖 hover 事件。
+    pub fn start(&mut self, icon: RowIcon) -> Option<Duration> {
+        if self.playing {
+            return None;
+        }
+        self.playing = true;
+        self.epoch += 1;
+        Some(Duration::from_millis(icon.hold_ms() + EXTINGUISH_MARGIN_MS))
+    }
+
+    /// 熄灯。`epoch` 是起播时拿到的票据:不匹配说明期间又起过新一轮,本次作废
+    /// (与 `reveal::RevealState::finish_collapse` 同式)。返回是否真的熄了,
+    /// 调用方据此决定要不要重绘。
+    pub fn finish(&mut self, epoch: usize) -> bool {
+        if !self.playing || self.epoch != epoch {
+            return false;
+        }
+        self.playing = false;
+        true
+    }
+
+    /// 当前纪元:起播后取来当熄灯定时器的票据。
+    pub fn epoch(&self) -> usize {
+        self.epoch
+    }
 }
 
 /// 入口行图标的两种形态,一律只在 hover 时发生(见 `panel_entry_row`)。
@@ -233,8 +281,8 @@ fn swap_fade_layer(
 #[cfg(test)]
 mod tests {
     use super::{
-        half_wave, layer_anim_id, swap_fade_opacity, Motion, RowIcon, DIP_PX, LIFT_PX,
-        SWAP_FADE_MS, SWAP_MS,
+        half_wave, layer_anim_id, swap_fade_opacity, Motion, RowIcon, RowMotion, DIP_PX,
+        EXTINGUISH_MARGIN_MS, LIFT_PX, SWAP_FADE_MS, SWAP_MS,
     };
 
     /// 淡化映射的数学性质:端点归零、保持期全开、任意时刻两层之和恒为 1
@@ -331,5 +379,107 @@ mod tests {
                 assert!((-1e-5..=peak + 1e-5).contains(&v), "包络越界于 {d}: {v}");
             }
         }
+    }
+
+    // ── 动效状态的两个转移 ────────────────────────────────────────────────
+    // 这两条规则原先埋在 `SidebarPanel::play_row_motion` 里,和 `cx.spawn` 拌在
+    // 一起,要 `Context` 才跑得起来——于是「已在播放中不重放」「起播必须递增
+    // epoch」「票据防串台」这几条一条也测不了,而它们正是那个方法注释里记着的
+    // 两个坑的直接来源。搬成纯转移后不需要任何 gpui 环境。
+
+    fn a_layered_icon() -> RowIcon {
+        RowIcon::Layered {
+            still: "icons/clock-dial.svg",
+            moving: "icons/clock-hands.svg",
+            motion: Motion::Spin,
+        }
+    }
+
+    #[test]
+    fn starting_advances_the_epoch_and_reports_how_long_to_wait() {
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        assert_eq!(motion.epoch(), 0);
+
+        let wait = motion.start(icon).expect("静止态应当能起播");
+        assert_eq!(
+            wait.as_millis() as u64,
+            icon.hold_ms() + EXTINGUISH_MARGIN_MS,
+            "等待时长应当已含熄灯余量,调用方不该再自己加"
+        );
+        assert_eq!(motion.epoch(), 1, "起播必须递增 epoch,否则动画 id 不变、不重放");
+    }
+
+    /// 播放中再次悬停直接返回:不重放,避免半程跳回起点的抽搐。
+    /// 且**不能动 epoch**——动了就等于换了动画 id,gpui 会从头再播一遍。
+    #[test]
+    fn starting_again_mid_play_is_a_no_op() {
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        motion.start(icon).unwrap();
+        let epoch = motion.epoch();
+
+        for _ in 0..3 {
+            assert!(motion.start(icon).is_none(), "播放中不该重放");
+        }
+        assert_eq!(motion.epoch(), epoch, "播放中重复点火不该动 epoch");
+    }
+
+    #[test]
+    fn finishing_with_the_right_ticket_puts_the_row_back_to_rest() {
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        motion.start(icon).unwrap();
+        let ticket = motion.epoch();
+
+        assert!(motion.finish(ticket), "票据匹配应当熄灯");
+        assert!(!motion.finish(ticket), "已熄的不该再熄一次(会白重绘一帧)");
+        assert!(motion.start(icon).is_some(), "熄灯后应当能再次起播");
+    }
+
+    /// 期间又起过新一轮时,上一轮的定时器到点必须作废——否则它会把**新**这一轮
+    /// 的动效提前掐掉,画面上是动到一半突然定住。
+    #[test]
+    fn a_stale_ticket_does_not_extinguish_a_newer_round() {
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        motion.start(icon).unwrap();
+        let stale = motion.epoch();
+
+        // 第一轮熄灯后立刻又起一轮:此时上一轮的定时器仍在飞
+        assert!(motion.finish(stale));
+        motion.start(icon).unwrap();
+
+        assert!(!motion.finish(stale), "过期票据不该掐掉新一轮");
+        assert!(motion.finish(motion.epoch()), "新一轮的票据仍应有效");
+    }
+
+    /// 每一轮的 epoch 都不同 ⇒ [`layer_anim_id`] 每轮都给出新的动画 id ⇒
+    /// gpui 的 oneshot 会重放。同 `reveal.rs` 里那条。
+    #[test]
+    fn every_round_gets_a_fresh_epoch() {
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            motion.start(icon).unwrap();
+            seen.push(motion.epoch());
+            assert!(motion.finish(motion.epoch()));
+        }
+        assert!(
+            seen.windows(2).all(|w| w[1] > w[0]),
+            "每轮 epoch 必须推进,否则动画 id 不变、不重放:{seen:?}"
+        );
+    }
+
+    /// 熄灯余量必须为正:等于动画时长的话,熄灯可能落在最后一帧之前,
+    /// 收尾定格被切掉——三种 Motion 都以原位收尾,切掉就看得见跳一下。
+    #[test]
+    fn the_extinguish_margin_outlasts_the_animation() {
+        assert!(EXTINGUISH_MARGIN_MS > 0, "余量为 0 时熄灯可能切掉收尾帧");
+        let icon = a_layered_icon();
+        let mut motion = RowMotion::default();
+        let wait = motion.start(icon).unwrap().as_millis() as u64;
+        assert!(wait > icon.hold_ms(), "等待时长必须严格长于动画时长");
     }
 }
