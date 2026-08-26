@@ -1,26 +1,9 @@
 use gpui::*;
 use gpui_component::{h_flex, Placement};
 
-use crate::chrome::{chrome_icon, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
+use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
-
-/// 可切换的开关图标:在 [`chrome_icon`] 之上加点击回调 + active 常亮
-/// (展开态把静置基色提到 ICON_STRONG;悬停态仍由 chrome_icon 统一给)。
-fn toggle_icon(
-    path: &'static str,
-    tooltip: &'static str,
-    active: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    chrome_icon(path, tooltip, Placement::Top)
-        .text_color(rgb(if active {
-            theme::ICON_STRONG
-        } else {
-            theme::ICON
-        }))
-        .on_click(move |_, window, cx| on_click(window, cx))
-}
 
 fn divider() -> impl IntoElement {
     div().w(px(DIVIDER_W)).h(px(14.)).bg(rgb(theme::BORDER))
@@ -51,7 +34,10 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
             h_flex()
                 .items_center()
                 .gap(px(ICON_GAP_HALF))
-                .child(toggle_icon(
+                .child(chrome_toggle(
+                    // 元素 id 取稳定串,不用随状态翻转的图标路径——否则每次开合
+                    // 都换掉元素身份,悬停态与托管 tooltip 被连带重置(见 chrome_toggle)
+                    "status-panel-toggle",
                     // 打开态换左格填实的变体,呼应"面板已在左侧展开"
                     if panel_open {
                         "icons/panel-left-filled.svg"
@@ -59,6 +45,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                         "icons/panel-left.svg"
                     },
                     "切换面板",
+                    Placement::Top,
                     panel_open,
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
                 ))

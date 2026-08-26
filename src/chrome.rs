@@ -86,21 +86,62 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
 /// chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
 /// 左柱、底栏、输入卡三处共用,只有提示方位不同。
 ///
-/// 颜色设在包装层而非 Icon 上——Icon 不设色时继承 window 文字色,hover 才能生效。
-///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
+/// **前提是路径稳定**——会随状态翻转的图标要走 [`chrome_toggle`],别用这个。
 ///
-/// 返回 `Stateful<Div>` 而非 `impl IntoElement`:底栏的开关图标要在它之上再挂
-/// `on_click` 与 active 基色(见 `status_bar::toggle_icon`),封成不透明类型就接不上。
+/// 返回**不透明元素**。曾经返回 `Stateful<Div>`,好让底栏的开关图标在其上再挂
+/// `on_click` 与 active 基色;代价是 12 个调用点全都能 `.bg()` / `.border_1()`,
+/// 把「chrome 上禁止带底色描边的浮起小控件」这条硬规矩破掉而毫无编译期阻力,
+/// 而真正用到那份加宽的只有 1 个调用点。那个调用点现在有自己的入口。
 pub fn chrome_icon(
     path: &'static str,
     tooltip: &'static str,
     placement: Placement,
+) -> impl IntoElement {
+    icon_shell(path, path, tooltip, placement, false)
+}
+
+/// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
+///
+/// **`id` 与 `path` 分开传。** 开关图标的渲染路径随状态翻转
+/// (`panel-left` ↔ `panel-left-filled`),拿路径当元素 id 会让 gpui 按 id 存的
+/// 交互态——悬停跟踪、[`refined_tooltip`] 那个托管浮层——在每次开合时被整个丢弃
+/// 重来。id 取一个与状态无关的稳定串。
+///
+/// active 与静置的三档前景色由 [`icon_shell`] 一处给出。原先这个开关住在
+/// `status_bar.rs`,靠「后设的 `text_color` 覆盖先设的」这条 GPUI 层叠假设成立,
+/// 还把 `theme::ICON` 又抄了一遍——改 chrome 的静置灰,开关会静默留在旧色。
+pub fn chrome_toggle(
+    id: &'static str,
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    active: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    icon_shell(id, path, tooltip, placement, active)
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// 两个入口共用的骨架。模块内部的缝:返回 `Stateful<Div>` 只为让
+/// [`chrome_toggle`] 挂得上 `on_click`,不对外暴露。
+///
+/// 颜色设在包装层而非 Icon 上——Icon 不设色时继承 window 文字色,hover 才能生效。
+fn icon_shell(
+    id: &'static str,
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    active: bool,
 ) -> Stateful<Div> {
     div()
-        .id(path)
+        .id(id)
         .cursor_pointer()
-        .text_color(rgb(theme::ICON))
+        .text_color(rgb(if active {
+            theme::ICON_STRONG
+        } else {
+            theme::ICON
+        }))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(ICON_SIZE)))
