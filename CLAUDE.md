@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 3440 行、18 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4040 行、18 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 52 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 73 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -59,6 +59,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
+- **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。注意 `title_bar.rs` 里那个 `px(17.)` 是**文字行高**,与图标间距无关,别一起替。
 - **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏 / 输入卡的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id。返回 `Stateful<Div>` 而非 `impl IntoElement`,好让底栏的开关图标在其上再挂 `on_click` 与 active 基色(`status_bar::toggle_icon`)。
 - **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
 
@@ -96,7 +97,9 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
 - **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,输出新宽度,返回「宽度是否变了」让调用方决定要不要 notify。`Render` 里只剩 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,拖过上下限再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 清锚挂在拖拽**开始**(gpui 没有可靠的结束事件),所以两轮之间锚点是陈旧的。锚点状态刻意用 `Arming`/`Set` 两态枚举而非 `Option`——那个 `None` 的实际含义是「下一个 move 拿来记锚」,不是「没有锚点」。
 - **模式切换器**:Cowork / Code。滑块起点取**旧**模式位置滑向新位。重开面板时 `expand()` 会把 `slider_from` 对齐到当前模式,`from == to` 动画自然静止,不闪滑。两项(`mode_item`)与滑块位置(`Mode::slider_pos`)都只有一份实现——原先两项是 36 行逐字复制,漏改一处切换器就左右不对称。
-- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask。Project / Schedule 只在 Cowork 出现(判据 `visible_in`);NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
+- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask,**它自己管着全部四样东西**——`idx`(row_motion 下标)、`key`(元素/动画 id)、`visible_in`(哪个模式出现)、`icon`(图标规格)、`label(mode)`(文案)。渲染侧 `entry_rows` 只是「遍历 `PanelEntry::ALL`、按 `visible_in` 过滤、首个可见行留 mt12 其余 3」。**2026-08-26 收口的坑**:以前 `entry_rows` 里另写了一份 `match v.mode` 决定实际排布,与有 6 个测试守着的 `visible_in` 各说一套——**测试守的谓词不是决定屏上内容的那个谓词**。现在只有一处编码。
+- Project / Schedule 只在 Cowork 出现;NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
+- `PanelEntry::ALL` 是数组字面量,**加变体时编译器不点它**(其余几个 `match` 会点),由 `idx_is_a_bijection_over_all_entries` 兜底;漏登记的另一个后果是那个变体没人构造,`dead_code` 也会响。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
 - **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**(`play_row_motion`):① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在 true。播放中再次进入直接返回,不重放。熄灯时长向图标形态自己要(`RowIcon::hold_ms`),与渲染动画同源。
 
@@ -114,7 +117,10 @@ cargo test all_required_icons_present    # 单测按名字过滤
 有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
 - 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
-- `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框(Windows 走独立 STA 的原生 `IFileOpenDialog`,其他平台走 `cx.prompt_for_paths`,均为单选目录),完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
+- `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框,完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
+- **平台差异关在 `folder_picker.rs` 里,`Project` 看不到**(2026-08-26 收口)。缝的接口:单选、只选目录、不阻塞前台执行器,一定回来**恰好一个** `PickOutcome`(`Chosen` / `Cancelled` / `Failed`,**启动失败也走 `Failed`**),标题与按钮文案由该模块钉死。以前 `Project::pick` 里直接摊着两条 `#[cfg]`,后果:两个实现从不在同一次编译里出现(一致纯属巧合);切换点是目标三元组而非值,测试选不了分支;Windows 那条多出「启动就失败」一条只在该平台存在的错误路径,而它**必须记得解锁重入标志**,忘了托盘永久点不动;两条路的对话框标题还不一样。
+- **两条路里唯一会腐烂的逻辑刻意不带 `cfg`**——`outcome_from`(通道结果 → 结局)两条 adapter 共用;`first_path` / `prompt_options` 用 `cfg(any(not(windows), test))`,于是在 Windows 上也编译、也被测试。这**没能**做到「非 Windows 那条路整体在 Windows 上编译」(Win32 COM 代码与它互斥),但把会烂的那部分捞出来了。原生 adapter 走独立 STA 的 `IFileOpenDialog`;取消判据是硬编码的 `HRESULT`,由测试拿 windows crate 真正的 `ERROR_CANCELLED` 反算钉住(写错的话「用户取消」会被当成错误、文件夹静默不变)。
+- **结局落到状态上走纯函数 `Project::apply_outcome`**(返回是否需要重绘),四条规则连测试:先解锁重入标志再看结局(放在 match 之前,以后加 early return 也漏不掉)、选定则替换并重绘、取消/出错保持原文件夹且**不重绘**、出错只进 stderr 不上界面。以前这四条全埋在 `pick` 的 async 闭包里,一条也测不了。
 
 ### 主题 / 字体 / 资源
 
@@ -122,7 +128,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改 `PANEL_SIDE_BG` 时这几档要一起重算。**这些关系原先只有注释守着,2026-08-26 起由 `theme.rs` 末尾的测试守**(阶梯的序/台阶/暖调、三档 Δ、悬停暖 vs 选中冷的色温分工),漏改会红,不必靠肉眼记。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
-- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律 `Icon::empty().path("icons/<name>.svg")` 显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。新增图标/资源要同步 `assets.rs` 测试的 `REQUIRED` 清单——当前 34 项,与 `assets/icons/` 全量一一对应(其中 4 枚备而未渲染:archive、panel-right、panel-right-filled、user-round)。
+- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律 `Icon::empty().path("icons/<name>.svg")` 显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。新增图标/资源要同步 `assets.rs` 测试的 `REQUIRED` 清单——当前 37 项(34 枚图标 + Logo 位图 + 2 个字体文件),**双向校验**:正向查清单里的都打包进去了,反向查打包进去的都在清单里(2026-08-26 加;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的)。其中 4 枚备而未渲染:archive、panel-right、panel-right-filled、user-round。
+- 双向校验仍**不**保证清单里的东西真被渲染过——图标路径是内联字符串字面量,编译器看不见,拼错就是运行时空白。要让编译器像报未用颜色那样报未渲染图标,得先把图标路径也变成常量;暂未做。
 
 ## 视觉准则(13px 小图标)
 
