@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4040 行、18 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4400 行、18 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 73 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 85 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -49,7 +49,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `RevealState` 开合状态机。
 
-三个垫片在 `RivusApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,下标 = `Edge::index()`。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
+三个垫片在 `RivusApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,由 **`Edge::ALL.map(...)` 生成**——数组位置按构造即是 `Edge::index()`,顺序不再是人工对齐的约定。`EdgeSpacer::new(edge)` **只收一个 `Edge`**,轴(`SpacerAxis::of`)与动画 key(`anim_key`)都由它派生,两者的正确性由 `edge_spacer.rs` 的测试守。原先是三行手写的 `new(axis, key)`,其中两行类型完全相同、**调换编译照过**,结果是顶边手势去驱动底边垫片,而那处构造要 `Window`、测不了。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
 
 两条硬规矩:**chrome 上禁止带底色/描边的浮起小控件**(裸形态与底同平面);**布局一律 flex,不做像素坐标绝对定位**,唯一例外是吸满窗口的 `inset_0` 覆盖层(缩放安全)。
 
@@ -60,7 +60,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
 - **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。注意 `title_bar.rs` 里那个 `px(17.)` 是**文字行高**,与图标间距无关,别一起替。
-- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏 / 输入卡的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id。返回 `Stateful<Div>` 而非 `impl IntoElement`,好让底栏的开关图标在其上再挂 `on_click` 与 active 基色(`status_bar::toggle_icon`)。
+- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏 / 输入卡的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
+- **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(当前只有底栏面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。两个入口的三档前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
 - **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
 
 ### 边缘展开策略(`edge_gesture.rs`)
@@ -101,13 +102,14 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - Project / Schedule 只在 Cowork 出现;NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
 - `PanelEntry::ALL` 是数组字面量,**加变体时编译器不点它**(其余几个 `match` 会点),由 `idx_is_a_bijection_over_all_entries` 兜底;漏登记的另一个后果是那个变体没人构造,`dead_code` 也会响。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
-- **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**(`play_row_motion`):① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在 true。播放中再次进入直接返回,不重放。熄灯时长向图标形态自己要(`RowIcon::hold_ms`),与渲染动画同源。
+- **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**:① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在播放中。**规则本身在 `row_icon.rs::RowMotion::start` / `finish`**(纯转移、连测试):已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。`play_row_motion` 只剩「起个定时器、到点回来问一句」——`cx.spawn` 是接线不是规则。
 
 ### 入口行图标动效 `row_icon.rs`
 
 与「会话面板」这个概念零耦合:输入图标**规格** + 动效**状态**,输出一个元素。
 
-- **规格与状态分开**:`RowIcon` 只描述「图标是什么」(编译期常量),`RowMotion { playing, epoch }` 是每帧在变的状态。两者曾塞在同一个 enum 变体里,后果是四行入口的每个构造点都要把状态元组拆开写进图标定义中间。
+- **规格与状态分开**:`RowIcon` 只描述「图标是什么」(编译期常量),`RowMotion` 是每帧在变的状态。两者曾塞在同一个 enum 变体里,后果是四行入口的每个构造点都要把状态元组拆开写进图标定义中间。
+- **`RowMotion` 的两个字段是私有的**,只能经 `start(icon)` / `finish(ticket)` 转移。原先是 `pub`,调用方得记住「置 `playing` 的同时必须递增 `epoch`」——只置前者的话 `layer_anim_id` 算出的 id 不变,oneshot 播完即停就永不重放,而类型拦不住那种写法。熄灯余量 `EXTINGUISH_MARGIN_MS` 也搬进本模块:它以前在 `sidebar_panel` 里实现(`hold_ms + 20`)、在这里注释,一个决定两个文件。
 - **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。技能行同样拆层:方块和圆静止,只让三角形上浮。
 - **位移类动效共用 `half_wave` 半波正弦包络**,「终点回原位」这条不变量因此只需守一次;它单独成函数也是为了能测——`Transformation` 的字段与 `into_matrix` 都是私有的,拿到变换值之后反而验不了。
 - **换枚两层的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
@@ -117,6 +119,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
 - 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
+- **「能不能发」与「发送」各只有一个实现**(`ai_input::is_sendable` / `submit_draft`):发送钮的点亮态、Enter 的动作判据、点钮的动作全走这两个。以前是同一条规则两处写——Enter 分支内联 `.trim().is_empty()`,发送钮吃 `app.rs` 上游算好的 `has_text` 布尔,漂了的后果是钮亮着按下去没反应或者反过来。判据按 Unicode 空白算,全角空格(U+3000)也不算内容(中文输入法下容易误打)。
 - `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框,完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
 - **平台差异关在 `folder_picker.rs` 里,`Project` 看不到**(2026-08-26 收口)。缝的接口:单选、只选目录、不阻塞前台执行器,一定回来**恰好一个** `PickOutcome`(`Chosen` / `Cancelled` / `Failed`,**启动失败也走 `Failed`**),标题与按钮文案由该模块钉死。以前 `Project::pick` 里直接摊着两条 `#[cfg]`,后果:两个实现从不在同一次编译里出现(一致纯属巧合);切换点是目标三元组而非值,测试选不了分支;Windows 那条多出「启动就失败」一条只在该平台存在的错误路径,而它**必须记得解锁重入标志**,忘了托盘永久点不动;两条路的对话框标题还不一样。
 - **两条路里唯一会腐烂的逻辑刻意不带 `cfg`**——`outcome_from`(通道结果 → 结局)两条 adapter 共用;`first_path` / `prompt_options` 用 `cfg(any(not(windows), test))`,于是在 Windows 上也编译、也被测试。这**没能**做到「非 Windows 那条路整体在 Windows 上编译」(Win32 COM 代码与它互斥),但把会烂的那部分捞出来了。原生 adapter 走独立 STA 的 `IFileOpenDialog`;取消判据是硬编码的 `HRESULT`,由测试拿 windows crate 真正的 `ERROR_CANCELLED` 反算钉住(写错的话「用户取消」会被当成错误、文件夹静默不变)。
