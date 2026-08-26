@@ -15,9 +15,11 @@ gpui-component = { git = "https://github.com/longbridge/gpui-component" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component" }
 rust-embed = "8"
 anyhow = "1"
+# 目录选择器的缝要跨平台(两个 adapter 归一到同一个结局类型),通道类型因此不能
+# 再是 Windows 专属。gpui 自己也依赖同一版本,不引入新的下载。
+futures = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-futures = "0.3"
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

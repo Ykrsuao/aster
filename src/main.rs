@@ -5,7 +5,7 @@ mod chrome;
 mod content;
 mod edge_gesture;
 mod edge_spacer;
-#[cfg(target_os = "windows")]
+// 目录选择器的缝跨平台编译;平台差异关在模块内部(见该文件头注释)
 mod folder_picker;
 mod project;
 mod resize_drag;
