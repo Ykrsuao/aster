@@ -82,4 +82,34 @@ mod tests {
             assert!(Embedded::get(p).is_some(), "missing asset: {p}");
         }
     }
+
+    /// 反向:打包进去的每个文件都必须在清单里。
+    ///
+    /// 只查正向(`REQUIRED ⊆ Embedded`)时,往 `assets/` 丢个文件而忘了登记是**静默**的——
+    /// 清单与目录「一一对应」这条性质其实没人守。反向这条一加,漏登记立刻红,
+    /// 顺带也逼着「加了但没人渲染的图标」在清单里留个案(当前 4 枚备而未渲:
+    /// archive / panel-right / panel-right-filled / user-round)。
+    ///
+    /// 注意这仍**不**保证清单里的东西真被渲染过——图标路径是内联字符串字面量,
+    /// 编译器看不见。要让编译器像报未用颜色那样报未渲染图标,得先把路径变成常量。
+    #[test]
+    fn no_embedded_asset_is_missing_from_the_list() {
+        for path in Embedded::iter() {
+            assert!(
+                REQUIRED.contains(&path.as_ref()),
+                "assets/ 里有 {path} 但 REQUIRED 没登记:清单与目录要一一对应"
+            );
+        }
+    }
+
+    /// 清单里不该有重复项——重复不会让正向那条红,只是白查一遍,
+    /// 且会让「清单条数 == 目录文件数」这个人工核对失准。
+    #[test]
+    fn the_list_has_no_duplicates() {
+        let mut sorted = REQUIRED.to_vec();
+        sorted.sort_unstable();
+        let mut deduped = sorted.clone();
+        deduped.dedup();
+        assert_eq!(sorted, deduped, "REQUIRED 有重复项");
+    }
 }
