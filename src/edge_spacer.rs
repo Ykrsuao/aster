@@ -1,7 +1,7 @@
 use gpui::*;
 
 use crate::chrome::BAR_SIZE;
-use crate::reveal::{collapse_and_unmount, HasReveal, RevealState, ANIMATION_DURATION};
+use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
 
 /// 垫片让位的方向:决定动画改的是宽还是高。
 #[derive(Clone, Copy)]
@@ -74,20 +74,13 @@ impl Render for EdgeSpacer {
         }
         .flex_none();
         // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前屏上
-        // 尺寸续走,不从端点重放闪跳。epoch 必须进**动画 id**——gpui 按动画元素
-        // 自身的 id 存进度,oneshot 播完即停,id 不变就永不重放。
-        spacer
-            .with_animation(
-                (self.key, animation.epoch),
-                Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                move |spacer, delta| {
-                    let size = px(animation.size_at(delta, BAR_SIZE));
-                    match axis {
-                        SpacerAxis::Width => spacer.w(size),
-                        SpacerAxis::Height => spacer.h(size),
-                    }
-                },
-            )
+        // 尺寸续走,不从端点重放闪跳。id 拼装、时长与缓动都在 animate 里,这里
+        // 只报「尺寸落到哪一维」。
+        animation
+            .animate(spacer, self.key, BAR_SIZE, move |spacer, size| match axis {
+                SpacerAxis::Width => spacer.w(size),
+                SpacerAxis::Height => spacer.h(size),
+            })
             .into_any_element()
     }
 }

@@ -4,7 +4,7 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
 use crate::resize_drag::ResizeDrag;
-use crate::reveal::{collapse_and_unmount, HasReveal, RevealState, ANIMATION_DURATION};
+use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
@@ -588,19 +588,20 @@ impl Render for SidebarPanel {
         // 外层裁切包装:做宽度动画把面板露出/盖回;内容固定 self.width 宽不缩放。
         let open_w = self.resize.width();
         let view = self.view();
-        // child 需在 with_animation 之前挂上(AnimationElement 不再暴露 .child)。
+        // child 需在 animate 之前挂上(AnimationElement 不再暴露 .child)。
         // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前宽度
-        // 续走,不从端点重放闪跳。
-        div()
-            .h_full()
-            .flex_none()
-            .overflow_hidden()
-            .child(panel_body(view, &entity))
-            .child(make_handle())
-            .with_animation(
-                ("sidepanel-reveal", animation.epoch),
-                Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-                move |wrap, delta| wrap.w(px(animation.size_at(delta, open_w))),
+        // 续走,不从端点重放闪跳。id 拼装、时长与缓动都在 animate 里。
+        animation
+            .animate(
+                div()
+                    .h_full()
+                    .flex_none()
+                    .overflow_hidden()
+                    .child(panel_body(view, &entity))
+                    .child(make_handle()),
+                "sidepanel-reveal",
+                open_w,
+                |wrap, width| wrap.w(width),
             )
             .into_any_element()
     }

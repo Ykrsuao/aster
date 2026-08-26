@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 47 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 52 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -78,12 +78,16 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### Reveal 状态模块
 
-`reveal.rs::RevealState` 是四个开合视图共用的深模块。调用方只需要选择初始态、传入展开尺寸,消费 `animation()` 返回的 epoch(进动画 id)与 `size_at(delta, open_size)`(按进度求尺寸);阶段、起点、反向续走、150ms 动画时长、160ms 延迟卸载和过期定时器校验全部关在模块内部,渲染侧**不再按开/合分两个分支各写一遍插值**。
+`reveal.rs::RevealState` 是开合状态机,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`;变化只有 2 宽,但初始态、展开尺寸常量 vs 用户可拖值、宽 vs 高都真的不同,seam 是真的)。调用方只需要选择初始态、传入展开尺寸,再把 `animation()` 拿到的东西交给 `animate()`;阶段、起点、反向续走、动画时长、缓动、id 拼装、160ms 延迟卸载和过期定时器校验全部关在模块内部,渲染侧**不再按开/合分两个分支各写一遍插值**。
 
+- **渲染交接整个收在 `RevealAnimation::animate(element, key, open_size, apply)` 里**(2026-08-26)。调用方只报「算好的尺寸落到哪一维」,其余三条零强制义务由模块代做:① `epoch` 折进**动画 id**——gpui 按动画元素自身的 id 存进度,oneshot 播完即停,id 不变就永不重放(挂在内层 `div` 的 id 上无效);② 动画时长必须与 `size_now` 推算反向续走起点用的是同一个值,否则反向那一瞬起点与屏上帧对不上;③ 缓动必须是 `ease_out_quint`。**这三条以前散成 `pub epoch` / `pub ANIMATION_DURATION` / `pub size_at` 三样零件加一句只写在注释里的缓动约定,靠两个调用点自己拼对**,拼错没有编译错也没有测试红(把调用点换成别的缓动,全部测试照绿)。现在三者全私有,搞不错而不是「记得别搞错」。同 `row_icon.rs::layer_anim_id` 的思路。
+- `anim_id(key, epoch)` 单独成函数是为了**能测**——`AnimationElement` 的 id 字段私有无访问器,交出去就验不了;那条测试守的是「拼装函数对」,「`animate` 真的调了它」靠的是只有一处调用,不是测试。
+- **仓库里还有两处自己手拼动画 id**,它们各是独立动画、不走 reveal 的交接:模式切换器滑块(`sidebar_panel.rs`,200ms,`mode_epoch`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
 - `RevealState` 内部用与渲染动画**同一个缓动式**(`1-(1-t)^5`)推算屏上实际尺寸,中途反向时从当前尺寸续走,不从端点重放闪跳。插值只有 `lerp_size` 一处实现,渲染与反向续走的估算共用。
-- **`epoch` 必须放进 `with_animation` 的动画 id**——gpui 按动画元素自身的 id 存进度,oneshot 播完即停,id 不变就永不重放;挂在内层 `div` 的 id 上无效。三垫片、模式滑块、入口行图标动效都是这个写法。每次开合 `epoch` 自增,所以开与合可以共用同一个 id 前缀。
-- `finish_collapse(epoch)` 把 epoch 当作定时器的防串台票据:不匹配说明期间又切过状态,本次作废。
+- 每次开合 `epoch` 自增,所以开与合可以共用同一个 id 前缀。**已展开时 `expand` 必须不推进 epoch**——边缘手势在触发区里每个 mouse-move 都调一次,推进就等于每帧重放展开动画。
+- `finish_collapse(epoch)` 把 epoch 当作定时器的防串台票据:不匹配说明期间又切过状态,本次作废。`HIDE_DELAY(160) > ANIMATION_DURATION(150)`,否则视图在最后一帧前被摘掉、收回看着像被截断。
 - **收回 + 延迟卸载走 `collapse_and_unmount`**(`reveal.rs`,配 `HasReveal` trait):`EdgeSpacer` 与 `SidebarPanel` 共用同一条路径,不各自抄 spawn 定时器。
+- 已知未收口:`is_open()` 在 `Closing` 阶段立刻返回 false,而视图还要在屏上停满 160ms。`app.rs:87` 喂给手势的是这个「已提交」态,所以每次收回后的 160ms 里「同屏最多一条栏」管的不是屏上状态。接口没说它要哪一个。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 

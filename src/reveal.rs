@@ -1,9 +1,15 @@
 use std::time::{Duration, Instant};
 
-use gpui::Context;
+use gpui::{
+    ease_out_quint, px, Animation, AnimationElement, AnimationExt, Context, IntoElement, Pixels,
+};
 
-pub const ANIMATION_DURATION: Duration = Duration::from_millis(150);
+/// 开合动画时长。**私有**:渲染交接整个收在 [`RevealAnimation::animate`] 里,
+/// 调用方不再需要拿到它——曾经它是 `pub` 的,唯一用途就是被两个调用点原样传回来,
+/// 而 [`RevealState::size_now`] 又拿同一个值去推算反向续走的起点。传错一个就静默失步。
+const ANIMATION_DURATION: Duration = Duration::from_millis(150);
 /// 收回动画播完后再落到隐藏态的延迟:比动画多 10ms,确保最后一帧不被切掉。
+/// 「必须大于 ANIMATION_DURATION」这条由 [`tests::the_hide_delay_outlasts_the_animation`] 钉住。
 const HIDE_DELAY: Duration = Duration::from_millis(160);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,24 +19,65 @@ enum RevealPhase {
     Closing,
 }
 
-/// 一次开合动画的渲染参数:进动画 id 的 epoch,加一条按进度求尺寸的插值。
-/// 调用方不必知道当前是开还是合——展开与收回共用 [`Self::size_at`] 一条式子,
-/// 渲染侧因此不再需要按阶段分两个分支各写一遍插值。
+/// 一次开合动画的渲染参数。调用方不必知道当前是开还是合——展开与收回共用
+/// [`Self::size_at`] 一条式子,渲染侧因此不再需要按阶段分两个分支各写一遍插值。
+///
+/// 字段全私有:整个 gpui 交接由 [`Self::animate`] 完成,见那里的注释。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RevealAnimation {
     phase: RevealPhase,
-    /// 动画纪元:必须进 `with_animation` 的**动画 id**——gpui 按动画元素自身的
-    /// id 存进度,oneshot 播完即停,id 不变就永不重放(挂在内层 div 的 id 上无效)。
-    pub epoch: usize,
+    epoch: usize,
     from: f32,
 }
 
 impl RevealAnimation {
+    /// 把开合动画挂到 `element` 上。`key` 是本实例的动画 id 前缀(各实例必须互不
+    /// 相同,否则 gpui 按 id 存的进度会串台);`apply` 只管把算好的尺寸落到哪一维。
+    ///
+    /// **这个方法存在的全部理由,是它替调用方做掉三件零强制、错了还没有任何信号的事:**
+    /// - `epoch` 必须折进**动画 id**。gpui 按动画元素自身的 id 存进度,oneshot 播完
+    ///   即停,id 不变就永不重放——漏了它,栏只能展开一次,之后再也不动。没有编译错、
+    ///   没有测试红。(挂在内层 div 的 id 上同样无效。)
+    /// - 动画时长必须与 [`RevealState::size_now`] 推算反向续走起点用的那个值是同一个。
+    ///   传成别的,反向那一瞬的起点就与屏上那一帧对不上。
+    /// - 缓动必须是 `ease_out_quint`,与 [`ease_out_quint_copy`] 逐点一致。以前这条
+    ///   只写在注释里:把调用点换成别的缓动,全部测试照绿,而反向续走开始按一条渲染器
+    ///   没在画的曲线算起点——正是这套机器存在就是为了防的那次闪跳。
+    ///
+    /// 同 `row_icon.rs::layer_anim_id` 的思路:易错的 id 拼装收进一个具名的地方,
+    /// 顺带变得可测(见 [`tests::each_transition_advances_the_animation_epoch`])。
+    pub fn animate<E>(
+        self,
+        element: E,
+        key: &'static str,
+        open_size: f32,
+        apply: impl Fn(E, Pixels) -> E + 'static,
+    ) -> AnimationElement<E>
+    where
+        E: IntoElement + 'static,
+    {
+        element.with_animation(
+            anim_id(key, self.epoch),
+            Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
+            move |element, delta| apply(element, px(self.size_at(delta, open_size))),
+        )
+    }
+
     /// 动画进度 `delta`(0→1)处的尺寸。展开朝 `open_size` 走、收回朝 0 走,
     /// 起点一律是反向续走时记下的当前屏上尺寸。
-    pub fn size_at(&self, delta: f32, open_size: f32) -> f32 {
+    fn size_at(&self, delta: f32, open_size: f32) -> f32 {
         lerp_size(self.phase, self.from, delta, open_size)
     }
+}
+
+/// 开合动画的 id:实例 key + epoch。
+///
+/// 单独成函数是为了**能测**——`AnimationElement` 的 id 字段私有、没有访问器,
+/// 交出去之后再验不了,只能钉住喂进去的这个值(同 `row_icon.rs::layer_anim_id`)。
+/// 走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字会在
+/// 动画的每一帧上堆分配一次。
+fn anim_id(key: &'static str, epoch: usize) -> (&'static str, usize) {
+    (key, epoch)
 }
 
 /// 从 `from` 朝 `phase` 对应的目标插值到进度 `delta` 处。展开与收回两个方向、
@@ -235,5 +282,94 @@ mod tests {
         assert_eq!(reversed.size_at(0., 31.), 12.);
         assert_eq!(reversed.size_at(0.5, 31.), 6.);
         assert_eq!(reversed.size_at(1., 31.), 0.);
+    }
+
+    /// `animate` 把 epoch 折进动画 id,所以「每次开合都换一个 id」这条等价于
+    /// 「每次转场 epoch 都推进」。漏了它 gpui 的 oneshot 播完即停,栏只能展开一次。
+    ///
+    /// 同 `row_icon.rs` 的 `swap_layers_get_distinct_ids_that_advance_with_the_epoch`:
+    /// 拿不到元素内部,就钉住喂进 id 的那个数。
+    #[test]
+    fn each_transition_advances_the_animation_epoch() {
+        let mut reveal = RevealState::hidden();
+        let mut seen = Vec::new();
+        // 交替开合若干轮,收集每次转场后的 epoch
+        for _ in 0..4 {
+            assert!(reveal.expand(31.));
+            seen.push(reveal.animation().unwrap().epoch);
+            assert!(reveal.collapse(31.).is_some());
+            seen.push(reveal.animation().unwrap().epoch);
+        }
+        // 严格递增 ⇒ 两两不同 ⇒ 动画 id 每次都是新的
+        assert!(
+            seen.windows(2).all(|w| w[1] > w[0]),
+            "epoch 必须每次转场都推进,否则动画 id 不变、oneshot 不重放:{seen:?}"
+        );
+    }
+
+    /// 已展开时重复 `expand` 必须是空操作,**且不推进 epoch**:边缘手势会在触发区里
+    /// 每个 mouse-move 都调一次 expand,推进 epoch 就等于每帧重放一次展开动画。
+    #[test]
+    fn expanding_while_already_open_changes_nothing() {
+        let mut reveal = RevealState::hidden();
+        assert!(reveal.expand(31.));
+        let settled = reveal.animation().unwrap();
+
+        for _ in 0..5 {
+            assert!(!reveal.expand(31.), "已展开时 expand 应报「没变」");
+        }
+        assert_eq!(
+            reveal.animation().unwrap(),
+            settled,
+            "重复 expand 不该动 epoch,否则展开动画每帧重放"
+        );
+    }
+
+    /// 收回的正常收尾:票据对得上就落到隐藏态,视图从此完全不渲染。
+    /// 原先只测了票据不匹配那一路,没有任何测试说明「卸载真的会发生」。
+    #[test]
+    fn a_matching_ticket_unmounts_the_view() {
+        let mut reveal = RevealState::open();
+        let epoch = reveal.collapse(31.).unwrap();
+
+        // 收回动画进行中仍要渲染(否则最后一帧被切掉)
+        assert!(reveal.animation().is_some());
+        assert!(reveal.finish_collapse(epoch));
+        assert!(
+            reveal.animation().is_none(),
+            "票据匹配的收尾应落到隐藏态,视图不再渲染"
+        );
+        // 到点后再来一次不该重复生效
+        assert!(!reveal.finish_collapse(epoch));
+    }
+
+    /// 延迟卸载必须晚于动画收尾,否则视图在最后一帧之前就被摘掉,收回看着像被截断。
+    /// 同 `row_icon.rs::hold_matches_the_animation_length` 那条耦合,只是方向相反:
+    /// 那边要求相等,这边要求严格更久。
+    #[test]
+    fn the_hide_delay_outlasts_the_animation() {
+        assert!(
+            HIDE_DELAY > ANIMATION_DURATION,
+            "卸载延迟 {HIDE_DELAY:?} 必须晚于动画时长 {ANIMATION_DURATION:?},否则收回被截断"
+        );
+    }
+
+    /// 动画 id 必须同时带上实例 key 与 epoch。
+    ///
+    /// 少了 epoch:同一个 id 上 gpui 的 oneshot 播完即停,栏只能展开一次。
+    /// 少了 key:三条垫片共用一个 id,动画进度互相串台。
+    /// 这两条以前只写在注释里,`animate` 交出元素之后就再没有验证的机会。
+    #[test]
+    fn the_animation_id_carries_both_the_key_and_the_epoch() {
+        assert_ne!(
+            anim_id("spacer", 1),
+            anim_id("spacer", 2),
+            "换 epoch 必须换 id,否则 oneshot 不重放"
+        );
+        assert_ne!(
+            anim_id("left-spacer", 1),
+            anim_id("top-spacer", 1),
+            "换实例必须换 id,否则三条垫片的动画进度串台"
+        );
     }
 }
