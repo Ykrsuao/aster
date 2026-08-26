@@ -23,8 +23,36 @@ fn model_selector() -> impl IntoElement {
         .child(Icon::empty().path("icons/chevron-down.svg").size(px(12.)))
 }
 
-/// 发送圆钮:空内容呈浅灰禁用感、不可点;有内容黑色实钮,hover 变亮,点击清空输入
-/// (现阶段无后端,发送 = 清空回占位符;将来会话管道接在这里)。
+/// 草稿能否发送:去掉首尾空白后非空。
+///
+/// **发送钮的点亮态与 Enter 的动作判据必须是同一条。** 曾经两处各写一遍:`app.rs`
+/// 的 Enter 分支内联 `.trim().is_empty()`,而发送钮吃的是 `app.rs` 上游算好的
+/// `has_text` 布尔。同一条规则、两个实现,漂了的后果是钮亮着按下去没反应,或者
+/// 反过来——钮灰着 Enter 却能发。
+///
+/// `trim` 按 Unicode 空白算,所以全角空格(U+3000)也不算内容——中文输入法下
+/// 很容易误打出来。
+pub fn is_sendable(draft: &str) -> bool {
+    !draft.trim().is_empty()
+}
+
+/// 发送当前草稿。现阶段无后端,发送 = 清空回占位符;空草稿不动作。
+/// 返回是否真的发了出去。
+///
+/// 发送钮与 Enter 两个入口走同一条路径——**一条规则一个实现**。
+/// 将来会话管道接在这里,两个入口自然一起接上。
+pub fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> bool {
+    input.update(cx, |state, cx| {
+        if !is_sendable(&state.value()) {
+            return false;
+        }
+        state.set_value("", window, cx);
+        true
+    })
+}
+
+/// 发送圆钮:空内容呈浅灰禁用感、不可点;有内容黑色实钮,hover 变亮,点击发送
+/// (现阶段无后端,发送 = 清空回占位符;规则见 [`submit_draft`])。
 fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
     let input = input.clone();
     div()
@@ -49,7 +77,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
             btn.cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SEND_BG_HOVER)))
                 .on_click(move |_, window, cx| {
-                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                    submit_draft(&input, window, cx);
                 })
         })
 }
@@ -246,4 +274,37 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
                 .child(model_selector())
                 .child(send_button(input, has_text)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    // 只导要测的纯函数:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui
+    // 的巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
+    use super::is_sendable;
+
+    /// 空白草稿不可发送。这条同时决定发送钮的灰态与 Enter 的不动作——
+    /// 两者共用本判据,不会出现「钮灰着 Enter 却能发」。
+    #[test]
+    fn a_blank_draft_is_not_sendable() {
+        for blank in ["", " ", "\t", "\n", "  \n\t  "] {
+            assert!(!is_sendable(blank), "{blank:?} 应当不可发送");
+        }
+    }
+
+    /// 全角空格(U+3000)也不算内容——中文输入法下很容易误打出来,
+    /// 按下去发一条「看不见的空消息」很怪。`trim` 按 Unicode 空白算,天然覆盖。
+    #[test]
+    fn a_full_width_space_is_still_blank() {
+        assert!(!is_sendable("\u{3000}"));
+        assert!(!is_sendable("\u{3000}\u{3000} "));
+    }
+
+    /// 有内容就可发送,首尾空白不影响判定(发送的内容本身不在这里裁剪——
+    /// 这条只管「能不能发」)。
+    #[test]
+    fn a_draft_with_content_is_sendable() {
+        for draft in ["a", "你好", "  你好  ", "\n内容\n", "\u{3000}内容"] {
+            assert!(is_sendable(draft), "{draft:?} 应当可发送");
+        }
+    }
 }

@@ -3,8 +3,8 @@ use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
 use crate::chrome::{BAR_SIZE, ICON_INSET};
-use crate::edge_gesture::{Edge, EdgeGesture, EdgeSet};
-use crate::edge_spacer::{EdgeSpacer, SpacerAxis};
+use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeSet};
+use crate::edge_spacer::EdgeSpacer;
 use crate::project::Project;
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
@@ -32,18 +32,12 @@ pub struct RivusApp {
 
 impl RivusApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // 三条边的透明让位块:动画 key 各不相同,否则 gpui 按 id 存的动画进度会串台。
-        //
-        // **数组顺序必须与 `Edge::index()` 一致**(见 edge_gesture.rs):下标即是边的身份,
-        // handle_mouse_move 拿手势的决策直接按下标取垫片。下面第 2、3 行类型完全相同
-        // (都是 `EdgeSpacer::new(SpacerAxis::Height, _)`),**调换编译照过**,结果是顶边
-        // 手势去驱动底边垫片。这条约束住在另一个文件里,而本构造器要 `Window`、测不了,
-        // 所以只能靠这段注释——改这里时对着 `Edge` 的变体顺序数一遍。
-        let spacers = [
-            cx.new(|_| EdgeSpacer::new(SpacerAxis::Width, "sidebar-spacer")),
-            cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "titlebar-spacer")),
-            cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "statusbar-spacer")),
-        ];
+        // 三条边的透明让位块。数组位置**按构造即是** `Edge::index()`——由
+        // `Edge::ALL` 生成,顺序不再是人工对齐的约定(见 edge_gesture 的
+        // `all_is_ordered_by_index`)。轴与动画 key 也由 `Edge` 派生,构造点没有
+        // 写错的机会;原先这里是三行手写的 `EdgeSpacer::new(axis, key)`,其中两行
+        // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
+        let spacers = Edge::ALL.map(|edge| cx.new(|_| EdgeSpacer::new(edge)));
         let sidebar_panel = cx.new(|cx| SidebarPanel::new(cx));
         let project = cx.new(|_| Project::new());
         // 输入卡编辑状态:多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
@@ -58,13 +52,9 @@ impl RivusApp {
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, window, cx| {
             match ev {
-                // Enter 发送:现阶段无后端,发送 = 清空回占位符;空内容不动作
+                // Enter 发送:与发送钮同一条规则、同一个实现(见 ai_input::submit_draft)
                 InputEvent::PressEnter { shift: false, .. } => {
-                    input.update(cx, |state, cx| {
-                        if !state.value().trim().is_empty() {
-                            state.set_value("", window, cx);
-                        }
-                    });
+                    crate::ai_input::submit_draft(input, window, cx);
                 }
                 // 聚焦/失焦重绘(卡片描边聚焦态)
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
@@ -101,11 +91,13 @@ impl RivusApp {
             .on_move(ev.position, window.viewport_size().height, open);
         for edge in Edge::ALL {
             let spacer = &self.spacers[edge.index()];
-            if decision.expand.get(edge) {
-                spacer.update(cx, |spacer, cx| spacer.expand(cx));
-            }
-            if decision.collapse.get(edge) {
-                spacer.update(cx, |spacer, cx| spacer.collapse(cx));
+            // 穷尽 match:一条边一次只可能做一件事,互斥由 EdgeAction 的类型保证。
+            // 原先是两个独立的 if(expand / collapse 各一个 EdgeSet),同一条边同时
+            // 进两个集合类型上合法,真发生就是一帧里连着两次开合。
+            match decision.get(edge) {
+                EdgeAction::Expand => spacer.update(cx, |spacer, cx| spacer.expand(cx)),
+                EdgeAction::Collapse => spacer.update(cx, |spacer, cx| spacer.collapse(cx)),
+                EdgeAction::Leave => {}
             }
         }
     }
@@ -113,9 +105,11 @@ impl RivusApp {
 
 impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 输入卡的两个视觉态输入:聚焦(描边加深)、有内容(发送钮点亮)
+        // 输入卡的两个视觉态输入:聚焦(描边加深)、有内容(发送钮点亮)。
+        // 「有内容」与发送动作用同一条判据(见 ai_input::is_sendable)——钮的亮法
+        // 和按下去的效果不能各算一套。
         let focused = self.input.focus_handle(cx).is_focused(window);
-        let has_text = !self.input.read(cx).value().trim().is_empty();
+        let has_text = crate::ai_input::is_sendable(&self.input.read(cx).value());
         // 会话列表面板是否展开(供底栏 panel-left 图标点亮 active)
         let panel_open = self.sidebar_panel.read(cx).is_open();
         // 已选工作文件夹路径:回显在输入卡下的项目托盘(未选则托盘显示默认引导语)

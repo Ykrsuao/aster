@@ -66,7 +66,9 @@ impl Edge {
     }
 }
 
-/// 一组边的开合标记。既用来传入「哪几条现在开着」,也用来返回「哪几条该动」。
+/// 一组边的开合标记:传入「哪几条现在开着」。
+///
+/// 返回值不再走它——那一侧是 [`EdgeDecision`],每边一个穷尽的 [`EdgeAction`]。
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct EdgeSet {
     pub left: bool,
@@ -82,22 +84,41 @@ impl EdgeSet {
             Edge::Bottom => self.bottom,
         }
     }
+}
 
-    fn set(&mut self, edge: Edge, value: bool) {
-        match edge {
-            Edge::Left => self.left = value,
-            Edge::Top => self.top = value,
-            Edge::Bottom => self.bottom = value,
-        }
+/// 一条边在本次移动之后该做什么。三态穷尽,**互斥由类型保证**。
+///
+/// 原先是 `EdgeDecision { expand: EdgeSet, collapse: EdgeSet }` 两个集合:同一条边
+/// 同时进两个集合在类型上完全合法,「互不重叠」只靠一句注释,也没有测试。真出现的话
+/// `app.rs` 那两个独立的 `if` 会在一帧里连着跑 expand 和 collapse——两次
+/// `start_transition`、两次 epoch 自增,画面上是展开动画刚起就被掐掉。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum EdgeAction {
+    /// 什么都不做(既没攒够展开阈值,也没越过收回线)。
+    #[default]
+    Leave,
+    Expand,
+    Collapse,
+}
+
+/// 一次鼠标移动之后三条边各自该做的事,下标 = [`Edge::index`]。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EdgeDecision([EdgeAction; Edge::COUNT]);
+
+impl Default for EdgeDecision {
+    fn default() -> Self {
+        Self([EdgeAction::Leave; Edge::COUNT])
     }
 }
 
-/// 一次鼠标移动之后该做的事。两个字段互不重叠:一条边要么在展开侧被点名,
-/// 要么在收回侧,取决于它当前是开还是合。
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct EdgeDecision {
-    pub expand: EdgeSet,
-    pub collapse: EdgeSet,
+impl EdgeDecision {
+    pub fn get(self, edge: Edge) -> EdgeAction {
+        self.0[edge.index()]
+    }
+
+    fn set(&mut self, edge: Edge, action: EdgeAction) {
+        self.0[edge.index()] = action;
+    }
 }
 
 /// 边缘展开手势的累计状态。由根视图持有,每个 mouse-move 喂一次。
@@ -145,7 +166,7 @@ impl EdgeGesture {
             if open.get(edge) {
                 self.travel[edge.index()] = 0.;
                 if distance > RELEASE {
-                    decision.collapse.set(edge, true);
+                    decision.set(edge, EdgeAction::Collapse);
                 }
                 continue;
             }
@@ -160,7 +181,7 @@ impl EdgeGesture {
             let travel = (self.travel[edge.index()] + edge.toward(dx, dy)).max(0.);
             if travel > EXPAND_TRAVEL {
                 self.travel[edge.index()] = 0.;
-                decision.expand.set(edge, true);
+                decision.set(edge, EdgeAction::Expand);
             } else {
                 self.travel[edge.index()] = travel;
             }
@@ -199,13 +220,32 @@ mod tests {
         decision
     }
 
+    fn expands(decision: EdgeDecision, edge: Edge) -> bool {
+        decision.get(edge) == EdgeAction::Expand
+    }
+
+    fn collapses(decision: EdgeDecision, edge: Edge) -> bool {
+        decision.get(edge) == EdgeAction::Collapse
+    }
+
+    /// `Edge::ALL` 的顺序必须与 `index()` 一致。`RivusApp::spacers` 由
+    /// `Edge::ALL.map(...)` 生成、再按 `index()` 取用,两者不一致的话手势会驱动
+    /// 错的垫片(顶边手势推底边垫片),而那处构造要 `Window`、测不了。
+    #[test]
+    fn all_is_ordered_by_index() {
+        for (i, edge) in Edge::ALL.into_iter().enumerate() {
+            assert_eq!(edge.index(), i, "{edge:?} 在 ALL 里的位置与 index() 不一致");
+        }
+        assert_eq!(Edge::ALL.len(), Edge::COUNT);
+    }
+
     /// 朝左缘持续推进,累计过阈值就展开。这是基准行为,先钉住它。
     #[test]
     fn pushing_into_the_left_edge_expands_it() {
         let mut gesture = EdgeGesture::new();
         // 起点 20 已在触发区内(31),朝左推 10px > EXPAND_TRAVEL 8
         let decision = walk(&mut gesture, EdgeSet::default(), &[(20., 400.), (10., 400.)]);
-        assert!(decision.expand.left);
+        assert!(expands(decision, Edge::Left));
     }
 
     /// 攒不够阈值不展开:差 1px 也不行,免得手抖就弹栏。
@@ -213,7 +253,7 @@ mod tests {
     fn travel_below_the_threshold_does_not_expand() {
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, EdgeSet::default(), &[(20., 400.), (12., 400.)]);
-        assert!(!decision.expand.left);
+        assert!(!expands(decision, Edge::Left));
     }
 
     /// 踩坑 1:沿左缘柱纵向路过不该弹侧栏。全程 x 不变,朝左分量恒为 0,
@@ -223,9 +263,9 @@ mod tests {
         let mut gesture = EdgeGesture::new();
         let path: Vec<(f32, f32)> = (0..40).map(|i| (5., 100. + i as f32 * 10.)).collect();
         let decision = walk(&mut gesture, EdgeSet::default(), &path);
-        assert!(!decision.expand.left);
-        assert!(!decision.expand.top);
-        assert!(!decision.expand.bottom);
+        assert!(!expands(decision, Edge::Left));
+        assert!(!expands(decision, Edge::Top));
+        assert!(!expands(decision, Edge::Bottom));
     }
 
     /// 踩坑 2a:反向即清零,且**不留负债**——朝反方向走过之后再推回来,重新攒够
@@ -240,7 +280,7 @@ mod tests {
             EdgeSet::default(),
             &[(25., 400.), (19., 400.), (29., 400.), (19., 400.)],
         );
-        assert!(decision.expand.left);
+        assert!(expands(decision, Edge::Left));
     }
 
     /// 踩坑 2b:来回蹭凑不满阈值。朝左的**总**位移够了(6+6=12 > 8),但每一程
@@ -253,7 +293,7 @@ mod tests {
             EdgeSet::default(),
             &[(20., 400.), (14., 400.), (20., 400.), (14., 400.)],
         );
-        assert!(!decision.expand.left);
+        assert!(!expands(decision, Edge::Left));
     }
 
     /// 踩坑 3:底栏已展开时,在它的保持带里朝左推不该把侧栏也唤出来
@@ -267,8 +307,8 @@ mod tests {
         };
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, open, &[(20., VH - 30.), (8., VH - 30.)]);
-        assert!(!decision.expand.left, "底栏领地内不该唤出侧栏");
-        assert!(!decision.collapse.bottom, "还在保持带里,底栏也不该收");
+        assert!(!expands(decision, Edge::Left), "底栏领地内不该唤出侧栏");
+        assert!(!collapses(decision, Edge::Bottom), "还在保持带里,底栏也不该收");
     }
 
     /// 同一位置若底栏没开,就该正常展开侧栏——证明上一条挡住它的是领地,
@@ -281,7 +321,7 @@ mod tests {
             EdgeSet::default(),
             &[(20., VH - 30.), (8., VH - 30.)],
         );
-        assert!(decision.expand.left);
+        assert!(expands(decision, Edge::Left));
     }
 
     /// 踩坑 4:瞬移(鼠标离窗再入、遮罩冻结后的首个事件)是虚构的大位移,
@@ -290,7 +330,7 @@ mod tests {
     fn teleport_jumps_do_not_accumulate() {
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, EdgeSet::default(), &[(400., 400.), (5., 400.)]);
-        assert!(!decision.expand.left, "395px 的单事件位移是瞬移,不该展开");
+        assert!(!expands(decision, Edge::Left), "395px 的单事件位移是瞬移,不该展开");
     }
 
     /// 瞬移事件仍要按位置做收回检查——否则鼠标从栏上直接跳到远处,栏会一直挂着。
@@ -302,7 +342,7 @@ mod tests {
         };
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, open, &[(5., 400.), (800., 400.)]);
-        assert!(decision.collapse.left);
+        assert!(collapses(decision, Edge::Left));
     }
 
     /// 收回线迟滞:越过 RELEASE 才收,触发区与收回线之间的保持带内不动,
@@ -316,11 +356,11 @@ mod tests {
 
         let mut gesture = EdgeGesture::new();
         let held = walk(&mut gesture, open, &[(5., 400.), (35., 400.)]);
-        assert!(!held.collapse.left, "距边 35 还在保持带内,不该收");
+        assert!(!collapses(held, Edge::Left), "距边 35 还在保持带内,不该收");
 
         let mut gesture = EdgeGesture::new();
         let released = walk(&mut gesture, open, &[(5., 400.), (45., 400.)]);
-        assert!(released.collapse.left, "距边 45 越过收回线,该收");
+        assert!(collapses(released, Edge::Left), "距边 45 越过收回线,该收");
     }
 
     /// 上下两边的几何是镜像的:顶栏靠 y 小、底栏靠 viewport - y。
@@ -328,7 +368,7 @@ mod tests {
     fn top_and_bottom_edges_are_mirrored() {
         let mut gesture = EdgeGesture::new();
         let top = walk(&mut gesture, EdgeSet::default(), &[(400., 20.), (400., 10.)]);
-        assert!(top.expand.top);
+        assert!(expands(top, Edge::Top));
 
         let mut gesture = EdgeGesture::new();
         let bottom = walk(
@@ -336,7 +376,7 @@ mod tests {
             EdgeSet::default(),
             &[(400., VH - 20.), (400., VH - 10.)],
         );
-        assert!(bottom.expand.bottom);
+        assert!(expands(bottom, Edge::Bottom));
     }
 
     /// 首个事件没有上一点,算不出增量,只建基线不决策。

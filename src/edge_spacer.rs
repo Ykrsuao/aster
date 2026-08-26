@@ -1,15 +1,39 @@
 use gpui::*;
 
 use crate::chrome::BAR_SIZE;
+use crate::edge_gesture::Edge;
 use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
 
 /// 垫片让位的方向:决定动画改的是宽还是高。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SpacerAxis {
     /// 左缘垫片:改宽,把纸的左缘往右推。
     Width,
     /// 上/下缘垫片:改高,把纸的上/下缘推开。
     Height,
+}
+
+impl SpacerAxis {
+    /// 本边的垫片改哪一维。由 [`Edge`] 派生,构造点没有传错的机会。
+    fn of(edge: Edge) -> Self {
+        match edge {
+            Edge::Left => Self::Width,
+            Edge::Top | Edge::Bottom => Self::Height,
+        }
+    }
+}
+
+/// 本边垫片的动画 id 前缀。
+///
+/// 三条边必须互不相同,否则 gpui 按 id 存的动画进度会串台。以前这三个串是
+/// `RivusApp::new` 里手写的参数,写重了没有任何提示;现在由 [`Edge`] 派生,
+/// 唯一性由本模块的测试守。
+fn anim_key(edge: Edge) -> &'static str {
+    match edge {
+        Edge::Left => "sidebar-spacer",
+        Edge::Top => "titlebar-spacer",
+        Edge::Bottom => "statusbar-spacer",
+    }
 }
 
 /// 边缘垫片:图层2 布局流里的透明让位块,尺寸 0→31 的动画把纸的一条边推开/
@@ -25,7 +49,7 @@ pub enum SpacerAxis {
 pub struct EdgeSpacer {
     reveal: RevealState,
     axis: SpacerAxis,
-    /// 动画 id 前缀。三个实例必须各不相同,否则 gpui 按 id 存的动画进度会串台。
+    /// 动画 id 前缀,由 [`anim_key`] 按边给出(三条边互不相同)。
     key: &'static str,
 }
 
@@ -37,11 +61,15 @@ impl HasReveal for EdgeSpacer {
 
 impl EdgeSpacer {
     /// 初始一律隐藏(纸铺满,三条边都收着)。
-    pub fn new(axis: SpacerAxis, key: &'static str) -> Self {
+    ///
+    /// **只收一个 `Edge`**:轴与动画 key 都是它的函数,由本模块派生。以前是
+    /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
+    /// 而 `RivusApp::new` 里三行中有两行类型完全相同、调换编译照过。
+    pub fn new(edge: Edge) -> Self {
         Self {
             reveal: RevealState::hidden(),
-            axis,
-            key,
+            axis: SpacerAxis::of(edge),
+            key: anim_key(edge),
         }
     }
 
@@ -82,5 +110,37 @@ impl Render for EdgeSpacer {
                 SpacerAxis::Height => spacer.h(size),
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // 只导要测的项:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的
+    // 巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
+    use super::{anim_key, SpacerAxis};
+    use crate::edge_gesture::Edge;
+
+    /// 左缘推宽、上下缘推高。这是「纸伸缩、栏不动」在每条边上的具体落法,
+    /// 传错轴的结果是那条边的纸往错误方向缩。以前这是构造点手传的参数。
+    #[test]
+    fn each_edge_pushes_along_the_right_axis() {
+        assert_eq!(SpacerAxis::of(Edge::Left), SpacerAxis::Width);
+        assert_eq!(SpacerAxis::of(Edge::Top), SpacerAxis::Height);
+        assert_eq!(SpacerAxis::of(Edge::Bottom), SpacerAxis::Height);
+    }
+
+    /// 三条边的动画 id 前缀必须互不相同,否则 gpui 按 id 存的动画进度串台
+    /// (碰一条边,另一条跟着动或者干脆不动)。以前这三个串是手写参数,
+    /// 写重了没有任何提示。
+    #[test]
+    fn every_edge_gets_a_distinct_animation_key() {
+        let keys: Vec<_> = Edge::ALL.into_iter().map(anim_key).collect();
+        assert_eq!(keys.len(), Edge::COUNT);
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b, "两条边共用动画 id 前缀 {a},开合进度会串台");
+            }
+            assert!(!a.is_empty(), "动画 id 前缀不能为空");
+        }
     }
 }
