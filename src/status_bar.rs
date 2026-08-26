@@ -1,7 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, Placement};
 
-use crate::chrome::{chrome_icon, BAR_SIZE};
+use crate::chrome::{chrome_icon, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
 
@@ -23,13 +23,13 @@ fn toggle_icon(
 }
 
 fn divider() -> impl IntoElement {
-    div().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER))
+    div().w(px(DIVIDER_W)).h(px(14.)).bg(rgb(theme::BORDER))
 }
 
 /// 无分割线处的等宽透明「线槽」:让无线的相邻图标与有线的共用同一目视距
 /// (gap8 + 槽1 + gap8 = 17px),分割线只是给槽上色,距离不变。
 fn slot() -> impl IntoElement {
-    div().w(px(1.)).h(px(14.))
+    div().w(px(DIVIDER_W)).h(px(14.))
 }
 
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
@@ -44,13 +44,13 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
         .flex_none()
         .items_center()
         .justify_between()
-        .px(px(9.))
+        .px(px(ICON_INSET))
         // 左组:侧栏开关 (空槽) Agent | 搜索——开关与 Agent 间的分割线暂不需要
         // (2026-08-16 用户要求),先用等宽线槽保住 17px 目视距;要恢复把 slot 换回 divider。
         .child(
             h_flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(ICON_GAP_HALF))
                 .child(toggle_icon(
                     // 打开态换左格填实的变体,呼应"面板已在左侧展开"
                     if panel_open {
@@ -71,7 +71,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
         .child(
             h_flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(ICON_GAP_HALF))
                 .child(chrome_icon(
                     "icons/square-terminal.svg",
                     "终端",

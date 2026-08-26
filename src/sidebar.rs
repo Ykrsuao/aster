@@ -1,7 +1,7 @@
 use gpui::*;
 use gpui_component::{v_flex, Placement};
 
-use crate::chrome::{chrome_icon, BAR_SIZE};
+use crate::chrome::{chrome_icon, BAR_SIZE, ICON_GAP};
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,这里只放导航图标(Agent /
@@ -21,7 +21,7 @@ pub fn sidebar_rail() -> impl IntoElement {
             v_flex()
                 .items_center()
                 // 17px 对齐底栏相邻图标目视距(gap8+线槽1+gap8)
-                .gap(px(17.))
+                .gap(px(ICON_GAP))
                 .pt(px(10.))
                 .child(chrome_icon(
                     "icons/message-square.svg",

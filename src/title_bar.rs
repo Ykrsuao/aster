@@ -1,7 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, Icon};
 
-use crate::chrome::{BAR_SIZE, ICON_SIZE};
+use crate::chrome::{BAR_SIZE, ICON_INSET, ICON_SIZE};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -101,7 +101,7 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
             h_flex()
                 .h_full()
                 .flex_1()
-                .pl(px(9.))
+                .pl(px(ICON_INSET))
                 .window_control_area(WindowControlArea::Drag),
         )
         // 右侧:头像 + 最小化 / 最大化(还原) / 关闭

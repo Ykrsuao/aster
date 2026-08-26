@@ -25,6 +25,24 @@ pub const BAR_SIZE: f32 = 31.;
 /// 数值相同是巧合,不要拿这个常量去设 `text_size`。
 pub const ICON_SIZE: f32 = 13.;
 
+/// 图标在栏里居中的内缩:`(BAR_SIZE - ICON_SIZE) / 2`。
+///
+/// 两个尺寸都是奇数,差是偶数,所以这个值落在整像素上(9)。**从两个源头算出来,
+/// 不写字面量**——`BAR_SIZE` 的道理在本文件论证过一遍,而这个派生值曾经在
+/// `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`,改栏宽或图标盒
+/// 时三处副本都不会跟着动。整像素这条由本模块测试守。
+pub const ICON_INSET: f32 = (BAR_SIZE - ICON_SIZE) / 2.;
+
+/// 底栏相邻图标各自的衬距。
+pub const ICON_GAP_HALF: f32 = 8.;
+/// 底栏分隔线(与无线处等宽的透明线槽)的宽度。
+pub const DIVIDER_W: f32 = 1.;
+/// 左柱相邻图标的间距,目视对齐底栏那一组:两侧衬距夹一条线槽。
+///
+/// 同一个 17px 曾经有两种编码——左柱写 `gap(px(17.))`,底栏写 `gap8 + 槽1 + gap8`,
+/// 只靠一句注释相连。现在左柱用这个派生值,改衬距时两边一起动。
+pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
+
 /// 卡片两层软阴影:近层贴触(小偏移小模糊)+ 远层环境(大偏移大模糊),
 /// 两层才有「浮」的体积感。输入卡与悬停提示共用同一族浮起感,故只此一份。
 pub fn card_shadow() -> Vec<BoxShadow> {
@@ -86,4 +104,32 @@ pub fn chrome_icon(
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(ICON_SIZE)))
+}
+
+#[cfg(test)]
+mod tests {
+    // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
+    // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
+    use super::{BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE};
+
+    /// 栏里居中的图标盒必须落在整像素上,否则整枚图标坐在半像素、边缘发虚
+    /// (CLAUDE.md 视觉准则:31 是奇数,里面居中的盒子边长也取奇数)。
+    /// 改 `BAR_SIZE` 或 `ICON_SIZE` 时这条会先红。
+    #[test]
+    fn a_centred_icon_lands_on_whole_pixels() {
+        assert_eq!(
+            ICON_INSET.fract(),
+            0.,
+            "栏宽 {BAR_SIZE} 与图标盒 {ICON_SIZE} 的差是奇数,居中内缩 {ICON_INSET} 落在半像素上,整枚图标会发虚"
+        );
+        assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去");
+    }
+
+    /// 左柱与底栏的相邻图标目视距同源。写死 17 的话,改底栏衬距时左柱不会跟着动,
+    /// 两条栏的节奏就悄悄错开了。
+    #[test]
+    fn the_rail_gap_is_derived_from_the_status_bar_rhythm() {
+        assert_eq!(ICON_GAP, 17., "目视距变了:两条栏的图标节奏要一起看");
+        assert_eq!(ICON_GAP, ICON_GAP_HALF * 2. + DIVIDER_W);
+    }
 }

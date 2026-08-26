@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
-use crate::chrome::BAR_SIZE;
+use crate::chrome::{BAR_SIZE, ICON_INSET};
 use crate::edge_gesture::{Edge, EdgeGesture, EdgeSet};
 use crate::edge_spacer::{EdgeSpacer, SpacerAxis};
 use crate::project::Project;
@@ -32,7 +32,13 @@ pub struct RivusApp {
 
 impl RivusApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // 三条边的透明让位块:动画 key 各不相同,否则 gpui 按 id 存的动画进度会串台
+        // 三条边的透明让位块:动画 key 各不相同,否则 gpui 按 id 存的动画进度会串台。
+        //
+        // **数组顺序必须与 `Edge::index()` 一致**(见 edge_gesture.rs):下标即是边的身份,
+        // handle_mouse_move 拿手势的决策直接按下标取垫片。下面第 2、3 行类型完全相同
+        // (都是 `EdgeSpacer::new(SpacerAxis::Height, _)`),**调换编译照过**,结果是顶边
+        // 手势去驱动底边垫片。这条约束住在另一个文件里,而本构造器要 `Window`、测不了,
+        // 所以只能靠这段注释——改这里时对着 `Edge` 的变体顺序数一遍。
         let spacers = [
             cx.new(|_| EdgeSpacer::new(SpacerAxis::Width, "sidebar-spacer")),
             cx.new(|_| EdgeSpacer::new(SpacerAxis::Height, "titlebar-spacer")),
@@ -139,7 +145,7 @@ impl Render for RivusApp {
                             .h(px(BAR_SIZE))
                             .flex()
                             .items_center()
-                            .pl(px(9.))
+                            .pl(px(ICON_INSET))
                             .child(logo_img()),
                     )
                     // 顶条:上缘 31px(拖拽区 + 头像 + 窗控钮)
