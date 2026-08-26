@@ -52,8 +52,20 @@ pub enum PanelEntry {
 }
 
 impl PanelEntry {
-    /// 行数 = 动效状态数组长度;加行时这里跟着加,下面两个 match 漏改编译器会点出来。
+    /// 行数 = 动效状态数组长度;加行时这里跟着加,下面几个 match 漏改编译器会点出来。
     const COUNT: usize = 4;
+
+    /// 全部入口,**按屏上排列顺序**(即 [`Self::idx`] 顺序)。渲染直接遍历它并用
+    /// [`Self::visible_in`] 过滤——「哪几行在哪个模式出现」因此只有一处编码。
+    ///
+    /// 加变体时这个数组**不会**被编译器点出来(数组字面量不做穷尽检查),
+    /// 由 [`tests::idx_is_a_bijection_over_all_entries`] 兜底。
+    const ALL: [Self; Self::COUNT] = [
+        Self::NewTask,
+        Self::Project,
+        Self::Schedule,
+        Self::Extensions,
+    ];
 
     /// 行序,用作 [`SidebarPanel::row_motion`] 的下标。
     fn idx(self) -> usize {
@@ -78,10 +90,60 @@ impl PanelEntry {
 
     /// 本入口在给定模式下是否出现:Code 模式不带项目管理与调度入口。
     /// 兼作切模式时选中态是否需要回落的判据(见 [`entry_after_mode_change`])。
+    ///
+    /// **这是「哪几行出现」的唯一判据**——渲染侧 [`entry_rows`] 直接拿它过滤。
+    /// 曾经渲染那边另写了一遍 `match mode`,于是有测试守着的谓词并不是决定屏上
+    /// 内容的那个谓词(2026-08-26 收口)。
     fn visible_in(self, mode: Mode) -> bool {
         match self {
             Self::Project | Self::Schedule => mode == Mode::Cowork,
             Self::NewTask | Self::Extensions => true,
+        }
+    }
+
+    /// 本行的图标规格(编译期常量;每帧在变的播放状态是另一回事,见 [`RowMotion`])。
+    /// 13px 下的取舍记在 [`RowIcon`] 各变体的注释里,动之前先读。
+    fn icon(self) -> RowIcon {
+        match self {
+            // hover 时笔沿 45° 落笔再抬回(方框静止,只动笔身)
+            Self::NewTask => RowIcon::Layered {
+                still: "icons/square-pen-box.svg",
+                moving: "icons/square-pen-nib.svg",
+                motion: Motion::Dip,
+            },
+            // hover 时 folder 掀盖成 folder-open,保持一段后自动合回
+            Self::Project => RowIcon::Swap {
+                idle: "icons/folder.svg",
+                hover: "icons/folder-open.svg",
+            },
+            // hover 时指针顺时针转一圈(表盘静止、只转指针,保住圆环清晰度)
+            Self::Schedule => RowIcon::Layered {
+                still: "icons/clock-dial.svg",
+                moving: "icons/clock-hands.svg",
+                motion: Motion::Spin,
+            },
+            // hover 时上方三角形轻抬再落回,方块与圆环静止以免直边发虚
+            Self::Extensions => RowIcon::Layered {
+                still: "icons/shapes.svg",
+                moving: "icons/shapes-tri.svg",
+                motion: Motion::Lift,
+            },
+        }
+    }
+
+    /// 本行在给定模式下的文案。
+    ///
+    /// 「新建任务」在 Code 模式叫「新建会话」:**改 label 而不新增变体**——两种模式下
+    /// 它是同一个入口(同图标、同落笔动效、选中态跨模式保持),只有叫法随模式变。
+    fn label(self, mode: Mode) -> &'static str {
+        match self {
+            Self::NewTask => match mode {
+                Mode::Cowork => "新建任务",
+                Mode::Code => "新建会话",
+            },
+            Self::Project => "项目",
+            Self::Schedule => "定时任务",
+            Self::Extensions => "扩展",
         }
     }
 }
@@ -355,12 +417,11 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
 fn panel_entry_row(
     v: PanelView,
     mt: f32,
-    icon: RowIcon,
-    label: &'static str,
     entry: PanelEntry,
     entity: &Entity<SidebarPanel>,
 ) -> impl IntoElement {
     let selected = v.selected == Some(entry);
+    let icon = entry.icon();
     let e = entity.clone();
     let e2 = entity.clone();
     let row = h_flex()
@@ -418,7 +479,7 @@ fn panel_entry_row(
             .flex_none()
             .child(row_icon(entry.key(), icon, v.row_motion[entry.idx()])),
     )
-    .child(div().text_size(px(13.)).child(label))
+    .child(div().text_size(px(13.)).child(entry.label(v.mode)))
 }
 
 /// 列表区的一个分组:深色实字标题 + 浅灰空态文案。
@@ -453,71 +514,29 @@ fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoE
         )
 }
 
-/// 入口行组:按模式决定排哪几行。
+/// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
 ///
 /// Cowork 四行(新建任务 / 项目 / 定时任务 / 扩展);Code 两行——编码模式不带项目管理
-/// 与调度入口,「新建任务」也改叫「新建会话」。改 label 而不新增 `PanelEntry`:两种
-/// 模式下它是同一个入口(同图标、同落笔动效、选中态跨模式保持),只有叫法随模式变。
+/// 与调度入口。图标规格与文案都向 entry 自己要(`icon()` / `label(mode)`),这里不再
+/// 复述一遍——**曾经这里另写了一份 `match v.mode`,与有测试守着的 `visible_in` 各说
+/// 一套,而决定屏上内容的是这里那份**(2026-08-26 收口)。
 /// 切模式时选中态的回落见 [`SidebarPanel::set_mode`]。
 fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
-    // 每行只报「首行留白 + 图标规格 + 文案 + 身份」,选中态与动效状态都由 entry
-    // 自己去快照里取——图标规格是编译期常量,那两样每帧在变,构造点不该拌在一起写
-    let row = |mt: f32, icon: RowIcon, label: &'static str, entry: PanelEntry| {
-        panel_entry_row(v, mt, icon, label, entry, entity)
-    };
-    // 首行 mt12:行顶 y=64、图标 y 72..85(含 +1 光学补正,见 panel_entry_row);
-    // 行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排
-    // 新建行:hover 时笔沿 45° 落笔再抬回(方框静止,只动笔身)
-    let rows = v_flex().w_full().flex_none().child(row(
-        12.,
-        RowIcon::Layered {
-            still: "icons/square-pen-box.svg",
-            moving: "icons/square-pen-nib.svg",
-            motion: Motion::Dip,
-        },
-        match v.mode {
-            Mode::Cowork => "新建任务",
-            Mode::Code => "新建会话",
-        },
-        PanelEntry::NewTask,
-    ));
-    // 项目 / 定时任务两行只在 Cowork 出现(判据见 PanelEntry::visible_in)
-    let rows = match v.mode {
-        Mode::Cowork => rows
-            // 项目行:hover 时 folder 掀盖成 folder-open,保持一段后自动合回
-            .child(row(
-                3.,
-                RowIcon::Swap {
-                    idle: "icons/folder.svg",
-                    hover: "icons/folder-open.svg",
-                },
-                "项目",
-                PanelEntry::Project,
-            ))
-            // 定时任务行:hover 时指针顺时针转一圈(表盘静止、只转指针,保住圆环清晰度)
-            .child(row(
-                3.,
-                RowIcon::Layered {
-                    still: "icons/clock-dial.svg",
-                    moving: "icons/clock-hands.svg",
-                    motion: Motion::Spin,
-                },
-                "定时任务",
-                PanelEntry::Schedule,
-            )),
-        Mode::Code => rows,
-    };
-    // 扩展行:hover 时上方三角形轻抬再落回,方块与圆环保持静止以免直边发虚
-    rows.child(row(
-        3.,
-        RowIcon::Layered {
-            still: "icons/shapes.svg",
-            moving: "icons/shapes-tri.svg",
-            motion: Motion::Lift,
-        },
-        "扩展",
-        PanelEntry::Extensions,
-    ))
+    let mut rows = v_flex().w_full().flex_none();
+    let mut first = true;
+    for entry in PanelEntry::ALL {
+        if !entry.visible_in(v.mode) {
+            continue;
+        }
+        // 首行 mt12:行顶 y=64、图标 y 72..85(含 +1 光学补正,见 panel_entry_row);
+        // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
+        // 取「首个可见行」而非「首个变体」——Code 模式下 NewTask 之后直接接扩展行,
+        // 中间那两行不占位,间距不该跟着漏。
+        let mt = if first { 12. } else { 3. };
+        first = false;
+        rows = rows.child(panel_entry_row(v, mt, entry, entity));
+    }
+    rows
 }
 
 /// 面板内容(固定 width 宽):顶部模式切换器 + 列表区。
@@ -657,15 +676,10 @@ mod tests {
     /// 界面,而回落规则会把选中态推给它 —— `visible_in` 加分支时这条会先红。
     #[test]
     fn every_entry_is_reachable_in_some_mode() {
-        for entry in [
-            PanelEntry::NewTask,
-            PanelEntry::Project,
-            PanelEntry::Schedule,
-            PanelEntry::Extensions,
-        ] {
+        for entry in PanelEntry::ALL {
             assert!(
                 entry.visible_in(Mode::Cowork) || entry.visible_in(Mode::Code),
-                "入口在两个模式下都不可见,永远进不了界面"
+                "{entry:?} 在两个模式下都不可见,永远进不了界面"
             );
         }
     }
@@ -675,5 +689,90 @@ mod tests {
     fn the_fallback_target_is_always_visible() {
         assert!(PanelEntry::NewTask.visible_in(Mode::Cowork));
         assert!(PanelEntry::NewTask.visible_in(Mode::Code));
+    }
+
+    /// `ALL` 是数组字面量,加变体时编译器**不会**点它;而漏一个的后果不显眼:
+    /// 那行直接不出现在界面上。同时钉住 `idx` 是到 `0..COUNT` 的双射——两个变体
+    /// 返回同一个下标会静默共用 `row_motion` 槽位,悬停一行另一行跟着动。
+    #[test]
+    fn idx_is_a_bijection_over_all_entries() {
+        assert_eq!(
+            PanelEntry::ALL.len(),
+            PanelEntry::COUNT,
+            "ALL 与 COUNT 不一致:加变体时两处要一起改"
+        );
+        let mut seen = [false; PanelEntry::COUNT];
+        for entry in PanelEntry::ALL {
+            let i = entry.idx();
+            assert!(
+                i < PanelEntry::COUNT,
+                "{entry:?} 的 idx={i} 越出 row_motion 数组"
+            );
+            assert!(!seen[i], "idx={i} 被两个变体共用,会串 row_motion 槽位");
+            seen[i] = true;
+        }
+        assert!(
+            seen.iter().all(|&s| s),
+            "有下标没人占,说明 ALL 漏了变体:{seen:?}"
+        );
+    }
+
+    /// 每个模式该排哪几行、什么顺序。
+    ///
+    /// 这条**在 2026-08-26 之前写不出来**:那时渲染侧另有一份 `match mode` 决定
+    /// 实际排布,测 `visible_in` 测不到屏上内容。现在 `entry_rows` 就是
+    /// 「遍历 ALL、按 visible_in 过滤」,所以这条钉的是真正渲染的那个集合与顺序。
+    #[test]
+    fn each_mode_shows_the_expected_rows_in_order() {
+        let visible = |mode| {
+            PanelEntry::ALL
+                .into_iter()
+                .filter(|e| e.visible_in(mode))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            visible(Mode::Cowork),
+            vec![
+                PanelEntry::NewTask,
+                PanelEntry::Project,
+                PanelEntry::Schedule,
+                PanelEntry::Extensions,
+            ],
+            "Cowork 应是四行,且按 idx 顺序"
+        );
+        assert_eq!(
+            visible(Mode::Code),
+            vec![PanelEntry::NewTask, PanelEntry::Extensions],
+            "Code 只留新建与扩展两行"
+        );
+    }
+
+    /// 「新建」行的文案随模式变(Cowork 任务 / Code 会话),其余行不变——
+    /// 这是「改 label 而不新增变体」那条决定的落点。
+    #[test]
+    fn only_the_new_entry_is_relabelled_per_mode() {
+        assert_eq!(PanelEntry::NewTask.label(Mode::Cowork), "新建任务");
+        assert_eq!(PanelEntry::NewTask.label(Mode::Code), "新建会话");
+        for entry in PanelEntry::ALL {
+            if entry == PanelEntry::NewTask {
+                continue;
+            }
+            assert_eq!(
+                entry.label(Mode::Cowork),
+                entry.label(Mode::Code),
+                "{entry:?} 的文案不该随模式变"
+            );
+        }
+    }
+
+    /// 每行的元素 id 必须互不相同:同 id 会让 hover 态与图标动画进度串台。
+    #[test]
+    fn entry_keys_are_distinct() {
+        let keys: Vec<_> = PanelEntry::ALL.into_iter().map(|e| e.key()).collect();
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b, "两行共用元素 id {a},hover 与动画进度会串台");
+            }
+        }
     }
 }
