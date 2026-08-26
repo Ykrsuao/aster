@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 31 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 39 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -114,8 +114,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 主题 / 字体 / 资源
 
-- **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。核心是**四级暖调明度阶梯**:输入卡 `FFFFFF` > 主区纸 `FDFDFC` > 会话面板 `F9F8F5` > 栏 `F2F1ED`,每档落差 3–6,全族统一暖调。加新表面时插进这个阶梯,别引入冷调白。
-- **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),这层关系只有注释守着,改 `PANEL_SIDE_BG` 时那三档要一起重算。
+- **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。核心是**四级暖调明度阶梯**:输入卡 `FFFFFF` > 主区纸 `FDFDFC` > 会话面板 `F9F8F5` > 栏 `F2F1ED`,按绿通道记 255 > 253 > 248 > 241,**台阶 2 / 5 / 7**(越往暗档拉得越开)。加新表面时插进这个阶梯,别引入冷调白(判据:R≥B,纯白顶档取等号)。
+- **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改 `PANEL_SIDE_BG` 时这几档要一起重算。**这些关系原先只有注释守着,2026-08-26 起由 `theme.rs` 末尾的测试守**(阶梯的序/台阶/暖调、三档 Δ、悬停暖 vs 选中冷的色温分工),漏改会红,不必靠肉眼记。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
 - **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律 `Icon::empty().path("icons/<name>.svg")` 显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。新增图标/资源要同步 `assets.rs` 测试的 `REQUIRED` 清单——当前 34 项,与 `assets/icons/` 全量一一对应(其中 4 枚备而未渲染:archive、panel-right、panel-right-filled、user-round)。
@@ -139,3 +139,18 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - 截图产物 `_shot*.png` / `.shot*.png` 已在 gitignore,不要提交。
+
+## Agent skills
+
+### Issue tracker
+
+issue 跟在 GitHub Issues(`Ykrsuao/Rivus`),经 `gh` CLI 操作;外部 PR **不**作为需求入口进 triage。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个角色用默认词表(`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`),`wontfix` 复用仓库原有标签。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文布局:根 `CONTEXT.md` + `docs/adr/`。见 `docs/agents/domain.md`。
+

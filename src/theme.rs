@@ -3,8 +3,11 @@
 //! 没有 `allow(dead_code)`:令牌一旦没人引用就该删,靠编译器提醒。
 
 /// 窗口底 / chrome 底:四级明度阶梯最暗档(暖调族)。
-/// 阶梯(2026-07-23 定,v2 整体提亮):输入卡 FFFFFF > 主区纸 FCFCFA > 会话面板
-/// F8F7F4 > 栏 F2F1ED,每档落差 3-6,全族统一暖调。
+/// 阶梯(2026-07-23 定 v2 整体提亮,07-26 中间两档各再提一次):
+/// 输入卡 FFFFFF > 主区纸 FDFDFC > 会话面板 F9F8F5 > 栏 F2F1ED。
+/// 按绿通道记:255 > 253 > 248 > 241,台阶 2 / 5 / 7(越往暗档拉得越开)。
+/// 全族 R≥B——纯白顶档取等号,其余三档 R>B,加新表面别引入冷调白。
+/// 序、台阶、暖调三条都由本模块末尾的测试守着,改档位不同步就会红。
 pub const APP_BG: u32 = 0xF2F1ED;
 pub const CHROME_BG: u32 = 0xF2F1ED;
 /// 主区"纸面":阶梯第三档(暖白,非纯白),让纯白输入卡浮起一层(纸/卡分层)。
@@ -54,7 +57,8 @@ pub const CARET: u32 = 0x475467;
 // 2026-07-29 悬停 Δ4.3→6、选中 Δ7.9→11 各提约 1.4 倍——原值太淡,选中行与面板底
 // 几乎分不开;先试过 1.8 倍(Δ8/Δ14)嫌过。加深时色度要同比加浓(悬停 R-B 6→7,
 // 选中 B-R 4→7),否则会褪成灰、丢掉冷暖分工。
-// 改 PANEL_SIDE_BG 时这三档要一起重算——Δ 关系没有编译期约束,只有这段注释。
+// 改 PANEL_SIDE_BG 时这三档要一起重算——Δ 关系与冷暖分工由本模块末尾的测试守着,
+// 改了不同步就会红(原先只有这段注释,漏改无人报警)。
 /// 悬停:暖调平铺底色(取面板暖色族),扁平不浮起,与面板同温。
 pub const ROW_BG_HOVER: u32 = 0xF4F2ED;
 /// 选中:常亮冷灰底,标示当前所在页,常驻不随光标走。
@@ -78,3 +82,130 @@ pub const WINDOW_CLOSE_HOVER_FG: u32 = 0xFFFFFF;
 /// Tooltip 配色:白底浮层,文字用 ICON_STRONG 蓝灰(比纯黑柔,比 ICON 灰实)。
 pub const TOOLTIP_BG: u32 = 0xFFFFFF;
 pub const TOOLTIP_TEXT: u32 = 0x344054;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 本模块的令牌关系原先全靠注释守:四级阶梯的序与台阶、面板行三档 Δ、
+    // 冷暖分工。2026-08-26 走查发现开头那段阶梯摘要已落后两次修订(还写着
+    // FCFCFA / F8F7F4),而代码早改成 FDFDFC / F9F8F5——注释守不住,是因为
+    // 漏改没有任何东西会响。这几个测试是纯 u32 算术,不碰 gpui,把「注释强制」
+    // 换成「机器强制」。同文件里靠编译器守活性的那条(无 allow(dead_code))
+    // 从没失效过,对照很说明问题。
+
+    fn r(hex: u32) -> i32 {
+        ((hex >> 16) & 0xFF) as i32
+    }
+    fn g(hex: u32) -> i32 {
+        ((hex >> 8) & 0xFF) as i32
+    }
+    fn b(hex: u32) -> i32 {
+        (hex & 0xFF) as i32
+    }
+
+    /// 四级明度阶梯,由亮到暗。加新表面要插进这个数组里,别另起一族。
+    const LADDER: [(&str, u32); 4] = [
+        ("输入卡 INPUT_BG", INPUT_BG),
+        ("主区纸 CONTENT_BG", CONTENT_BG),
+        ("会话面板 PANEL_SIDE_BG", PANEL_SIDE_BG),
+        ("栏 APP_BG", APP_BG),
+    ];
+
+    #[test]
+    fn ladder_descends_strictly_by_green_channel() {
+        for pair in LADDER.windows(2) {
+            let (up_name, up) = pair[0];
+            let (down_name, down) = pair[1];
+            assert!(
+                g(up) > g(down),
+                "阶梯必须严格由亮到暗:{up_name}(G={}) 应亮于 {down_name}(G={})",
+                g(up),
+                g(down),
+            );
+        }
+    }
+
+    #[test]
+    fn ladder_steps_match_the_recorded_sizes() {
+        // 2 / 5 / 7:越往暗档拉得越开。这三个数就是模块开头注释里写的那三个,
+        // 调档位时改这里 = 逼你同步改注释。
+        let steps: Vec<i32> = LADDER.windows(2).map(|p| g(p[0].1) - g(p[1].1)).collect();
+        assert_eq!(
+            steps,
+            vec![2, 5, 7],
+            "阶梯台阶变了。改档位是可以的,但模块开头的阶梯注释要一起改",
+        );
+    }
+
+    #[test]
+    fn ladder_never_goes_cool() {
+        // 「别引入冷调白」= 红通道永不低于蓝通道。纯白顶档取等号。
+        for (name, hex) in LADDER {
+            assert!(
+                r(hex) >= b(hex),
+                "{name} 偏冷了(R={} < B={}),暖调族里不该出现冷白",
+                r(hex),
+                b(hex),
+            );
+        }
+    }
+
+    #[test]
+    fn panel_row_feedback_deltas_track_panel_side_bg() {
+        // 三档反馈底色以 PANEL_SIDE_BG 的绿通道为基准记差,递进 6 / 11 / 17。
+        // 改 PANEL_SIDE_BG 而忘了重算三档,这里会红。
+        let base = g(PANEL_SIDE_BG);
+        for (name, hex, delta) in [
+            ("悬停 ROW_BG_HOVER", ROW_BG_HOVER, 6),
+            ("选中 ROW_BG_SELECTED", ROW_BG_SELECTED, 11),
+            ("按下 ROW_BG_ACTIVE", ROW_BG_ACTIVE, 17),
+        ] {
+            assert_eq!(
+                base - g(hex),
+                delta,
+                "{name} 相对面板底的 Δ 应为 {delta},实为 {}",
+                base - g(hex),
+            );
+        }
+    }
+
+    #[test]
+    fn panel_row_feedback_keeps_the_warm_cool_split() {
+        // 三档不是同一族:悬停走面板暖色,选中/按下是常亮冷灰,靠色温区分
+        // 「光标在这」与「当前所在页」。加深时色度要同比加浓,否则会褪成灰、
+        // 丢掉这层分工——所以这里连色度幅值一起钉。
+        assert!(
+            r(ROW_BG_HOVER) - b(ROW_BG_HOVER) >= 6,
+            "悬停底色褪成灰了:R-B={},暖调不足",
+            r(ROW_BG_HOVER) - b(ROW_BG_HOVER),
+        );
+        for (name, hex) in [
+            ("选中 ROW_BG_SELECTED", ROW_BG_SELECTED),
+            ("按下 ROW_BG_ACTIVE", ROW_BG_ACTIVE),
+        ] {
+            assert!(
+                b(hex) - r(hex) >= 6,
+                "{name} 褪成灰了:B-R={},冷调不足,会与悬停态混淆",
+                b(hex) - r(hex),
+            );
+        }
+    }
+
+    #[test]
+    fn switch_track_sits_one_step_below_the_panel() {
+        // 模式切换器槽底:比面板底深半档(Δ8),显形但不抢眼。
+        assert_eq!(
+            g(PANEL_SIDE_BG) - g(SWITCH_TRACK_BG),
+            8,
+            "槽底相对面板底的 Δ 应为 8,实为 {}",
+            g(PANEL_SIDE_BG) - g(SWITCH_TRACK_BG),
+        );
+    }
+
+    #[test]
+    fn slider_and_card_sit_at_the_top_of_the_ladder() {
+        // 滑块与输入卡共用「从底面浮起一层」的手法,都取纯白顶档。
+        assert_eq!(SWITCH_SLIDER_BG, INPUT_BG, "滑块应与输入卡同取纯白顶档");
+    }
+}
