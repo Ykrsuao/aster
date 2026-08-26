@@ -3,6 +3,7 @@ use gpui::*;
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
+use crate::assets::icons;
 use crate::chrome::{card_shadow, chrome_icon, BAR_SIZE, ICON_SIZE};
 use crate::project::Project;
 use crate::theme;
@@ -20,7 +21,7 @@ fn model_selector() -> impl IntoElement {
             // 常规字重:SEMIBOLD 在 12px 灰字上显重(2026-07-08 真机对比用户选定)
             div().text_size(px(12.)).child("Selecta Model"),
         )
-        .child(Icon::empty().path("icons/chevron-down.svg").size(px(12.)))
+        .child(Icon::empty().path(icons::CHEVRON_DOWN).size(px(12.)))
 }
 
 /// 草稿能否发送:去掉首尾空白后非空。
@@ -69,7 +70,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
         }))
         .child(
             Icon::empty()
-                .path("icons/arrow-up.svg")
+                .path(icons::ARROW_UP)
                 .size(px(14.))
                 .text_color(rgb(theme::SEND_FG)),
         )
@@ -130,9 +131,9 @@ fn project_tray(
                     // 动态图标:悬停托盘时 folder 换脸——未选开盖(folder-open);
                     // 已选变 ×,点 × 清掉当前文件夹(mouse_down 截停,不触发行点击弹选择框)
                     let hover_path = if has_project {
-                        "icons/x.svg"
+                        icons::X
                     } else {
-                        "icons/folder-open.svg"
+                        icons::FOLDER_OPEN
                     };
                     let clear = project.clone();
                     div()
@@ -163,7 +164,7 @@ fn project_tray(
                                         .group_hover("project-tray-hit", |s| s.invisible())
                                         .child(
                                             Icon::empty()
-                                                .path("icons/folder.svg")
+                                                .path(icons::FOLDER)
                                                 .size(px(ICON_SIZE)),
                                         ),
                                 )
@@ -265,11 +266,7 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
                 .w_full()
                 .items_end()
                 .gap(px(16.))
-                .child(chrome_icon(
-                    "icons/paperclip.svg",
-                    "添加附件",
-                    Placement::Top,
-                ))
+                .child(chrome_icon(icons::PAPERCLIP, "添加附件", Placement::Top))
                 .child(div().flex_1())
                 .child(model_selector())
                 .child(send_button(input, has_text)),

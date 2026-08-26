@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
+use crate::assets::icons;
 use crate::resize_drag::ResizeDrag;
 use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
@@ -107,25 +108,25 @@ impl PanelEntry {
         match self {
             // hover 时笔沿 45° 落笔再抬回(方框静止,只动笔身)
             Self::NewTask => RowIcon::Layered {
-                still: "icons/square-pen-box.svg",
-                moving: "icons/square-pen-nib.svg",
+                still: icons::SQUARE_PEN_BOX,
+                moving: icons::SQUARE_PEN_NIB,
                 motion: Motion::Dip,
             },
             // hover 时 folder 掀盖成 folder-open,保持一段后自动合回
             Self::Project => RowIcon::Swap {
-                idle: "icons/folder.svg",
-                hover: "icons/folder-open.svg",
+                idle: icons::FOLDER,
+                hover: icons::FOLDER_OPEN,
             },
             // hover 时指针顺时针转一圈(表盘静止、只转指针,保住圆环清晰度)
             Self::Schedule => RowIcon::Layered {
-                still: "icons/clock-dial.svg",
-                moving: "icons/clock-hands.svg",
+                still: icons::CLOCK_DIAL,
+                moving: icons::CLOCK_HANDS,
                 motion: Motion::Spin,
             },
             // hover 时上方三角形轻抬再落回,方块与圆环静止以免直边发虚
             Self::Extensions => RowIcon::Layered {
-                still: "icons/shapes.svg",
-                moving: "icons/shapes-tri.svg",
+                still: icons::SHAPES,
+                moving: icons::SHAPES_TRI,
                 motion: Motion::Lift,
             },
         }
@@ -381,14 +382,14 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
         .child(mode_item(
             Mode::Cowork,
             current,
-            "icons/list-todo.svg",
+            icons::LIST_TODO,
             "Cowork",
             entity,
         ))
         .child(mode_item(
             Mode::Code,
             current,
-            "icons/code-xml.svg",
+            icons::CODE_XML,
             "Code",
             entity,
         ))

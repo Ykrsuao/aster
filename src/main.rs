@@ -27,8 +27,9 @@ fn main() {
         // 注册内嵌的思源黑体可变字体(assets/fonts,SIL OFL 许可,license 同目录):
         // 没装该字体的机器上不再静默回退 Segoe UI + 雅黑混排,任何机器逐像素一致。
         // 必须在任何文本渲染前注册;文件与本机 C:\Windows\Fonts 同源,视觉零差异。
-        let font = assets::Embedded::get("fonts/NotoSansSC-VF.ttf")
-            .expect("embedded font missing: fonts/NotoSansSC-VF.ttf");
+        let font_path = assets::FONT_NOTO_SANS_SC;
+        let font = assets::Embedded::get(font_path)
+            .unwrap_or_else(|| panic!("embedded font missing: {font_path}"));
         cx.text_system()
             .add_fonts(vec![font.data])
             .expect("failed to register embedded Noto Sans SC");

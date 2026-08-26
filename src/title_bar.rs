@@ -1,12 +1,13 @@
 use gpui::*;
 use gpui_component::{h_flex, Icon};
 
+use crate::assets::{icons, LOGO};
 use crate::chrome::{BAR_SIZE, ICON_INSET, ICON_SIZE};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
 pub fn logo_img() -> impl IntoElement {
-    img("titlebar-logo.png")
+    img(LOGO)
         .w(px(12.))
         .h(px(16.))
         // PNG 画布内容偏上(上留白 2px/下留白 4px):mt(2) 让墨水实际下移 1px 居中
@@ -80,7 +81,7 @@ fn login_area() -> impl IntoElement {
                 // 13px 盒在 31px 栏居中即整数偏移 9,不加补偿
                 .child(
                     Icon::empty()
-                        .path("icons/chevron-down.svg")
+                        .path(icons::CHEVRON_DOWN)
                         .size(px(ICON_SIZE)),
                 ),
         )
@@ -112,23 +113,23 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
                 .child(login_area())
                 .child(control_button(
                     "win-min",
-                    "icons/window-minimize.svg",
+                    icons::WINDOW_MINIMIZE,
                     WindowControlArea::Min,
                     false,
                 ))
                 .child(control_button(
                     "win-max",
                     if window.is_maximized() {
-                        "icons/window-restore.svg"
+                        icons::WINDOW_RESTORE
                     } else {
-                        "icons/window-maximize.svg"
+                        icons::WINDOW_MAXIMIZE
                     },
                     WindowControlArea::Max,
                     false,
                 ))
                 .child(control_button(
                     "win-close",
-                    "icons/window-close.svg",
+                    icons::WINDOW_CLOSE,
                     WindowControlArea::Close,
                     true,
                 )),

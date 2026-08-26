@@ -1,6 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, Placement};
 
+use crate::assets::icons;
 use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
@@ -40,9 +41,9 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     "status-panel-toggle",
                     // 打开态换左格填实的变体,呼应"面板已在左侧展开"
                     if panel_open {
-                        "icons/panel-left-filled.svg"
+                        icons::PANEL_LEFT_FILLED
                     } else {
-                        "icons/panel-left.svg"
+                        icons::PANEL_LEFT
                     },
                     "切换面板",
                     Placement::Top,
@@ -50,35 +51,23 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
                 ))
                 .child(slot())
-                .child(chrome_icon("icons/origami.svg", "Agent", Placement::Top))
+                .child(chrome_icon(icons::ORIGAMI, "Agent", Placement::Top))
                 .child(divider())
-                .child(chrome_icon("icons/search.svg", "搜索", Placement::Top)),
+                .child(chrome_icon(icons::SEARCH, "搜索", Placement::Top)),
         )
         // 右组:终端 bug | git 文件树 | 树视图
         .child(
             h_flex()
                 .items_center()
                 .gap(px(ICON_GAP_HALF))
-                .child(chrome_icon(
-                    "icons/square-terminal.svg",
-                    "终端",
-                    Placement::Top,
-                ))
+                .child(chrome_icon(icons::SQUARE_TERMINAL, "终端", Placement::Top))
                 .child(slot())
-                .child(chrome_icon("icons/bug.svg", "调试", Placement::Top))
+                .child(chrome_icon(icons::BUG, "调试", Placement::Top))
                 .child(divider())
-                .child(chrome_icon(
-                    "icons/git-branch.svg",
-                    "Git 分支",
-                    Placement::Top,
-                ))
+                .child(chrome_icon(icons::GIT_BRANCH, "Git 分支", Placement::Top))
                 .child(slot())
-                .child(chrome_icon("icons/list-tree.svg", "文件树", Placement::Top))
+                .child(chrome_icon(icons::LIST_TREE, "文件树", Placement::Top))
                 .child(divider())
-                .child(chrome_icon(
-                    "icons/folder-tree.svg",
-                    "树视图",
-                    Placement::Top,
-                )),
+                .child(chrome_icon(icons::FOLDER_TREE, "树视图", Placement::Top)),
         )
 }

@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 85 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 86 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -131,8 +131,11 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改 `PANEL_SIDE_BG` 时这几档要一起重算。**这些关系原先只有注释守着,2026-08-26 起由 `theme.rs` 末尾的测试守**(阶梯的序/台阶/暖调、三档 Δ、悬停暖 vs 选中冷的色温分工),漏改会红,不必靠肉眼记。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
-- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律 `Icon::empty().path("icons/<name>.svg")` 显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。新增图标/资源要同步 `assets.rs` 测试的 `REQUIRED` 清单——当前 37 项(34 枚图标 + Logo 位图 + 2 个字体文件),**双向校验**:正向查清单里的都打包进去了,反向查打包进去的都在清单里(2026-08-26 加;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的)。其中 4 枚备而未渲染:archive、panel-right、panel-right-filled、user-round。
-- 双向校验仍**不**保证清单里的东西真被渲染过——图标路径是内联字符串字面量,编译器看不见,拼错就是运行时空白。要让编译器像报未用颜色那样报未渲染图标,得先把图标路径也变成常量;暂未做。
+- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。
+- **路径不写字面量,一律引 `assets::icons` 的常量**(2026-08-26):`Icon::empty().path(icons::SEARCH)`。以前六个文件里散着 30 处内联字符串,拼错(`icons/serach.svg`)编译照过、测试照绿,屏上一片空白只能靠肉眼发现;现在拼错的是标识符,`error[E0425]`。常量由 `declare_icons!` 宏声明(`NAME = "stem";` → `"icons/stem.svg"`),名字必须是文件名的 SCREAMING_SNAKE(有测试守),看到 `icons::FOLDER_OPEN` 就知道找哪个 svg。非图标的两枚同法:`assets::LOGO`、`assets::FONT_NOTO_SANS_SC`。
+- **「打包了但没人画」现在由 `dead_code` 报**,与 `theme.rs` 里「令牌没人引用就该删」是同一条纪律、同一个提醒人。关键实现细节:宏展开出的测试用清单 `icons::ALL` **刻意用 `concat!` 重算字面量、不引用上面的常量**——引用了每个常量就都算「有人用」,`dead_code` 永不响,这条性质当场作废(变异验证过:去掉一处渲染,`cargo check` / `--all-targets` / `cargo test` 三档都报 `constant LIBRARY is never used`)。
+- 三份登记表加起来 = `assets/` 应有的全部文件,**双向校验**(正向查登记的都打包进去了、反向查打包进去的都登记了;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的):`icons::ALL`(30 枚已渲染)+ `RESERVED`(4 枚备而未渲:archive、panel-right、panel-right-filled、user-round)+ `SHIPPED_ONLY`(OFL.txt,许可要求随包发)+ Logo 与字体两枚常量,共 37 项。**`RESERVED` 那 4 枚刻意不声明成常量**——声明了就是四条常驻 `dead_code` 警告,而本仓库验收线是「`cargo check` 零警告、警告全看」,四条永久警告等于把这条纪律作废、之后真该看的那条也会被一起忽略。要用其中一枚就搬进 `declare_icons!`。
+- 常量化仍**不**保证「这个位置放的是对的那一枚」——名字↔文件由测试守,但把 `icons::SEARCH` 写到本该放 `icons::BUG` 的地方编译照过。那一层只有真机截图能验。
 
 ## 视觉准则(13px 小图标)
 

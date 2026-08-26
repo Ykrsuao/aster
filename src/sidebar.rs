@@ -1,6 +1,7 @@
 use gpui::*;
 use gpui_component::{v_flex, Placement};
 
+use crate::assets::icons;
 use crate::chrome::{chrome_icon, BAR_SIZE, ICON_GAP};
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
@@ -23,16 +24,12 @@ pub fn sidebar_rail() -> impl IntoElement {
                 // 17px 对齐底栏相邻图标目视距(gap8+线槽1+gap8)
                 .gap(px(ICON_GAP))
                 .pt(px(10.))
+                .child(chrome_icon(icons::MESSAGE_SQUARE, "会话", Placement::Right))
                 .child(chrome_icon(
-                    "icons/message-square.svg",
-                    "会话",
-                    Placement::Right,
-                ))
-                .child(chrome_icon(
-                    "icons/layout-dashboard.svg",
+                    icons::LAYOUT_DASHBOARD,
                     "工作台",
                     Placement::Right,
                 ))
-                .child(chrome_icon("icons/library.svg", "知识库", Placement::Right)),
+                .child(chrome_icon(icons::LIBRARY, "知识库", Placement::Right)),
         )
 }
