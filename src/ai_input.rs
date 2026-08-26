@@ -1,12 +1,107 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{card_shadow, chrome_icon, BAR_SIZE, ICON_SIZE};
 use crate::project::Project;
 use crate::theme;
+
+/// 卡的上限宽度(设计几何:1600 窗下逐像素不变)。
+const CARD_MAX_W: f32 = 760.;
+/// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
+/// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 main.rs)。
+const CARD_MARGIN: f32 = 48.;
+
+/// AI 输入卡:**自带状态的组件**,不是纯函数。
+///
+/// 它是第五个 `Entity`(前四个见 `app.rs`),刻意打破「除那几个 Entity 外一律纯函数、
+/// 状态由根视图持有并下传」那条约定,因为文本编辑的状态与接线本来整摊在根视图上:
+/// - `TextareaState` 的创建、auto_grow / submit_on_enter / placeholder 三项配置、
+///   内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in`——约 20 行,
+///   全在 `RivusApp::new` 里。根视图因此得知道「什么是文本编辑」。
+/// - 三个渲染输入(聚焦态、有无内容、项目路径)在 `RivusApp::render` 里算好再下传,
+///   而且要穿过 `content.rs`——那一层收 5 个参数、把其中 4 个原样转发,自己只涂了
+///   一层纸底。它已随本次改动删掉:纸底搬进 `app.rs` 的图层2 布局(那里本来就在
+///   排图层2),卡自己的响应式几何搬进 [`Self::render`]。
+///
+/// **聚焦契约的两半现在同在本模块**:卡外按下失焦([`Self::render`] 的
+/// `on_mouse_down_out`)与卡内按下不失焦([`input_card`] 里的 `stop_propagation`)
+/// 是同一条规则的两面——少了后者,点进卡里会先触发前者,光标闪一下就断。
+/// 这两半以前分居 `content.rs` 与本文件,没有任何东西把它们绑在一起。
+pub struct AiInput {
+    /// 编辑状态。2026-08-16 起 gpui-component 的输入 API 按模式拆分,auto_grow
+    /// 只在多行档,所以是 `TextareaState` 而不是 `InputState`。
+    state: Entity<TextareaState>,
+    /// 当前工作文件夹(纯状态 Entity,不渲染;规则见 `project.rs`)。
+    ///
+    /// 由本卡持有而不是根视图:当前唯一的读者与写者都是卡底那条项目托盘。
+    /// 后端接上来若要读工作文件夹,那时再往上提——让编译器逼着做一次明确的搬迁,
+    /// 好过现在先放在根视图上当一个没人读的字段。
+    project: Entity<Project>,
+}
+
+impl AiInput {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // 多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
+        // Enter 提交、Shift+Enter 换行(submit_on_enter)
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder("请输入您的问题...")
+        });
+        // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `RivusApp` 上,
+        // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&state, window, |_, state, ev: &InputEvent, window, cx| {
+            match ev {
+                // Enter 发送:与发送钮同一条规则、同一个实现(见 submit_draft)
+                InputEvent::PressEnter { shift: false, .. } => {
+                    submit_draft(state, window, cx);
+                }
+                // 聚焦/失焦重绘(卡片描边聚焦态)
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                _ => {}
+            }
+        })
+        .detach();
+        Self {
+            state,
+            project: cx.new(|_| Project::new()),
+        }
+    }
+}
+
+impl Render for AiInput {
+    /// 卡 + 卡底托盘整体对纸居中、随纸伸缩。
+    ///
+    /// 两个视觉态输入在本模块算,不再由根视图算好下传:「有内容」与发送动作用
+    /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.state.focus_handle(cx).is_focused(window);
+        let has_text = is_sendable(&self.state.read(cx).value());
+        let project_label = self.project.read(cx).label();
+        v_flex()
+            .id("input-card")
+            // 响应式宽度:上限 760,纸更窄时收窄、与纸边恒保 48 边距——小窗不显霸屏,
+            // 面板拖宽挤压时卡收窄而非被裁。以前这三行在 content.rs 的包装 div 上,
+            // 本体另有一层 `v_flex().w_full()`;两层只因分居两个文件而存在,现已并成一层。
+            .flex_1()
+            .max_w(px(CARD_MAX_W))
+            .mx(px(CARD_MARGIN))
+            // 点卡外任意处失焦(光标消失、聚焦描边还原)。用 on_mouse_down_out:
+            // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
+            //
+            // **已知行为,本次刻意不动**:「卡外」对图层1 那些栏图标同样成立——点一下
+            // 底栏搜索钮,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
+            // 是行为变更而不是搬家,不在本次范围内。
+            .on_mouse_down_out(|_, window, _| window.blur())
+            .child(input_card(&self.state, focused, has_text))
+            .child(project_tray(&self.project, project_label))
+    }
+}
 
 /// 模型选择(文字 + 下拉箭头):整体 hover 加深 + 手型;下拉菜单是后续工作。
 fn model_selector() -> impl IntoElement {
@@ -29,11 +124,12 @@ fn model_selector() -> impl IntoElement {
 /// **发送钮的点亮态与 Enter 的动作判据必须是同一条。** 曾经两处各写一遍:`app.rs`
 /// 的 Enter 分支内联 `.trim().is_empty()`,而发送钮吃的是 `app.rs` 上游算好的
 /// `has_text` 布尔。同一条规则、两个实现,漂了的后果是钮亮着按下去没反应,或者
-/// 反过来——钮灰着 Enter 却能发。
+/// 反过来——钮灰着 Enter 却能发。现在两个入口连同这条判据同在本模块,
+/// 所以它不必再 `pub`:外面没有第二种算法的入口。
 ///
 /// `trim` 按 Unicode 空白算,所以全角空格(U+3000)也不算内容——中文输入法下
 /// 很容易误打出来。
-pub fn is_sendable(draft: &str) -> bool {
+fn is_sendable(draft: &str) -> bool {
     !draft.trim().is_empty()
 }
 
@@ -42,7 +138,7 @@ pub fn is_sendable(draft: &str) -> bool {
 ///
 /// 发送钮与 Enter 两个入口走同一条路径——**一条规则一个实现**。
 /// 将来会话管道接在这里,两个入口自然一起接上。
-pub fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> bool {
+fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> bool {
     input.update(cx, |state, cx| {
         if !is_sendable(&state.value()) {
             return false;
@@ -195,21 +291,6 @@ fn project_tray(
                         .child(label),
                 ),
         )
-}
-
-/// 居中 AI 输入卡(上限 760px,窄纸时随 content 的包装层收窄):真实文本输入 +
-/// 底部一行(附件 · 模型选择 · 发送),卡下挂项目托盘条(卡+托盘整体随纸居中)。
-pub fn ai_input(
-    input: &Entity<TextareaState>,
-    focused: bool,
-    has_text: bool,
-    project: &Entity<Project>,
-    project_label: Option<SharedString>,
-) -> impl IntoElement {
-    v_flex()
-        .w_full()
-        .child(input_card(input, focused, has_text))
-        .child(project_tray(project, project_label))
 }
 
 /// 输入卡本体(卡面、描边、阴影、文本区与底部图标行)。宽度由外层约束。

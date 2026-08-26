@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4400 行、18 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4400 行、17 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -45,7 +45,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 根视图 `app.rs::RivusApp` 渲染两张平面:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #F2F1ED)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
-- **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸 `content.rs`)+ 底垫片。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
+- **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸)+ 底垫片。白纸(纸底 + 让输入卡对纸居中)就排在 `app.rs::render` 里,没有单独的模块——那一层曾是 `content.rs`,只做转发,已删(见「状态组件 vs 纯函数」)。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `RevealState` 开合状态机。
 
@@ -116,11 +116,15 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 状态组件 vs 纯函数
 
-有状态的是上面四个 `Entity<T>`(三个 `EdgeSpacer` + 一个 `SidebarPanel`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar` / `content` / `ai_input`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
+有状态的是五个 `Entity<T>`(三个 `EdgeSpacer` + `SidebarPanel` + `AiInput`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
-- 输入卡的 `TextareaState` 由 `RivusApp` 创建:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。点卡外纸面失焦(`on_mouse_down_out`);卡内 `on_mouse_down` 要 `cx.stop_propagation()`,否则触发 blur 闪断。
-- **「能不能发」与「发送」各只有一个实现**(`ai_input::is_sendable` / `submit_draft`):发送钮的点亮态、Enter 的动作判据、点钮的动作全走这两个。以前是同一条规则两处写——Enter 分支内联 `.trim().is_empty()`,发送钮吃 `app.rs` 上游算好的 `has_text` 布尔,漂了的后果是钮亮着按下去没反应或者反过来。判据按 Unicode 空白算,全角空格(U+3000)也不算内容(中文输入法下容易误打)。
-- `project.rs::Project` 是纯状态 Entity(不渲染):点输入卡下的项目托盘直接弹系统目录选择框,完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
+- **输入卡 `ai_input.rs::AiInput` 是第五个 Entity,自己管着编辑状态**(2026-08-26)。此前 `TextareaState` 的创建与三项配置、内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in` 共约 20 行全在 `RivusApp::new` 里,根视图因此得知道「什么是文本编辑」;三个渲染输入(聚焦态、有无内容、项目路径)还要在 `RivusApp::render` 里算好、穿过 `content.rs` 下传。**这是刻意打破「除 Entity 外一律纯函数」那条约定**,理由记在 `AiInput` 的头注释里。副效果:每敲一个字不再整棵树重绘。
+- **`content.rs` 已删**(2026-08-26)。它收 5 个参数、把其中 4 个原样转发给输入卡,自己只有纸底 + 居中那几行——接口整个消失,内容只是搬家:纸底与居中进 `app.rs` 的图层2 布局(排图层2 本来就是那里的活),卡自己的响应式几何(上限 760 + 左右 48 边距)进 `AiInput::render`。原先卡外还套着两层包装 div(外层管 `flex_1`/`max_w`/`mx`,内层只管 `w_full`),两层只因分居两个文件而存在,已并成一层——**并层后真机截图逐像素比对为零差异**。
+- 输入卡规格:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。
+- **聚焦契约的两半现在同在 `ai_input.rs`**:点卡外失焦(`AiInput::render` 的 `on_mouse_down_out`)与卡内按下不失焦(`input_card` 里的 `cx.stop_propagation()`,少了它点进卡会先触发前者、光标闪一下就断)。这两半以前分居 `content.rs` 与 `ai_input.rs`,没有任何东西把它们绑在一起。**已知行为,刻意未动**:「卡外」对图层1 那些栏图标同样成立——点一下底栏搜索钮输入卡也会失焦,按「点纸面才失焦」的语义那些不算纸面;改它是行为变更,不在那次搬家的范围内。
+- **「能不能发」与「发送」各只有一个实现**(`is_sendable` / `submit_draft`,均已收成模块私有):发送钮的点亮态、Enter 的动作判据、点钮的动作全走这两个。以前是同一条规则两处写——Enter 分支内联 `.trim().is_empty()`,发送钮吃 `app.rs` 上游算好的 `has_text` 布尔,漂了的后果是钮亮着按下去没反应或者反过来。判据按 Unicode 空白算,全角空格(U+3000)也不算内容(中文输入法下容易误打)。
+- `project.rs::Project` 是纯状态 Entity(不渲染),**由 `AiInput` 持有**——当前唯一的读者与写者都是卡底那条项目托盘;后端要读工作文件夹时再往上提,让编译器逼一次明确的搬迁,好过先放在根视图上当没人读的字段。点托盘直接弹系统目录选择框,完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
+- Project 没有任何 `cx.observe`,重绘靠 gpui 的**按窗口**失效:窗口渲染时 `read` 过的 entity 会被登记(`App::record_entities_accessed`),`Project::notify` 据此让整个窗口失效。所以「谁去 `read` 那个 label」换了视图也不影响重绘——`AiInput::render` 读它与从前 `RivusApp::render` 读它等价(真机验过:选定文件夹后路径确实回显)。
 - **平台差异关在 `folder_picker.rs` 里,`Project` 看不到**(2026-08-26 收口)。缝的接口:单选、只选目录、不阻塞前台执行器,一定回来**恰好一个** `PickOutcome`(`Chosen` / `Cancelled` / `Failed`,**启动失败也走 `Failed`**),标题与按钮文案由该模块钉死。以前 `Project::pick` 里直接摊着两条 `#[cfg]`,后果:两个实现从不在同一次编译里出现(一致纯属巧合);切换点是目标三元组而非值,测试选不了分支;Windows 那条多出「启动就失败」一条只在该平台存在的错误路径,而它**必须记得解锁重入标志**,忘了托盘永久点不动;两条路的对话框标题还不一样。
 - **两条路里唯一会腐烂的逻辑刻意不带 `cfg`**——`outcome_from`(通道结果 → 结局)两条 adapter 共用;`first_path` / `prompt_options` 用 `cfg(any(not(windows), test))`,于是在 Windows 上也编译、也被测试。这**没能**做到「非 Windows 那条路整体在 Windows 上编译」(Win32 COM 代码与它互斥),但把会烂的那部分捞出来了。原生 adapter 走独立 STA 的 `IFileOpenDialog`;取消判据是硬编码的 `HRESULT`,由测试拿 windows crate 真正的 `ERROR_CANCELLED` 反算钉住(写错的话「用户取消」会被当成错误、文件夹静默不变)。
 - **结局落到状态上走纯函数 `Project::apply_outcome`**(返回是否需要重绘),四条规则连测试:先解锁重入标志再看结局(放在 match 之前,以后加 early return 也漏不掉)、选定则替换并重绘、取消/出错保持原文件夹且**不重绘**、出错只进 stderr 不上界面。以前这四条全埋在 `pick` 的 async 闭包里,一条也测不了。

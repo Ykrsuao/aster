@@ -1,11 +1,10 @@
 use gpui::*;
-use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{h_flex, v_flex};
 
+use crate::ai_input::AiInput;
 use crate::chrome::{BAR_SIZE, ICON_INSET};
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
-use crate::project::Project;
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
 use crate::status_bar::status_bar;
@@ -21,11 +20,10 @@ pub struct RivusApp {
     spacers: [Entity<EdgeSpacer>; Edge::COUNT],
     /// 会话列表面板(点击底栏 panel-left 开合,主区内推开的真实面板)。
     sidebar_panel: Entity<SidebarPanel>,
-    /// AI 输入卡的编辑状态(gpui-component TextareaState,经 content → ai_input 下传;
-    /// 2026-08-16 升级后 InputState 拆成单行/多行/代码三模式,auto_grow 只在多行档)。
-    input: Entity<TextareaState>,
-    /// 当前工作文件夹(点输入卡下的项目托盘直接选,路径回显在托盘上)。
-    project: Entity<Project>,
+    /// AI 输入卡。**自己管着编辑状态、聚焦契约与项目托盘**——根视图既不创建
+    /// `TextareaState`、也不接 Enter/Focus 事件、也不替它算「有没有内容」。
+    /// 打破「除 Entity 外一律纯函数」那条约定的理由记在 [`AiInput`] 的头注释里。
+    ai_input: Entity<AiInput>,
     /// 三条边的自动展开手势(纯决策,规则与测试见 edge_gesture.rs)。
     gesture: EdgeGesture,
 }
@@ -38,35 +36,10 @@ impl RivusApp {
         // 写错的机会;原先这里是三行手写的 `EdgeSpacer::new(axis, key)`,其中两行
         // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
         let spacers = Edge::ALL.map(|edge| cx.new(|_| EdgeSpacer::new(edge)));
-        let sidebar_panel = cx.new(|cx| SidebarPanel::new(cx));
-        let project = cx.new(|_| Project::new());
-        // 输入卡编辑状态:多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
-        // Enter 提交、Shift+Enter 换行(submit_on_enter)
-        let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 8)
-                .submit_on_enter(true)
-                .placeholder("请输入您的问题...")
-        });
-        // 内容变化时重绘输入卡(发送钮空/有内容两态)
-        cx.observe(&input, |_, _, cx| cx.notify()).detach();
-        cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, window, cx| {
-            match ev {
-                // Enter 发送:与发送钮同一条规则、同一个实现(见 ai_input::submit_draft)
-                InputEvent::PressEnter { shift: false, .. } => {
-                    crate::ai_input::submit_draft(input, window, cx);
-                }
-                // 聚焦/失焦重绘(卡片描边聚焦态)
-                InputEvent::Focus | InputEvent::Blur => cx.notify(),
-                _ => {}
-            }
-        })
-        .detach();
         Self {
             spacers,
-            sidebar_panel,
-            input,
-            project,
+            sidebar_panel: cx.new(|cx| SidebarPanel::new(cx)),
+            ai_input: cx.new(|cx| AiInput::new(window, cx)),
             gesture: EdgeGesture::new(),
         }
     }
@@ -105,15 +78,8 @@ impl RivusApp {
 
 impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 输入卡的两个视觉态输入:聚焦(描边加深)、有内容(发送钮点亮)。
-        // 「有内容」与发送动作用同一条判据(见 ai_input::is_sendable)——钮的亮法
-        // 和按下去的效果不能各算一套。
-        let focused = self.input.focus_handle(cx).is_focused(window);
-        let has_text = crate::ai_input::is_sendable(&self.input.read(cx).value());
         // 会话列表面板是否展开(供底栏 panel-left 图标点亮 active)
         let panel_open = self.sidebar_panel.read(cx).is_open();
-        // 已选工作文件夹路径:回显在输入卡下的项目托盘(未选则托盘显示默认引导语)
-        let project_label = self.project.read(cx).label();
         div()
             .size_full()
             .relative()
@@ -185,13 +151,22 @@ impl Render for RivusApp {
                             .flex_1()
                             .child(self.spacers[Edge::Left.index()].clone())
                             .child(self.sidebar_panel.clone())
-                            .child(crate::content::content(
-                                &self.input,
-                                focused,
-                                has_text,
-                                &self.project,
-                                project_label,
-                            )),
+                            // 白纸(图层2 主体):盖在图层1 那张灰底上,三栏展开时随布局
+                            // 伸缩;输入卡是纸上的内容、对纸居中,栏露出纸伸缩时卡跟着走。
+                            // 这几行以前是 `content.rs`——一个收 5 个参数、把其中 4 个
+                            // 原样转发给输入卡的包装函数,自己只有纸底与居中这点内容。
+                            // 排图层2 本来就是本处的活,那层中间人删掉了。
+                            .child(
+                                div()
+                                    .id("content")
+                                    .flex_1()
+                                    .h_full()
+                                    .bg(rgb(theme::CONTENT_BG))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(self.ai_input.clone()),
+                            ),
                     )
                     .child(self.spacers[Edge::Bottom.index()].clone()),
             )
