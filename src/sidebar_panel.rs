@@ -3,15 +3,14 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
+use crate::resize_drag::ResizeDrag;
 use crate::reveal::{collapse_and_unmount, HasReveal, RevealState, ANIMATION_DURATION};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
-/// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围 [MIN_W, MAX_W]。
+/// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围见
+/// `resize_drag::{MIN_W, MAX_W}`。
 const PANEL_W: f32 = 280.;
-/// 拖拽宽度上下限。
-const MIN_W: f32 = 200.;
-const MAX_W: f32 = 480.;
 /// 右缘拖拽柄热区宽度(透明,只改光标、不画线——面板与纸靠色差分界)。
 const HANDLE_W: f32 = 8.;
 
@@ -107,10 +106,9 @@ fn entry_after_mode_change(selected: Option<PanelEntry>, mode: Mode) -> Option<P
 /// 内容:顶部模式切换器(Cowork/Code)+ 空列表区(暂无后端,不放假数据)。
 pub struct SidebarPanel {
     reveal: RevealState,
-    /// 展开宽度:右缘拖拽实时改写,收回后再展开保持用户拖出的值。
-    width: f32,
-    /// 拖拽起点(鼠标 x + 起始宽度):on_drag 开始时记录,drag move 据此算新宽。
-    drag_origin: Option<(Pixels, f32)>,
+    /// 展开宽度 + 右缘拖拽的锚点。收回后再展开保持用户拖出的值。
+    /// 规则(首个事件只记锚、clamp 不棘轮)在 [`ResizeDrag`] 里,连带测试。
+    resize: ResizeDrag,
     /// 当前选中模式。
     mode: Mode,
     /// 入口行单选态:点击选中并常亮,再点别行则换灯。
@@ -135,8 +133,7 @@ impl SidebarPanel {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             reveal: RevealState::open(),
-            width: PANEL_W,
-            drag_origin: None,
+            resize: ResizeDrag::new(PANEL_W),
             mode: Mode::Cowork,
             selected_entry: Some(PanelEntry::NewTask),
             mode_epoch: 0,
@@ -160,7 +157,7 @@ impl SidebarPanel {
     }
 
     fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.expand(self.width) {
+        if self.reveal.expand(self.resize.width()) {
             // 外层 reveal 的 epoch 变了,滑块动画状态随祖先 id 重置、会重放一遍:
             // 把起点对齐到当前模式的位置,from==to 动画自然静止,重开面板不闪滑
             self.slider_from = self.mode.slider_pos();
@@ -170,7 +167,7 @@ impl SidebarPanel {
 
     fn collapse(&mut self, cx: &mut Context<Self>) {
         // 收回 + 延迟卸载与三条边垫片同一条路径(见 reveal::collapse_and_unmount)
-        let open_w = self.width;
+        let open_w = self.resize.width();
         collapse_and_unmount(self, open_w, cx);
     }
 
@@ -230,7 +227,7 @@ impl SidebarPanel {
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
     fn view(&self) -> PanelView {
         PanelView {
-            width: self.width,
+            width: self.resize.width(),
             mode: self.mode,
             mode_epoch: self.mode_epoch,
             slider_from: self.slider_from,
@@ -575,29 +572,21 @@ impl Render for SidebarPanel {
                 .cursor_col_resize()
                 .occlude()
                 .on_drag(PanelResizeDrag, move |_v, _offset, _window, cx| {
-                    // 新一轮拖拽:清空锚点。on_drag 的 offset 是相对拖拽柄原点的坐标,
-                    // 与 on_drag_move 的窗口绝对坐标不同源,不能直接相减做位移——
-                    // 改由首个 drag_move 用绝对坐标记锚,后续算纯增量。
-                    p1.update(cx, |p, _| p.drag_origin = None);
+                    // 新一轮拖拽:清锚。为什么锚点只能由首个 drag_move 自己记、
+                    // 以及为什么不在拖拽结束时清,见 ResizeDrag::begin / move_to。
+                    p1.update(cx, |p, _| p.resize.begin());
                     cx.new(|_| PanelResizeDrag)
                 })
                 .on_drag_move::<PanelResizeDrag>(move |e, _window, cx| {
                     p2.update(cx, |p, cx| {
-                        let x = e.event.position.x;
-                        match p.drag_origin {
-                            // 本轮首个 move:记锚(鼠标绝对 x + 当前宽度)
-                            None => p.drag_origin = Some((x, p.width)),
-                            // 后续:宽度 = 起始宽度 + 鼠标横向净位移
-                            Some((ox, ow)) => {
-                                p.width = (ow + f32::from(x - ox)).clamp(MIN_W, MAX_W);
-                                cx.notify();
-                            }
+                        if p.resize.move_to(f32::from(e.event.position.x)) {
+                            cx.notify();
                         }
                     })
                 })
         };
         // 外层裁切包装:做宽度动画把面板露出/盖回;内容固定 self.width 宽不缩放。
-        let open_w = self.width;
+        let open_w = self.resize.width();
         let view = self.view();
         // child 需在 with_animation 之前挂上(AnimationElement 不再暴露 .child)。
         // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前宽度

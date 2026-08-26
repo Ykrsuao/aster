@@ -8,6 +8,7 @@ mod edge_spacer;
 #[cfg(target_os = "windows")]
 mod folder_picker;
 mod project;
+mod resize_drag;
 mod reveal;
 mod row_icon;
 mod sidebar;

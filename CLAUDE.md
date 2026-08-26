@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 2850 行、16 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 3440 行、18 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 39 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 47 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势(`edge_gesture.rs`)、开合状态机(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、图标动效包络与动画 id(`row_icon.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -90,7 +90,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 200–480 并记住用户拖出的值。
 
 - **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
-- **拖拽**:`on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源,不能相减**;改由首个 `drag_move` 用绝对坐标记锚、后续算纯增量。
+- **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,输出新宽度,返回「宽度是否变了」让调用方决定要不要 notify。`Render` 里只剩 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,拖过上下限再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 清锚挂在拖拽**开始**(gpui 没有可靠的结束事件),所以两轮之间锚点是陈旧的。锚点状态刻意用 `Arming`/`Set` 两态枚举而非 `Option`——那个 `None` 的实际含义是「下一个 move 拿来记锚」,不是「没有锚点」。
 - **模式切换器**:Cowork / Code。滑块起点取**旧**模式位置滑向新位。重开面板时 `expand()` 会把 `slider_from` 对齐到当前模式,`from == to` 动画自然静止,不闪滑。两项(`mode_item`)与滑块位置(`Mode::slider_pos`)都只有一份实现——原先两项是 36 行逐字复制,漏改一处切换器就左右不对称。
 - **入口行**:`PanelEntry` 同组单选,默认选中 NewTask。Project / Schedule 只在 Cowork 出现(判据 `visible_in`);NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
