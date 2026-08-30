@@ -4,7 +4,7 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{card_shadow, chrome_icon, BAR_SIZE, ICON_SIZE};
+use crate::chrome::{card_icon, card_shadow, IconSurface, BAR_SIZE, ICON_SIZE};
 use crate::project::Project;
 use crate::theme;
 
@@ -104,19 +104,45 @@ impl Render for AiInput {
 }
 
 /// 模型选择(文字 + 下拉箭头):整体 hover 加深 + 手型;下拉菜单是后续工作。
+///
+/// 静置色与同排的附件图标同源:都走 `IconSurface::Card`——卡底这一行三个着色点
+/// (附件图标、本控件、卡底托盘)要同一档静置灰,各写一份 `theme::TEXT_MUTED`
+/// 就是同一个决定三处编码。加深终点仍与 chrome 一族同为 `ICON_STRONG`。
 fn model_selector() -> impl IntoElement {
     h_flex()
         .id("model-selector")
         .items_center()
         .gap(px(4.))
         .cursor_pointer()
-        .text_color(rgb(theme::ICON))
+        .text_color(rgb(IconSurface::Card.idle()))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .child(
             // 常规字重:SEMIBOLD 在 12px 灰字上显重(2026-07-08 真机对比用户选定)
             div().text_size(px(12.)).child("Selecta Model"),
         )
-        .child(Icon::empty().path(icons::CHEVRON_DOWN).size(px(12.)))
+        .child(
+            // 箭头与文字**视觉**居中,不是盒子居中——`items_center` 对齐两个盒子的中心,
+            // 而文字行盒底部要给降部(g/y/p)留空间,「Selecta Model」没有降部字母、墨迹底
+            // 就是基线,行盒中心因此高于文字实际的视觉重心。
+            //
+            // **对齐目标是 x-height 中心,不是 cap 中心**:11 个字母里只有 S/M 两个大写,
+            // 视觉重心由小写那条带主导。真机实测(2026-08-30):基线 y=477.5、x-height 顶
+            // y=471 → x-height 中心 474.25,墨量加权重心 474.19(两者吻合,可互验),而
+            // cap 中心只有 473.0。先按 cap 中心补过 1px,屏上仍偏高、用户报「没变化」;
+            // 补到 2px 才落在重心上(箭头中心 471.75 → 473.75,距 x-height 中心剩 0.5px)。
+            //
+            // **取整像素而不是 1.5**:半像素会让 1px 描边的箭头整枚发虚(见 CLAUDE.md
+            // 视觉准则)。也**不能靠调 `line_height` 解决**——行盒中心永远落在
+            // (ascent+descent)/2,与 x-height 中心无论怎么设行高都不重合。
+            //
+            // 同类补偿在 `title_bar.rs` 的窗控钮上已有先例(11px 图标盒 mt 1px 压到栏真
+            // 中心)。CLAUDE.md 视觉准则里「拉丁字母行盒本就居中,不加补偿」说的是**文字
+            // 相对图标盒**那个方向,与这里(图标相对文字重心)不是同一件事。
+            div()
+                .relative()
+                .top(px(2.))
+                .child(Icon::empty().path(icons::CHEVRON_DOWN).size(px(12.))),
+        )
 }
 
 /// 草稿能否发送:去掉首尾空白后非空。
@@ -238,7 +264,12 @@ fn project_tray(
                         .items_center()
                         .relative()
                         .top(px(1.))
-                        .text_color(rgb(theme::ICON))
+                        // 静置色走 `IconSurface::Card`,与卡底那一行同档。托盘底是
+                        // `PANEL_SIDE_BG`——就是会话面板那个底色,所以「卡上静置图标 =
+                        // 面板未选中行图标」这条对它比对附件图标更直接成立。
+                        // 2026-08-30 之前它留在 `theme::ICON` 中性灰,而隔 8px 的托盘文字
+                        // 已是 `TEXT_MUTED` 蓝灰,同一条托盘里两个色族。
+                        .text_color(rgb(IconSurface::Card.idle()))
                         .group_hover("project-tray-hit", |s| {
                             s.text_color(rgb(theme::ICON_STRONG))
                         })
@@ -259,9 +290,7 @@ fn project_tray(
                                         .inset_0()
                                         .group_hover("project-tray-hit", |s| s.invisible())
                                         .child(
-                                            Icon::empty()
-                                                .path(icons::FOLDER)
-                                                .size(px(ICON_SIZE)),
+                                            Icon::empty().path(icons::FOLDER).size(px(ICON_SIZE)),
                                         ),
                                 )
                                 .child(
@@ -347,7 +376,16 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
                 .w_full()
                 .items_end()
                 .gap(px(16.))
-                .child(chrome_icon(icons::PAPERCLIP, "添加附件", Placement::Top))
+                // 附件图标走 card_icon(卡上静置色浅一档,见 chrome::IconSurface)。
+                //
+                // **已知未解决**:这枚 Lucide paperclip 是四条平行斜线,24 网格上间距 4
+                // 单位、描边 2,缩到 13px 后描边 1.08px、间距 2.17px,抗锯齿把四条线糊成
+                // 一团实墨——实测墨量 59.6px²(13×13 盒的 35%)、29 个近实心像素,是同排
+                // chevron 的 5.7 倍、同族 folder 图标的 1.6 倍。2026-08-30 换浅静置色**只
+                // 降了墨色、没动团块**(改前 59.0 → 改后 59.6,纹丝未动)。下一步是把
+                // `stroke-width` 从 2 降到 1.5(浏览器快筛过:那一档四条线之间能看出缝),
+                // 用户当时没点这一项,所以没动 svg。
+                .child(card_icon(icons::PAPERCLIP, "添加附件", Placement::Top))
                 .child(div().flex_1())
                 .child(model_selector())
                 .child(send_button(input, has_text)),

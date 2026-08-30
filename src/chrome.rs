@@ -23,6 +23,8 @@ pub const BAR_SIZE: f32 = 31.;
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
 /// 数值相同是巧合,不要拿这个常量去设 `text_size`。
+/// 24px viewBox 的线性图标缩到这里时,源 SVG 统一用 1.5 描边；2px 会落成
+/// 约 1.08 个逻辑像素,复杂轮廓的抗锯齿容易黏成墨团。
 pub const ICON_SIZE: f32 = 13.;
 
 /// 图标在栏里居中的内缩:`(BAR_SIZE - ICON_SIZE) / 2`。
@@ -83,8 +85,37 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
     }
 }
 
-/// chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
-/// 左柱、底栏、输入卡三处共用,只有提示方位不同。
+/// 图标所在的表面,决定静置色那一档——**只决定静置色**;悬停与 active 的加深终点
+/// 三个入口共用一个,不随表面变(见 [`icon_shell`])。
+///
+/// **是枚举而不是直接传 `u32`**:静置色只有两个合法值,裸 u32 让调用方能传进
+/// `theme::BORDER` 之类,编译照过、测试照绿,只有肉眼能发现——同 CLAUDE.md 里
+/// `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型参数调换编译照过)。
+///
+/// 也是**「卡上用哪一档」这个决定的唯一编码处**:输入卡底那一行有三个着色点
+/// (附件图标走 [`card_icon`]、模型选择器与卡底托盘自己设色),各写一份
+/// `theme::TEXT_MUTED` 的话,改这一档要记得改三处而没有任何东西会提醒。
+#[derive(Clone, Copy)]
+pub enum IconSurface {
+    /// 图层1 三条栏(#F2F1ED 暖灰底)。
+    Bar,
+    /// 图层2 输入卡(纯白)与卡底托盘(#F9F8F5)。静置色浅一档,理由见 [`card_icon`]。
+    Card,
+}
+
+impl IconSurface {
+    /// 该表面上的静置前景色。
+    pub fn idle(self) -> u32 {
+        match self {
+            Self::Bar => theme::ICON,
+            Self::Card => theme::TEXT_MUTED,
+        }
+    }
+}
+
+/// 图层1 chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
+/// 左柱与底栏两处共用,只有提示方位不同。**图层2 输入卡上那一枚走 [`card_icon`]**
+/// (静置色浅一档,理由见那里)。
 ///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
 /// **前提是路径稳定**——会随状态翻转的图标要走 [`chrome_toggle`],别用这个。
@@ -98,7 +129,26 @@ pub fn chrome_icon(
     tooltip: &'static str,
     placement: Placement,
 ) -> impl IntoElement {
-    icon_shell(path, path, tooltip, placement, false)
+    icon_shell(path, path, tooltip, placement, IconSurface::Bar, false)
+}
+
+/// 输入卡上的可点图标:除静置色外与 [`chrome_icon`] 逐项相同。
+///
+/// **静置色取会话面板未选中行那一档([`IconSurface::Card`] → `theme::TEXT_MUTED`),
+/// 比栏上那档浅。** 同一个 `theme::ICON` #666666 与底的亮度差在栏的 #F2F1ED 上是
+/// 137、在纯白卡上是 153,卡上的静置图标因此读起来像常亮/选中态
+/// (2026-08-30 用户反馈「看起来就好像我选中他了」)。
+///
+/// **刻意复用面板那个令牌而不是另起一个等值常量**:「卡上静置图标 = 面板未选中行图标」
+/// 这条关系要由编译期保证,两个常量会各自漂移(同 `theme.rs` 里 TEXT_PLACEHOLDER
+/// 「语义一致就该同色」那条纪律)。悬停仍加深到 `ICON_STRONG`——卡上没有底色反馈,
+/// 图标加深是这一行唯一的可点提示。
+pub fn card_icon(
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+) -> impl IntoElement {
+    icon_shell(path, path, tooltip, placement, IconSurface::Card, false)
 }
 
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
@@ -119,12 +169,15 @@ pub fn chrome_toggle(
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    icon_shell(id, path, tooltip, placement, active)
+    icon_shell(id, path, tooltip, placement, IconSurface::Bar, active)
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// 两个入口共用的骨架。模块内部的缝:返回 `Stateful<Div>` 只为让
+/// 三个入口共用的骨架。模块内部的缝:返回 `Stateful<Div>` 只为让
 /// [`chrome_toggle`] 挂得上 `on_click`,不对外暴露。
+///
+/// 静置色由调用方按表面选([`IconSurface`]);**悬停与 active 那两档不给**——
+/// 那两档是「同一个加深终点」,三个入口一致才谈得上统一手感,交出去就会有人各调一份。
 ///
 /// 颜色设在包装层而非 Icon 上——Icon 不设色时继承 window 文字色,hover 才能生效。
 fn icon_shell(
@@ -132,6 +185,7 @@ fn icon_shell(
     path: &'static str,
     tooltip: &'static str,
     placement: Placement,
+    surface: IconSurface,
     active: bool,
 ) -> Stateful<Div> {
     div()
@@ -140,7 +194,7 @@ fn icon_shell(
         .text_color(rgb(if active {
             theme::ICON_STRONG
         } else {
-            theme::ICON
+            surface.idle()
         }))
         .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))

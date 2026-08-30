@@ -2,7 +2,7 @@ use gpui::*;
 
 use crate::chrome::BAR_SIZE;
 use crate::edge_gesture::Edge;
-use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
+use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
 
 /// 垫片让位的方向:决定动画改的是宽还是高。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,17 +45,29 @@ fn anim_key(edge: Edge) -> &'static str {
 ///
 /// 左/上/下三条边共用本类型,只有轴与元素 id 不同;展开与收回统一由 app.rs
 /// 根视图的 mouse-move 策略驱动。会话面板(`SidebarPanel`)不是垫片——它有底色
-/// 有内容,只是同样复用 [`RevealState`] 这套开合状态机。
+/// 有内容,只是同样复用 `reveal` 模块的显隐生命周期。
 pub struct EdgeSpacer {
-    reveal: RevealState,
+    reveal: RevealController,
     axis: SpacerAxis,
     /// 动画 id 前缀,由 [`anim_key`] 按边给出(三条边互不相同)。
     key: &'static str,
 }
 
-impl HasReveal for EdgeSpacer {
-    fn reveal(&mut self) -> &mut RevealState {
+impl RevealHost for EdgeSpacer {
+    fn reveal_controller(&self) -> &RevealController {
+        &self.reveal
+    }
+
+    fn reveal_controller_mut(&mut self) -> &mut RevealController {
         &mut self.reveal
+    }
+
+    fn reveal_spec(&self) -> RevealSpec {
+        let dimension = match self.axis {
+            SpacerAxis::Width => RevealDimension::Width,
+            SpacerAxis::Height => RevealDimension::Height,
+        };
+        RevealSpec::new(self.key, BAR_SIZE, dimension)
     }
 }
 
@@ -65,51 +77,43 @@ impl EdgeSpacer {
     /// **只收一个 `Edge`**:轴与动画 key 都是它的函数,由本模块派生。以前是
     /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
     /// 而 `RivusApp::new` 里三行中有两行类型完全相同、调换编译照过。
-    pub fn new(edge: Edge) -> Self {
+    pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
         Self {
-            reveal: RevealState::hidden(),
+            reveal: RevealController::new(TargetState::Closed, cx),
             axis: SpacerAxis::of(edge),
             key: anim_key(edge),
         }
     }
 
-    pub fn is_expanded(&self) -> bool {
-        self.reveal.is_open()
+    /// 收回动画仍在布局里时继续算占用，供边缘手势执行同屏排他。
+    pub fn is_occupied(&self) -> bool {
+        reveal::status(self).is_occupied()
+    }
+
+    /// 手势用目标态判断同一条边是否可在收回途中反向展开。
+    pub fn is_target_open(&self) -> bool {
+        reveal::status(self).target() == TargetState::Open
     }
 
     pub fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.expand(BAR_SIZE) {
-            cx.notify();
-        }
+        reveal::set_target(self, TargetState::Open, cx);
     }
 
     pub fn collapse(&mut self, cx: &mut Context<Self>) {
-        collapse_and_unmount(self, BAR_SIZE, cx);
+        reveal::set_target(self, TargetState::Closed, cx);
     }
 }
 
 impl Render for EdgeSpacer {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(animation) = self.reveal.animation() else {
-            // 隐藏态:完全不渲染(触发由 app.rs 根视图统一处理)
-            return div().into_any_element();
-        };
-        let axis = self.axis;
-        // 让位那一维之外的另一维撑满,交给 flex 容器定位
-        let spacer = match axis {
-            SpacerAxis::Width => div().h_full(),
-            SpacerAxis::Height => div().w_full(),
-        }
-        .flex_none();
-        // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前屏上
-        // 尺寸续走,不从端点重放闪跳。id 拼装、时长与缓动都在 animate 里,这里
-        // 只报「尺寸落到哪一维」。
-        animation
-            .animate(spacer, self.key, BAR_SIZE, move |spacer, size| match axis {
-                SpacerAxis::Width => spacer.w(size),
-                SpacerAxis::Height => spacer.h(size),
-            })
-            .into_any_element()
+        reveal::render(self, |host| {
+            // 让位那一维之外的另一维撑满,交给 flex 容器定位。
+            match host.axis {
+                SpacerAxis::Width => div().h_full(),
+                SpacerAxis::Height => div().w_full(),
+            }
+            .flex_none()
+        })
     }
 }
 

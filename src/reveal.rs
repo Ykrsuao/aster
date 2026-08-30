@@ -1,223 +1,492 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    ease_out_quint, px, Animation, AnimationElement, AnimationExt, Context, IntoElement, Pixels,
+    div, ease_out_quint, px, Animation, AnimationElement, AnimationExt, AnyElement, Context, Div,
+    IntoElement, Styled,
 };
 
-/// 开合动画时长。**私有**:渲染交接整个收在 [`RevealAnimation::animate`] 里,
-/// 调用方不再需要拿到它——曾经它是 `pub` 的,唯一用途就是被两个调用点原样传回来,
-/// 而 [`RevealState::size_now`] 又拿同一个值去推算反向续走的起点。传错一个就静默失步。
+/// 开合动画时长。渲染、反向续走与卸载余量都从本模块取同一份值。
 const ANIMATION_DURATION: Duration = Duration::from_millis(150);
-/// 收回动画播完后再落到隐藏态的延迟:比动画多 10ms,确保最后一帧不被切掉。
-/// 「必须大于 ANIMATION_DURATION」这条由 [`tests::the_hide_delay_outlasts_the_animation`] 钉住。
+/// 收回完整结束后才释放占用；比动画多 10ms，确保最后一帧仍在布局里。
 const HIDE_DELAY: Duration = Duration::from_millis(160);
 
+/// 用户最近一次显隐意图。指令被接受时立即改变，不等待画面过渡完成。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RevealPhase {
-    Hidden,
+pub(crate) enum TargetState {
+    Closed,
     Open,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OccupancyState {
+    Released,
+    Occupied,
+}
+
+/// 调用方能观察到的显隐状态。目标态与占用态刻意分开，避免 `Closing` 被误读。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RevealStatus {
+    target: TargetState,
+    occupancy: OccupancyState,
+}
+
+impl RevealStatus {
+    pub(crate) fn target(self) -> TargetState {
+        self.target
+    }
+
+    pub(crate) fn is_occupied(self) -> bool {
+        self.occupancy == OccupancyState::Occupied
+    }
+}
+
+/// 显隐尺寸落在哪一维。adapter 提供这个事实，动画实现负责真正应用尺寸。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RevealDimension {
+    Width,
+    Height,
+}
+
+/// 一个显隐区域的稳定身份与实时几何。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RevealSpec {
+    key: &'static str,
+    extent: f32,
+    dimension: RevealDimension,
+}
+
+impl RevealSpec {
+    pub(crate) fn new(key: &'static str, extent: f32, dimension: RevealDimension) -> Self {
+        Self {
+            key,
+            extent,
+            dimension,
+        }
+    }
+}
+
+/// 只描述当前动画朝哪个端点走；是否仍占布局由 `OccupancyState` 单独决定。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RevealDirection {
+    Opening,
     Closing,
 }
 
-/// 一次开合动画的渲染参数。调用方不必知道当前是开还是合——展开与收回共用
-/// [`Self::size_at`] 一条式子,渲染侧因此不再需要按阶段分两个分支各写一遍插值。
-///
-/// 字段全私有:整个 gpui 交接由 [`Self::animate`] 完成,见那里的注释。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RevealAnimation {
-    phase: RevealPhase,
+struct RevealAnimation {
+    direction: RevealDirection,
     epoch: usize,
     from: f32,
 }
 
 impl RevealAnimation {
-    /// 把开合动画挂到 `element` 上。`key` 是本实例的动画 id 前缀(各实例必须互不
-    /// 相同,否则 gpui 按 id 存的进度会串台);`apply` 只管把算好的尺寸落到哪一维。
-    ///
-    /// **这个方法存在的全部理由,是它替调用方做掉三件零强制、错了还没有任何信号的事:**
-    /// - `epoch` 必须折进**动画 id**。gpui 按动画元素自身的 id 存进度,oneshot 播完
-    ///   即停,id 不变就永不重放——漏了它,栏只能展开一次,之后再也不动。没有编译错、
-    ///   没有测试红。(挂在内层 div 的 id 上同样无效。)
-    /// - 动画时长必须与 [`RevealState::size_now`] 推算反向续走起点用的那个值是同一个。
-    ///   传成别的,反向那一瞬的起点就与屏上那一帧对不上。
-    /// - 缓动必须是 `ease_out_quint`,与 [`ease_out_quint_copy`] 逐点一致。以前这条
-    ///   只写在注释里:把调用点换成别的缓动,全部测试照绿,而反向续走开始按一条渲染器
-    ///   没在画的曲线算起点——正是这套机器存在就是为了防的那次闪跳。
-    ///
-    /// 同 `row_icon.rs::layer_anim_id` 的思路:易错的 id 拼装收进一个具名的地方,
-    /// 顺带变得可测(见 [`tests::each_transition_advances_the_animation_epoch`])。
-    pub fn animate<E>(
-        self,
-        element: E,
-        key: &'static str,
-        open_size: f32,
-        apply: impl Fn(E, Pixels) -> E + 'static,
-    ) -> AnimationElement<E>
-    where
-        E: IntoElement + 'static,
-    {
+    fn animate(self, element: Div, spec: RevealSpec) -> AnimationElement<Div> {
         element.with_animation(
-            anim_id(key, self.epoch),
+            anim_id(spec.key, self.epoch),
             Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-            move |element, delta| apply(element, px(self.size_at(delta, open_size))),
+            move |element, delta| {
+                let size = px(self.size_at(delta, spec.extent));
+                match spec.dimension {
+                    RevealDimension::Width => element.w(size),
+                    RevealDimension::Height => element.h(size),
+                }
+            },
         )
     }
 
-    /// 动画进度 `delta`(0→1)处的尺寸。展开朝 `open_size` 走、收回朝 0 走,
-    /// 起点一律是反向续走时记下的当前屏上尺寸。
-    fn size_at(&self, delta: f32, open_size: f32) -> f32 {
-        lerp_size(self.phase, self.from, delta, open_size)
+    fn size_at(self, delta: f32, extent: f32) -> f32 {
+        lerp_size(self.direction, self.from, delta, extent)
     }
 }
 
-/// 开合动画的 id:实例 key + epoch。
-///
-/// 单独成函数是为了**能测**——`AnimationElement` 的 id 字段私有、没有访问器,
-/// 交出去之后再验不了,只能钉住喂进去的这个值(同 `row_icon.rs::layer_anim_id`)。
-/// 走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字会在
-/// 动画的每一帧上堆分配一次。
+/// 动画 id 同时包含 adapter 身份与转场身份，避免实例串台或 oneshot 不重放。
 fn anim_id(key: &'static str, epoch: usize) -> (&'static str, usize) {
     (key, epoch)
 }
 
-/// 从 `from` 朝 `phase` 对应的目标插值到进度 `delta` 处。展开与收回两个方向、
-/// 渲染与反向续走的估算,全走这一条式子——插值只写一遍。
-fn lerp_size(phase: RevealPhase, from: f32, delta: f32, open_size: f32) -> f32 {
-    let target = if phase == RevealPhase::Open {
-        open_size
-    } else {
-        0.
+fn lerp_size(direction: RevealDirection, from: f32, delta: f32, extent: f32) -> f32 {
+    let target = match direction {
+        RevealDirection::Opening => extent,
+        RevealDirection::Closing => 0.,
     };
     from + (target - from) * delta
 }
 
-/// gpui `ease_out_quint` 的手抄件:反向续走要推算「此刻屏上的实际尺寸」,
-/// 而 gpui 只把缓动交给渲染管线,拿不到进度值,只能自己算一遍。
-///
-/// **两者必须逐点一致**——换一条式子推算就与画面对不上,反向那一瞬间即是一次闪跳。
-/// 这条约束跨 crate,升级 gpui 时没有任何编译期信号,靠
-/// [`tests::hand_copy_matches_gpui_ease_out_quint`] 钉住。
+/// gpui 只把缓动交给渲染管线；反向续走要采样当前画面，只能同步维护同一条式子。
 fn ease_out_quint_copy(t: f32) -> f32 {
     1. - (1. - t).powi(5)
 }
 
-/// 边栏与面板共用的开合状态机:统一处理反向续走、动画票据与延迟卸载。
-pub struct RevealState {
-    phase: RevealPhase,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ReleaseTicket {
+    epoch: usize,
+    due_at: Instant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TargetChange {
+    changed: bool,
+    release_ticket: Option<ReleaseTicket>,
+}
+
+impl TargetChange {
+    const UNCHANGED: Self = Self {
+        changed: false,
+        release_ticket: None,
+    };
+
+    fn changed(release_ticket: Option<ReleaseTicket>) -> Self {
+        Self {
+            changed: true,
+            release_ticket,
+        }
+    }
+}
+
+/// 显隐生命周期的实现。字段与转移方法不越过 `RevealHost` seam。
+pub(crate) struct RevealController {
+    target: TargetState,
+    occupancy: OccupancyState,
+    direction: RevealDirection,
     epoch: usize,
     animation_from: f32,
     animation_started: Instant,
 }
 
-impl RevealState {
-    pub fn hidden() -> Self {
-        Self::new(RevealPhase::Hidden)
+impl RevealController {
+    pub(crate) fn new<T>(target: TargetState, cx: &Context<T>) -> Self {
+        Self::new_at(target, cx.background_executor().now())
     }
 
-    pub fn open() -> Self {
-        Self::new(RevealPhase::Open)
-    }
-
-    fn new(phase: RevealPhase) -> Self {
+    fn new_at(target: TargetState, now: Instant) -> Self {
+        let (occupancy, direction) = match target {
+            TargetState::Closed => (OccupancyState::Released, RevealDirection::Closing),
+            TargetState::Open => (OccupancyState::Occupied, RevealDirection::Opening),
+        };
         Self {
-            phase,
+            target,
+            occupancy,
+            direction,
             epoch: 0,
             animation_from: 0.,
-            animation_started: Instant::now(),
+            animation_started: now,
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.phase == RevealPhase::Open
+    fn status(&self) -> RevealStatus {
+        RevealStatus {
+            target: self.target,
+            occupancy: self.occupancy,
+        }
     }
 
-    pub fn animation(&self) -> Option<RevealAnimation> {
-        (self.phase != RevealPhase::Hidden).then_some(RevealAnimation {
-            phase: self.phase,
+    fn animation(&self) -> Option<RevealAnimation> {
+        (self.occupancy == OccupancyState::Occupied).then_some(RevealAnimation {
+            direction: self.direction,
             epoch: self.epoch,
             from: self.animation_from,
         })
     }
 
-    pub fn expand(&mut self, open_size: f32) -> bool {
-        if self.is_open() {
-            return false;
+    fn set_target_at(&mut self, target: TargetState, extent: f32, now: Instant) -> TargetChange {
+        if self.target == target {
+            return TargetChange::UNCHANGED;
         }
 
-        self.start_transition(RevealPhase::Open, open_size);
-        true
-    }
-
-    pub fn collapse(&mut self, open_size: f32) -> Option<usize> {
-        if !self.is_open() {
-            return None;
-        }
-
-        self.start_transition(RevealPhase::Closing, open_size);
-        Some(self.epoch)
-    }
-
-    pub fn finish_collapse(&mut self, epoch: usize) -> bool {
-        if self.epoch != epoch || self.phase != RevealPhase::Closing {
-            return false;
-        }
-
-        self.phase = RevealPhase::Hidden;
-        true
-    }
-
-    fn start_transition(&mut self, phase: RevealPhase, open_size: f32) {
-        self.animation_from = self.size_now(open_size);
-        self.animation_started = Instant::now();
-        self.phase = phase;
+        self.animation_from = self.size_now(extent, now);
+        self.animation_started = now;
+        self.target = target;
         self.epoch += 1;
+
+        match target {
+            TargetState::Open => {
+                self.occupancy = OccupancyState::Occupied;
+                self.direction = RevealDirection::Opening;
+                TargetChange::changed(None)
+            }
+            TargetState::Closed => {
+                // 收回开始只改变目标；占用一直保留到当前票据在 160ms 后兑现。
+                self.direction = RevealDirection::Closing;
+                TargetChange::changed(Some(ReleaseTicket {
+                    epoch: self.epoch,
+                    due_at: now + HIDE_DELAY,
+                }))
+            }
+        }
     }
 
-    fn size_now(&self, open_size: f32) -> f32 {
-        let elapsed = self.animation_started.elapsed().as_secs_f32();
-        let t = (elapsed / ANIMATION_DURATION.as_secs_f32()).min(1.);
+    fn release_if_current(&mut self, ticket: ReleaseTicket, now: Instant) -> bool {
+        if self.epoch != ticket.epoch
+            || self.target != TargetState::Closed
+            || self.occupancy != OccupancyState::Occupied
+            || self.direction != RevealDirection::Closing
+            || now < ticket.due_at
+        {
+            return false;
+        }
+
+        self.occupancy = OccupancyState::Released;
+        true
+    }
+
+    fn size_now(&self, extent: f32, now: Instant) -> f32 {
+        if self.occupancy == OccupancyState::Released {
+            return 0.;
+        }
+        let elapsed = now.saturating_duration_since(self.animation_started);
+        let t = (elapsed.as_secs_f32() / ANIMATION_DURATION.as_secs_f32()).min(1.);
         lerp_size(
-            self.phase,
+            self.direction,
             self.animation_from,
             ease_out_quint_copy(t),
-            open_size,
+            extent,
         )
     }
 }
 
-/// 持有一个 [`RevealState`] 的视图。实现它即可复用 [`collapse_and_unmount`],
-/// 不必各自抄一遍 spawn 定时器。
-pub trait HasReveal: 'static {
-    fn reveal(&mut self) -> &mut RevealState;
+/// 两个 adapter 共用的真实 seam：只提供控制器存放处与本实例的几何规格。
+pub(crate) trait RevealHost: 'static {
+    fn reveal_controller(&self) -> &RevealController;
+    fn reveal_controller_mut(&mut self) -> &mut RevealController;
+    fn reveal_spec(&self) -> RevealSpec;
 }
 
-/// 收回并安排延迟卸载:先起收回动画,[`HIDE_DELAY`] 后把状态落到隐藏(该视图
-/// 从此完全不渲染)。epoch 当票据带进定时器——期间若又展开过,到点时票据不匹配
-/// 即作废(见 [`RevealState::finish_collapse`]),不会把新展开的视图卸掉。
-pub fn collapse_and_unmount<T: HasReveal>(view: &mut T, open_size: f32, cx: &mut Context<T>) {
-    let Some(epoch) = view.reveal().collapse(open_size) else {
-        return;
-    };
+/// 接受新的目标态。重复目标是 no-op；收回会在模块内部安排延迟释放。
+pub(crate) fn set_target<T: RevealHost>(
+    host: &mut T,
+    target: TargetState,
+    cx: &mut Context<T>,
+) -> bool {
+    let change = transition_at(host, target, cx.background_executor().now());
+    if !change.changed {
+        return false;
+    }
+
     cx.notify();
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(HIDE_DELAY).await;
-        this.update(cx, |view, cx| {
-            if view.reveal().finish_collapse(epoch) {
-                cx.notify();
-            }
+    if let Some(ticket) = change.release_ticket {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HIDE_DELAY).await;
+            this.update(cx, |host, cx| {
+                if release_at(host, ticket, cx.background_executor().now()) {
+                    cx.notify();
+                }
+            })
+            .ok();
         })
-        .ok();
-    })
-    .detach();
+        .detach();
+    }
+    true
+}
+
+/// 读取目标态与占用态；调用方不接触内部转场阶段或票据。
+pub(crate) fn status<T: RevealHost>(host: &T) -> RevealStatus {
+    host.reveal_controller().status()
+}
+
+/// 渲染仍占用空间的区域。尺寸、动画 id、缓动与开合方向全部由本模块应用。
+/// `element` 延迟构造，已释放时不会徒然搭建整棵面板元素树。
+pub(crate) fn render<T: RevealHost>(host: &T, element: impl FnOnce(&T) -> Div) -> AnyElement {
+    let Some(animation) = host.reveal_controller().animation() else {
+        return div().into_any_element();
+    };
+    let spec = host.reveal_spec();
+    animation.animate(element(host), spec).into_any_element()
+}
+
+fn transition_at<T: RevealHost>(host: &mut T, target: TargetState, now: Instant) -> TargetChange {
+    let extent = host.reveal_spec().extent;
+    host.reveal_controller_mut()
+        .set_target_at(target, extent, now)
+}
+
+fn release_at<T: RevealHost>(host: &mut T, ticket: ReleaseTicket, now: Instant) -> bool {
+    host.reveal_controller_mut().release_if_current(ticket, now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 反向续走的估算式必须与渲染用的 gpui `ease_out_quint` 逐点一致,否则
-    /// 「从当前屏上尺寸续走」算出来的起点与画面上那一帧对不上,反向即闪跳。
-    /// 这条约束跨 crate,升级 gpui 时没有编译期信号——只有这里会红。
+    const TEST_EXTENT: f32 = 31.;
+
+    struct TestHost {
+        reveal: RevealController,
+    }
+
+    impl TestHost {
+        fn new(target: TargetState, now: Instant) -> Self {
+            Self {
+                reveal: RevealController::new_at(target, now),
+            }
+        }
+    }
+
+    impl RevealHost for TestHost {
+        fn reveal_controller(&self) -> &RevealController {
+            &self.reveal
+        }
+
+        fn reveal_controller_mut(&mut self) -> &mut RevealController {
+            &mut self.reveal
+        }
+
+        fn reveal_spec(&self) -> RevealSpec {
+            RevealSpec::new("test-reveal", TEST_EXTENT, RevealDimension::Width)
+        }
+    }
+
+    #[test]
+    fn initial_target_derives_the_matching_occupancy() {
+        let now = Instant::now();
+        let closed = TestHost::new(TargetState::Closed, now);
+        let open = TestHost::new(TargetState::Open, now);
+
+        assert_eq!(status(&closed).target(), TargetState::Closed);
+        assert!(!status(&closed).is_occupied());
+        assert_eq!(status(&open).target(), TargetState::Open);
+        assert!(status(&open).is_occupied());
+    }
+
+    #[test]
+    fn opening_acquires_occupancy_as_soon_as_the_target_changes() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Closed, now);
+
+        let change = transition_at(&mut host, TargetState::Open, now);
+
+        assert!(change.changed);
+        assert!(change.release_ticket.is_none());
+        assert_eq!(status(&host).target(), TargetState::Open);
+        assert!(status(&host).is_occupied());
+    }
+
+    #[test]
+    fn closing_changes_target_now_but_releases_only_when_the_ticket_is_due() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Open, now);
+        let ticket = transition_at(&mut host, TargetState::Closed, now)
+            .release_ticket
+            .unwrap();
+
+        assert_eq!(ticket.due_at, now + Duration::from_millis(160));
+        assert_eq!(status(&host).target(), TargetState::Closed);
+        assert!(status(&host).is_occupied());
+        assert!(!release_at(
+            &mut host,
+            ticket,
+            now + HIDE_DELAY - Duration::from_millis(1)
+        ));
+        assert!(status(&host).is_occupied());
+        assert!(release_at(&mut host, ticket, now + HIDE_DELAY));
+        assert!(!status(&host).is_occupied());
+        assert!(!release_at(&mut host, ticket, now + HIDE_DELAY));
+    }
+
+    #[test]
+    fn an_old_ticket_cannot_release_a_newer_closing_round() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Open, now);
+        let old_ticket = transition_at(&mut host, TargetState::Closed, now)
+            .release_ticket
+            .unwrap();
+
+        assert!(
+            transition_at(
+                &mut host,
+                TargetState::Open,
+                now + Duration::from_millis(10)
+            )
+            .changed
+        );
+        let current_ticket = transition_at(
+            &mut host,
+            TargetState::Closed,
+            now + Duration::from_millis(20),
+        )
+        .release_ticket
+        .unwrap();
+
+        let both_due = now + Duration::from_millis(180);
+        assert_eq!(status(&host).target(), TargetState::Closed);
+        assert!(status(&host).is_occupied());
+        assert!(!release_at(&mut host, old_ticket, both_due));
+        assert!(status(&host).is_occupied());
+        assert!(release_at(&mut host, current_ticket, both_due));
+        assert!(!status(&host).is_occupied());
+    }
+
+    #[test]
+    fn reversing_direction_continues_from_the_current_extent() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Open, now);
+        let close_at = now + ANIMATION_DURATION;
+        transition_at(&mut host, TargetState::Closed, close_at);
+
+        let reopen_at = close_at + ANIMATION_DURATION / 2;
+        let closing = host.reveal_controller().animation().unwrap();
+        let current = closing.size_at(ease_out_quint_copy(0.5), TEST_EXTENT);
+        transition_at(&mut host, TargetState::Open, reopen_at);
+        let reopening = host.reveal_controller().animation().unwrap();
+
+        assert!((reopening.size_at(0., TEST_EXTENT) - current).abs() < 1e-6);
+    }
+
+    #[test]
+    fn animation_directions_end_at_their_declared_targets() {
+        let opening = RevealAnimation {
+            direction: RevealDirection::Opening,
+            epoch: 1,
+            from: 7.,
+        };
+        let closing = RevealAnimation {
+            direction: RevealDirection::Closing,
+            epoch: 2,
+            from: 19.,
+        };
+
+        assert_eq!(opening.size_at(1., TEST_EXTENT), TEST_EXTENT);
+        assert_eq!(closing.size_at(1., TEST_EXTENT), 0.);
+    }
+
+    #[test]
+    fn repeated_targets_are_noops_and_keep_the_animation_identity() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Closed, now);
+        assert!(transition_at(&mut host, TargetState::Open, now).changed);
+        let opening = host.reveal_controller().animation().unwrap();
+
+        assert!(
+            !transition_at(
+                &mut host,
+                TargetState::Open,
+                now + Duration::from_millis(10)
+            )
+            .changed
+        );
+        assert_eq!(host.reveal_controller().animation().unwrap(), opening);
+
+        assert!(
+            transition_at(
+                &mut host,
+                TargetState::Closed,
+                now + Duration::from_millis(20)
+            )
+            .changed
+        );
+        let closing = host.reveal_controller().animation().unwrap();
+        assert!(closing.epoch > opening.epoch);
+        assert!(
+            !transition_at(
+                &mut host,
+                TargetState::Closed,
+                now + Duration::from_millis(30)
+            )
+            .changed
+        );
+        assert_eq!(host.reveal_controller().animation().unwrap(), closing);
+    }
+
+    /// 反向续走的采样式必须与 gpui 实际渲染使用的缓动逐点一致。
     #[test]
     fn hand_copy_matches_gpui_ease_out_quint() {
         let gpui_easing = gpui::ease_out_quint();
@@ -231,145 +500,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn collapse_only_finishes_for_the_active_epoch() {
-        let mut reveal = RevealState::open();
-        let closing_epoch = reveal.collapse(31.).unwrap();
-
-        assert!(reveal.expand(31.));
-        assert!(!reveal.finish_collapse(closing_epoch));
-        assert_eq!(reveal.animation().unwrap().phase, RevealPhase::Open);
-    }
-
-    #[test]
-    fn hidden_reveal_ignores_collapse() {
-        let mut reveal = RevealState::hidden();
-
-        assert_eq!(reveal.collapse(31.), None);
-        assert!(reveal.animation().is_none());
-    }
-
-    /// 渲染侧的插值:展开朝 open_size 走、收回朝 0 走,起点一律是 `from`。
-    /// 两个方向共用一条式子,是「渲染不再按阶段分两个分支」的前提。
-    #[test]
-    fn size_at_interpolates_both_directions_from_the_same_origin() {
-        let opening = RevealAnimation {
-            phase: RevealPhase::Open,
-            epoch: 1,
-            from: 0.,
-        };
-        assert_eq!(opening.size_at(0., 31.), 0.);
-        assert_eq!(opening.size_at(1., 31.), 31.);
-
-        let closing = RevealAnimation {
-            phase: RevealPhase::Closing,
-            epoch: 2,
-            from: 31.,
-        };
-        assert_eq!(closing.size_at(0., 31.), 31.);
-        assert_eq!(closing.size_at(1., 31.), 0.);
-    }
-
-    /// 中途反向:展开到一半被收回时,从**当前屏上尺寸**收到 0,不跳回全开重放。
-    /// 这是 `from` 存在的全部理由——端点重放就是肉眼可见的闪跳。
-    #[test]
-    fn size_at_resumes_from_current_size_when_reversed_midway() {
-        let reversed = RevealAnimation {
-            phase: RevealPhase::Closing,
-            epoch: 3,
-            from: 12.,
-        };
-        assert_eq!(reversed.size_at(0., 31.), 12.);
-        assert_eq!(reversed.size_at(0.5, 31.), 6.);
-        assert_eq!(reversed.size_at(1., 31.), 0.);
-    }
-
-    /// `animate` 把 epoch 折进动画 id,所以「每次开合都换一个 id」这条等价于
-    /// 「每次转场 epoch 都推进」。漏了它 gpui 的 oneshot 播完即停,栏只能展开一次。
-    ///
-    /// 同 `row_icon.rs` 的 `swap_layers_get_distinct_ids_that_advance_with_the_epoch`:
-    /// 拿不到元素内部,就钉住喂进 id 的那个数。
-    #[test]
-    fn each_transition_advances_the_animation_epoch() {
-        let mut reveal = RevealState::hidden();
-        let mut seen = Vec::new();
-        // 交替开合若干轮,收集每次转场后的 epoch
-        for _ in 0..4 {
-            assert!(reveal.expand(31.));
-            seen.push(reveal.animation().unwrap().epoch);
-            assert!(reveal.collapse(31.).is_some());
-            seen.push(reveal.animation().unwrap().epoch);
-        }
-        // 严格递增 ⇒ 两两不同 ⇒ 动画 id 每次都是新的
-        assert!(
-            seen.windows(2).all(|w| w[1] > w[0]),
-            "epoch 必须每次转场都推进,否则动画 id 不变、oneshot 不重放:{seen:?}"
-        );
-    }
-
-    /// 已展开时重复 `expand` 必须是空操作,**且不推进 epoch**:边缘手势会在触发区里
-    /// 每个 mouse-move 都调一次 expand,推进 epoch 就等于每帧重放一次展开动画。
-    #[test]
-    fn expanding_while_already_open_changes_nothing() {
-        let mut reveal = RevealState::hidden();
-        assert!(reveal.expand(31.));
-        let settled = reveal.animation().unwrap();
-
-        for _ in 0..5 {
-            assert!(!reveal.expand(31.), "已展开时 expand 应报「没变」");
-        }
-        assert_eq!(
-            reveal.animation().unwrap(),
-            settled,
-            "重复 expand 不该动 epoch,否则展开动画每帧重放"
-        );
-    }
-
-    /// 收回的正常收尾:票据对得上就落到隐藏态,视图从此完全不渲染。
-    /// 原先只测了票据不匹配那一路,没有任何测试说明「卸载真的会发生」。
-    #[test]
-    fn a_matching_ticket_unmounts_the_view() {
-        let mut reveal = RevealState::open();
-        let epoch = reveal.collapse(31.).unwrap();
-
-        // 收回动画进行中仍要渲染(否则最后一帧被切掉)
-        assert!(reveal.animation().is_some());
-        assert!(reveal.finish_collapse(epoch));
-        assert!(
-            reveal.animation().is_none(),
-            "票据匹配的收尾应落到隐藏态,视图不再渲染"
-        );
-        // 到点后再来一次不该重复生效
-        assert!(!reveal.finish_collapse(epoch));
-    }
-
-    /// 延迟卸载必须晚于动画收尾,否则视图在最后一帧之前就被摘掉,收回看着像被截断。
-    /// 同 `row_icon.rs::hold_matches_the_animation_length` 那条耦合,只是方向相反:
-    /// 那边要求相等,这边要求严格更久。
-    #[test]
-    fn the_hide_delay_outlasts_the_animation() {
-        assert!(
-            HIDE_DELAY > ANIMATION_DURATION,
-            "卸载延迟 {HIDE_DELAY:?} 必须晚于动画时长 {ANIMATION_DURATION:?},否则收回被截断"
-        );
-    }
-
-    /// 动画 id 必须同时带上实例 key 与 epoch。
-    ///
-    /// 少了 epoch:同一个 id 上 gpui 的 oneshot 播完即停,栏只能展开一次。
-    /// 少了 key:三条垫片共用一个 id,动画进度互相串台。
-    /// 这两条以前只写在注释里,`animate` 交出元素之后就再没有验证的机会。
+    /// `AnimationElement` 不暴露 id，只能钉住送进去的身份组合。
     #[test]
     fn the_animation_id_carries_both_the_key_and_the_epoch() {
-        assert_ne!(
-            anim_id("spacer", 1),
-            anim_id("spacer", 2),
-            "换 epoch 必须换 id,否则 oneshot 不重放"
-        );
-        assert_ne!(
-            anim_id("left-spacer", 1),
-            anim_id("top-spacer", 1),
-            "换实例必须换 id,否则三条垫片的动画进度串台"
-        );
+        assert_ne!(anim_id("spacer", 1), anim_id("spacer", 2));
+        assert_ne!(anim_id("left-spacer", 1), anim_id("top-spacer", 1));
+    }
+
+    #[test]
+    fn the_hide_delay_outlasts_the_animation() {
+        assert_eq!(ANIMATION_DURATION, Duration::from_millis(150));
+        assert_eq!(HIDE_DELAY, Duration::from_millis(160));
+        assert!(HIDE_DELAY > ANIMATION_DURATION);
     }
 }

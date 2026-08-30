@@ -1,5 +1,5 @@
 //! 三条边的自动展开手势:**纯决策**,不碰 gpui 的 Context / Entity / Window。
-//! 输入鼠标位置、视口高与三条边当前开合态,输出该展开或收回哪几条边。
+//! 输入鼠标位置、视口高与三条边的目标态/占用态,输出该展开或收回哪几条边。
 //!
 //! 抽出来是为了能单测——这是全 crate 最微妙的一段交互,四条规则(累计阈值、
 //! 收回线迟滞、领地屏蔽、瞬移过滤)每一条都是踩坑换来的,而它们原先与
@@ -66,9 +66,7 @@ impl Edge {
     }
 }
 
-/// 一组边的开合标记:传入「哪几条现在开着」。
-///
-/// 返回值不再走它——那一侧是 [`EdgeDecision`],每边一个穷尽的 [`EdgeAction`]。
+/// 一组边的布尔标记。具体是目标态还是占用态，由 [`EdgeLifecycle`] 的字段决定。
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct EdgeSet {
     pub left: bool,
@@ -82,6 +80,22 @@ impl EdgeSet {
             Edge::Left => self.left,
             Edge::Top => self.top,
             Edge::Bottom => self.bottom,
+        }
+    }
+}
+
+/// 手势真正需要的两种显隐事实。分成一个具名参数，避免两个同型 `EdgeSet` 传反。
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct EdgeLifecycle {
+    target_open: EdgeSet,
+    occupied: EdgeSet,
+}
+
+impl EdgeLifecycle {
+    pub fn new(target_open: EdgeSet, occupied: EdgeSet) -> Self {
+        Self {
+            target_open,
+            occupied,
         }
     }
 }
@@ -146,7 +160,7 @@ impl EdgeGesture {
         &mut self,
         pos: Point<Pixels>,
         viewport_h: Pixels,
-        open: EdgeSet,
+        lifecycle: EdgeLifecycle,
     ) -> EdgeDecision {
         let pos = point(f32::from(pos.x), f32::from(pos.y));
         let viewport_h = f32::from(viewport_h);
@@ -162,8 +176,8 @@ impl EdgeGesture {
         for edge in Edge::ALL {
             let distance = edge.distance(pos, viewport_h);
 
-            // 已展开的边只判收回;它的累计一律清零,收回后要重新攒够才再展开
-            if open.get(edge) {
+            // 目标仍展开的边只判收回；目标已关闭但尚占用的同一条边可重新攒动量反向。
+            if lifecycle.target_open.get(edge) {
                 self.travel[edge.index()] = 0.;
                 if distance > RELEASE {
                     decision.set(edge, EdgeAction::Collapse);
@@ -172,7 +186,7 @@ impl EdgeGesture {
             }
 
             // 未展开的边:出了触发区、瞬移事件、或落在别的栏的领地里,都不累计
-            if distance >= TRIGGER || teleport || self.shadowed(edge, pos, viewport_h, open) {
+            if distance >= TRIGGER || teleport || self.shadowed(edge, pos, viewport_h, lifecycle) {
                 self.travel[edge.index()] = 0.;
                 continue;
             }
@@ -197,9 +211,21 @@ impl EdgeGesture {
     /// 三条边一视同仁。原实现只屏蔽了实际会撞上的那几对(左被上下屏蔽、上下被左
     /// 屏蔽),上与下互不屏蔽;两者等价——上下同时成立需要视口高 < TRIGGER+RELEASE
     /// = 71,而窗口高度下限是 600。
-    fn shadowed(&self, edge: Edge, pos: Point<f32>, viewport_h: f32, open: EdgeSet) -> bool {
+    fn shadowed(
+        &self,
+        edge: Edge,
+        pos: Point<f32>,
+        viewport_h: f32,
+        lifecycle: EdgeLifecycle,
+    ) -> bool {
         Edge::ALL.into_iter().any(|other| {
-            other != edge && open.get(other) && other.distance(pos, viewport_h) < RELEASE
+            if other == edge || !lifecycle.occupied.get(other) {
+                return false;
+            }
+
+            // 稳定展开仍沿用原有领地规则；正在收回的边已无“保持”意图，但在
+            // 160ms 内仍占布局，所以无论鼠标走到哪都阻挡其它边，直到占用释放。
+            !lifecycle.target_open.get(other) || other.distance(pos, viewport_h) < RELEASE
         })
     }
 }
@@ -213,9 +239,17 @@ mod tests {
 
     /// 喂一串路径点,返回最后一次移动的决策。首点只建基线(不决策)。
     fn walk(gesture: &mut EdgeGesture, open: EdgeSet, path: &[(f32, f32)]) -> EdgeDecision {
+        walk_lifecycle(gesture, EdgeLifecycle::new(open, open), path)
+    }
+
+    fn walk_lifecycle(
+        gesture: &mut EdgeGesture,
+        lifecycle: EdgeLifecycle,
+        path: &[(f32, f32)],
+    ) -> EdgeDecision {
         let mut decision = EdgeDecision::default();
         for &(x, y) in path {
-            decision = gesture.on_move(point(px(x), px(y)), px(VH), open);
+            decision = gesture.on_move(point(px(x), px(y)), px(VH), lifecycle);
         }
         decision
     }
@@ -244,7 +278,11 @@ mod tests {
     fn pushing_into_the_left_edge_expands_it() {
         let mut gesture = EdgeGesture::new();
         // 起点 20 已在触发区内(31),朝左推 10px > EXPAND_TRAVEL 8
-        let decision = walk(&mut gesture, EdgeSet::default(), &[(20., 400.), (10., 400.)]);
+        let decision = walk(
+            &mut gesture,
+            EdgeSet::default(),
+            &[(20., 400.), (10., 400.)],
+        );
         assert!(expands(decision, Edge::Left));
     }
 
@@ -252,7 +290,11 @@ mod tests {
     #[test]
     fn travel_below_the_threshold_does_not_expand() {
         let mut gesture = EdgeGesture::new();
-        let decision = walk(&mut gesture, EdgeSet::default(), &[(20., 400.), (12., 400.)]);
+        let decision = walk(
+            &mut gesture,
+            EdgeSet::default(),
+            &[(20., 400.), (12., 400.)],
+        );
         assert!(!expands(decision, Edge::Left));
     }
 
@@ -308,7 +350,10 @@ mod tests {
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, open, &[(20., VH - 30.), (8., VH - 30.)]);
         assert!(!expands(decision, Edge::Left), "底栏领地内不该唤出侧栏");
-        assert!(!collapses(decision, Edge::Bottom), "还在保持带里,底栏也不该收");
+        assert!(
+            !collapses(decision, Edge::Bottom),
+            "还在保持带里,底栏也不该收"
+        );
     }
 
     /// 同一位置若底栏没开,就该正常展开侧栏——证明上一条挡住它的是领地,
@@ -324,13 +369,52 @@ mod tests {
         assert!(expands(decision, Edge::Left));
     }
 
+    /// 收回途中目标态已 Closed,同一条边应能重新累计并反向展开；占用态不能把自己挡住。
+    #[test]
+    fn a_closing_edge_can_reverse_while_it_is_still_occupied() {
+        let lifecycle = EdgeLifecycle::new(
+            EdgeSet::default(),
+            EdgeSet {
+                left: true,
+                ..Default::default()
+            },
+        );
+        let mut gesture = EdgeGesture::new();
+        let decision = walk_lifecycle(&mut gesture, lifecycle, &[(20., 400.), (10., 400.)]);
+
+        assert!(expands(decision, Edge::Left));
+    }
+
+    /// 另一条边正在收回时,即使鼠标已经离开它的领地,占用释放前也不能唤出新边。
+    #[test]
+    fn a_closing_edge_blocks_other_edges_until_occupancy_is_released() {
+        let lifecycle = EdgeLifecycle::new(
+            EdgeSet::default(),
+            EdgeSet {
+                bottom: true,
+                ..Default::default()
+            },
+        );
+        let mut gesture = EdgeGesture::new();
+        let decision = walk_lifecycle(&mut gesture, lifecycle, &[(20., 400.), (10., 400.)]);
+
+        assert!(!expands(decision, Edge::Left));
+    }
+
     /// 踩坑 4:瞬移(鼠标离窗再入、遮罩冻结后的首个事件)是虚构的大位移,
     /// 一次就能凑满阈值造成「路过就弹栏」。超阈值的单事件不参与累计。
     #[test]
     fn teleport_jumps_do_not_accumulate() {
         let mut gesture = EdgeGesture::new();
-        let decision = walk(&mut gesture, EdgeSet::default(), &[(400., 400.), (5., 400.)]);
-        assert!(!expands(decision, Edge::Left), "395px 的单事件位移是瞬移,不该展开");
+        let decision = walk(
+            &mut gesture,
+            EdgeSet::default(),
+            &[(400., 400.), (5., 400.)],
+        );
+        assert!(
+            !expands(decision, Edge::Left),
+            "395px 的单事件位移是瞬移,不该展开"
+        );
     }
 
     /// 瞬移事件仍要按位置做收回检查——否则鼠标从栏上直接跳到远处,栏会一直挂着。
@@ -367,7 +451,11 @@ mod tests {
     #[test]
     fn top_and_bottom_edges_are_mirrored() {
         let mut gesture = EdgeGesture::new();
-        let top = walk(&mut gesture, EdgeSet::default(), &[(400., 20.), (400., 10.)]);
+        let top = walk(
+            &mut gesture,
+            EdgeSet::default(),
+            &[(400., 20.), (400., 10.)],
+        );
         assert!(expands(top, Edge::Top));
 
         let mut gesture = EdgeGesture::new();
@@ -383,7 +471,7 @@ mod tests {
     #[test]
     fn first_event_only_records_position() {
         let mut gesture = EdgeGesture::new();
-        let decision = gesture.on_move(point(px(2.), px(400.)), px(VH), EdgeSet::default());
+        let decision = gesture.on_move(point(px(2.), px(400.)), px(VH), EdgeLifecycle::default());
         assert_eq!(decision, EdgeDecision::default());
     }
 }

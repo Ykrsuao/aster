@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 86 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、开合状态机与动画 id(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 91 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -47,7 +47,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #F2F1ED)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
 - **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸)+ 底垫片。白纸(纸底 + 让输入卡对纸居中)就排在 `app.rs::render` 里,没有单独的模块——那一层曾是 `content.rs`,只做转发,已删(见「状态组件 vs 纯函数」)。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
 
-三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `RevealState` 开合状态机。
+三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `reveal` 显隐生命周期。
 
 三个垫片在 `RivusApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,由 **`Edge::ALL.map(...)` 生成**——数组位置按构造即是 `Edge::index()`,顺序不再是人工对齐的约定。`EdgeSpacer::new(edge)` **只收一个 `Edge`**,轴(`SpacerAxis::of`)与动画 key(`anim_key`)都由它派生,两者的正确性由 `edge_spacer.rs` 的测试守。原先是三行手写的 `new(axis, key)`,其中两行类型完全相同、**调换编译照过**,结果是顶边手势去驱动底边垫片,而那处构造要 `Window`、测不了。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
 
@@ -60,7 +60,9 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
 - **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。注意 `title_bar.rs` 里那个 `px(17.)` 是**文字行高**,与图标间距无关,别一起替。
-- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏 / 输入卡的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
+- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
+- **`card_icon(path, tooltip, placement)`**:图层2 输入卡上那一枚(当前只有附件图标),除**静置色浅一档**外与 `chrome_icon` 逐项相同。同一个 `theme::ICON` #666666 与底的亮度差在栏上是 137、在纯白卡上是 153,卡上的静置图标因此被读成常亮/选中态(2026-08-30 用户反馈「看起来就好像我选中他了」)。卡上那档取 `theme::TEXT_MUTED`,**与会话面板未选中行共用同一个令牌**——那条关系要编译期保证,两个等值常量会各自漂移。
+- **`IconSurface`(`Bar`/`Card`)**:「哪个表面取哪一档静置色」的唯一编码处。**是枚举而不是给 `icon_shell` 传裸 `u32`**——静置色只有两个合法值,裸 u32 能传进 `theme::BORDER` 之类而编译照过、测试照绿(同 `EdgeSpacer::new(axis, key)` 那个坑的形状)。卡底那一行有三个着色点(附件图标、模型选择器、卡底托盘)全部引它,各写一份 `TEXT_MUTED` 就是同一个决定三处编码。**悬停与 active 的加深终点不随表面变**,`icon_shell` 不把那两档交给调用方。
 - **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(当前只有底栏面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。两个入口的三档前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
 - **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
 
@@ -68,28 +70,27 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 三条垫片由根视图统一的全窗 mouse-move 驱动,四个常量:`TRIGGER 31` / `RELEASE 40` / `EXPAND_TRAVEL 8` / `TELEPORT 300`。
 
-规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、三条边开合态,输出该展开/收回哪几条边。`app.rs::handle_mouse_move` 只负责读开合态、把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——四条规则每条都有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
+规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高和 `EdgeLifecycle { target_open, occupied }`,输出该展开/收回哪几条边。两个同型 `EdgeSet` 收进具名结构,构造点没有传反语义的机会。`app.rs::handle_mouse_move` 只负责读取两种状态、把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——规则均有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
 
 三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。触发区宽度取 `chrome::BAR_SIZE`。
 
 - **展开**:在某边 31px 触发区内,**朝该边累计净移动 ≥8px** 才展开(150ms ease-out)。纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
 - **反向即清零,且不留负债**:累计 clamp 到 0。不 clamp 的话反向走得越远越难唤出栏,手感是「刚从栏上挪开一点就唤不动了」。
 - **收回**:越过距边 40px 的收回线才收,轻微移出不抖。
-- **同屏最多一条栏**:已展开栏的「领地」= 栏体 + 保持带(一直到收回线),领地内屏蔽其它栏的累计。只盖栏体的话,从底栏斜向进保持带再往左仍会凑够侧栏阈值而双开。
+- **同屏最多一条栏**:目标仍 Open 的栏以「领地」= 栏体 + 保持带(一直到收回线)屏蔽其它栏累计；目标 Closed 但仍 Occupied 的栏在 160ms 收回期间全局屏蔽其它边,而**同一条边不屏蔽自己**,可以立即反向展开。两条规则分别有测试。
 - **瞬移过滤**:单事件位移 >300px 判为虚构增量(鼠标离窗再入、弹窗遮罩冻结后的首个事件),一次就能凑满 8px 阈值造成「路过就弹栏」;瞬移事件跳过累计,但仍按位置做收回检查。
 
 ### Reveal 状态模块
 
-`reveal.rs::RevealState` 是开合状态机,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`;变化只有 2 宽,但初始态、展开尺寸常量 vs 用户可拖值、宽 vs 高都真的不同,seam 是真的)。调用方只需要选择初始态、传入展开尺寸,再把 `animation()` 拿到的东西交给 `animate()`;阶段、起点、反向续走、动画时长、缓动、id 拼装、160ms 延迟卸载和过期定时器校验全部关在模块内部,渲染侧**不再按开/合分两个分支各写一遍插值**。
+`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `status(host)` / `render(host, element)` 三项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
 
-- **渲染交接整个收在 `RevealAnimation::animate(element, key, open_size, apply)` 里**(2026-08-26)。调用方只报「算好的尺寸落到哪一维」,其余三条零强制义务由模块代做:① `epoch` 折进**动画 id**——gpui 按动画元素自身的 id 存进度,oneshot 播完即停,id 不变就永不重放(挂在内层 `div` 的 id 上无效);② 动画时长必须与 `size_now` 推算反向续走起点用的是同一个值,否则反向那一瞬起点与屏上帧对不上;③ 缓动必须是 `ease_out_quint`。**这三条以前散成 `pub epoch` / `pub ANIMATION_DURATION` / `pub size_at` 三样零件加一句只写在注释里的缓动约定,靠两个调用点自己拼对**,拼错没有编译错也没有测试红(把调用点换成别的缓动,全部测试照绿)。现在三者全私有,搞不错而不是「记得别搞错」。同 `row_icon.rs::layer_anim_id` 的思路。
-- `anim_id(key, epoch)` 单独成函数是为了**能测**——`AnimationElement` 的 id 字段私有无访问器,交出去就验不了;那条测试守的是「拼装函数对」,「`animate` 真的调了它」靠的是只有一处调用,不是测试。
+- **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。`Closing` 的 160ms 内因此是 `Closed + Occupied`,不是一个含混的「不再 open」。
+- `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。两类调用方都经 `status()` 明确选择语义。
+- `set_target` 把转移、通知与 GPUI 定时器接线收在同一处,票据与 timer 统一使用 `background_executor` 的时钟(测试虚拟时钟不会提前触发后永久卡在 Occupied)。重复目标是 no-op、不推进 `epoch`;收回签发带到期时刻的票据,只有「当前 epoch + 目标仍 Closed + 已到 160ms」的票据能释放占用。收回途中反向展开会推进 `epoch`,旧票据到点自动作废。
+- `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。
+- `RevealController` 用与 GPUI 渲染相同的缓动式(`1-(1-t)^5`)采样当前画面,中途反向从当前尺寸续走；插值只有 `lerp_size` 一处。`anim_id(key, epoch)` 同时隔离实例与转场,避免三条边串台或 oneshot 不重放。
+- 测试经一个 `RevealHost` 假 adapter 和显式 `Instant` 覆盖目标/占用矩阵、159/160ms 边界、正常释放、`close → open → close` 过期票据、反向续走与重复目标；150/160ms 字面契约、GPUI 缓动一致性和动画身份保留内部契约测试。
 - **仓库里还有两处自己手拼动画 id**,它们各是独立动画、不走 reveal 的交接:模式切换器滑块(`sidebar_panel.rs`,200ms,`mode_epoch`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
-- `RevealState` 内部用与渲染动画**同一个缓动式**(`1-(1-t)^5`)推算屏上实际尺寸,中途反向时从当前尺寸续走,不从端点重放闪跳。插值只有 `lerp_size` 一处实现,渲染与反向续走的估算共用。
-- 每次开合 `epoch` 自增,所以开与合可以共用同一个 id 前缀。**已展开时 `expand` 必须不推进 epoch**——边缘手势在触发区里每个 mouse-move 都调一次,推进就等于每帧重放展开动画。
-- `finish_collapse(epoch)` 把 epoch 当作定时器的防串台票据:不匹配说明期间又切过状态,本次作废。`HIDE_DELAY(160) > ANIMATION_DURATION(150)`,否则视图在最后一帧前被摘掉、收回看着像被截断。
-- **收回 + 延迟卸载走 `collapse_and_unmount`**(`reveal.rs`,配 `HasReveal` trait):`EdgeSpacer` 与 `SidebarPanel` 共用同一条路径,不各自抄 spawn 定时器。
-- 已知未收口:`is_open()` 在 `Closing` 阶段立刻返回 false,而视图还要在屏上停满 160ms。`app.rs:87` 喂给手势的是这个「已提交」态,所以每次收回后的 160ms 里「同屏最多一条栏」管的不是屏上状态。接口没说它要哪一个。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 
@@ -133,6 +134,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。核心是**四级暖调明度阶梯**:输入卡 `FFFFFF` > 主区纸 `FDFDFC` > 会话面板 `F9F8F5` > 栏 `F2F1ED`,按绿通道记 255 > 253 > 248 > 241,**台阶 2 / 5 / 7**(越往暗档拉得越开)。加新表面时插进这个阶梯,别引入冷调白(判据:R≥B,纯白顶档取等号)。
 - **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改 `PANEL_SIDE_BG` 时这几档要一起重算。**这些关系原先只有注释守着,2026-08-26 起由 `theme.rs` 末尾的测试守**(阶梯的序/台阶/暖调、三档 Δ、悬停暖 vs 选中冷的色温分工),漏改会红,不必靠肉眼记。
+- **图标前景三档**:栏上静置 `ICON`(#666666 中性灰)/ 卡上静置 `TEXT_MUTED`(#667085 蓝灰,与会话面板未选中行**共用令牌**)/ 加深终点 `ICON_STRONG`(两档静置色共用一个终点)。取哪一档由 `chrome::IconSurface` 一处决定。**2026-08-30 起三条关系也由测试守**:卡上那档必须比栏上浅(否则 `IconSurface` 两个变体白分)、两档都必须比加深终点浅(否则「悬停加深」变成悬停变浅)、`TEXT_MUTED` 必须留在蓝灰族而 `ICON` 必须是中性灰(R=B,色温分工的前提)。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
 - **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。
@@ -150,7 +152,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **长直边仍发虚的图形,终极解法是按 13px 网格手绘钉像素**:viewBox `0 0 13 13`、描边宽 1、直边的描边中心取 .5 坐标(见 `message-square.svg`、`window-*.svg`)。
 - **图标网格自带光学补偿,别去「对齐」它**:Lucide 的 24 网格里方形占 18 单位、圆形占 20、横矩形宽 20——等外框下正方形比圆形视觉重约 27%,方形本就该更小。看到方形比同排圆形小一圈那是设计意图,**放大它会显大**。分量不齐时改**描边**:线宽按图形比例补(方形 `1.5 × 20/18 = 1.67`),网格不动。
 - **判断粗细别靠肉眼**:选中/未选中行的前景背景色都不同。按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和得等效线宽再比。
-- **整数像素**:31px 是奇数,里面居中的盒子边长也取奇数(13、11)才落整数偏移。文字同理——11px 字要钉 17px 整数行高,默认 φ×11≈17.8 的行盒居中就落半像素。中文字形在几何居中后偏上,常配 1px 下压(`top(px(1.))`)才与文字视觉同线;拉丁字母行盒本就居中,不加补偿。
+- **整数像素**:31px 是奇数,里面居中的盒子边长也取奇数(13、11)才落整数偏移。文字同理——11px 字要钉 17px 整数行高,默认 φ×11≈17.8 的行盒居中就落半像素。中文字形在几何居中后偏上,常配 1px 下压(`top(px(1.))`)才与文字视觉同线;拉丁字母**行盒**本就居中,文字不加补偿。
+- **图标与文字并排时对齐 x-height 中心,不是盒子中心**:`items_center` 对齐的是两个盒子的中心,而文字行盒底部要给降部(g/y/p)留空间,一串没有降部字母的文字(如「Selecta Model」)墨迹底就是基线,行盒中心因此高于视觉重心。**对齐目标取 x-height 中心而不是 cap 中心**——大小写混排里小写那条带主导视觉重心;实测两者可差 1.25px,只按 cap 中心补的话屏上仍偏高(2026-08-30 用户报「没变化」)。x-height 中心与墨量加权重心应当吻合,互为验算。这与上一条不冲突:上一条说的是**文字相对图标盒**,这条是**图标相对文字重心**。同类补偿另见 `title_bar.rs` 窗控钮的 `mt(px(1.))`。
 
 ## 仓库现状与约定
 
@@ -174,4 +177,3 @@ issue 跟在 GitHub Issues(`Ykrsuao/Rivus`),经 `gh` CLI 操作;外部 PR **不*
 ### Domain docs
 
 单上下文布局:根 `CONTEXT.md` + `docs/adr/`。见 `docs/agents/domain.md`。
-

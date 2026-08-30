@@ -3,7 +3,7 @@ use gpui_component::{h_flex, v_flex};
 
 use crate::ai_input::AiInput;
 use crate::chrome::{BAR_SIZE, ICON_INSET};
-use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeSet};
+use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
@@ -35,7 +35,7 @@ impl RivusApp {
         // `all_is_ordered_by_index`)。轴与动画 key 也由 `Edge` 派生,构造点没有
         // 写错的机会;原先这里是三行手写的 `EdgeSpacer::new(axis, key)`,其中两行
         // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
-        let spacers = Edge::ALL.map(|edge| cx.new(|_| EdgeSpacer::new(edge)));
+        let spacers = Edge::ALL.map(|edge| cx.new(|cx| EdgeSpacer::new(edge, cx)));
         Self {
             spacers,
             sidebar_panel: cx.new(|cx| SidebarPanel::new(cx)),
@@ -53,15 +53,24 @@ impl RivusApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spacer_open = |edge: Edge| self.spacers[edge.index()].read(cx).is_expanded();
-        let open = EdgeSet {
-            left: spacer_open(Edge::Left),
-            top: spacer_open(Edge::Top),
-            bottom: spacer_open(Edge::Bottom),
+        let spacer_target_open = |edge: Edge| self.spacers[edge.index()].read(cx).is_target_open();
+        let target_open = EdgeSet {
+            left: spacer_target_open(Edge::Left),
+            top: spacer_target_open(Edge::Top),
+            bottom: spacer_target_open(Edge::Bottom),
         };
-        let decision = self
-            .gesture
-            .on_move(ev.position, window.viewport_size().height, open);
+        // Closing 的 160ms 内仍占布局；其它边的排他必须读占用态。
+        let spacer_occupied = |edge: Edge| self.spacers[edge.index()].read(cx).is_occupied();
+        let occupied = EdgeSet {
+            left: spacer_occupied(Edge::Left),
+            top: spacer_occupied(Edge::Top),
+            bottom: spacer_occupied(Edge::Bottom),
+        };
+        let decision = self.gesture.on_move(
+            ev.position,
+            window.viewport_size().height,
+            EdgeLifecycle::new(target_open, occupied),
+        );
         for edge in Edge::ALL {
             let spacer = &self.spacers[edge.index()];
             // 穷尽 match:一条边一次只可能做一件事,互斥由 EdgeAction 的类型保证。
@@ -78,8 +87,8 @@ impl RivusApp {
 
 impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 会话列表面板是否展开(供底栏 panel-left 图标点亮 active)
-        let panel_open = self.sidebar_panel.read(cx).is_open();
+        // 按钮反映目标态：点击收回后立即熄灭，不等待 160ms 占用释放。
+        let panel_target_open = self.sidebar_panel.read(cx).is_target_open();
         div()
             .size_full()
             .relative()
@@ -136,7 +145,7 @@ impl Render for RivusApp {
                             .left_0()
                             .right_0()
                             .h(px(BAR_SIZE))
-                            .child(status_bar(&self.sidebar_panel, panel_open)),
+                            .child(status_bar(&self.sidebar_panel, panel_target_open)),
                     ),
             )
             // 图层2:纸(白色主区,输入卡在其中对纸居中、随纸走)与三块透明

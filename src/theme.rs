@@ -36,9 +36,20 @@ pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
 /// 发送钮上的箭头:墨底上的反白前景。
 pub const SEND_FG: u32 = 0xFFFFFF;
+/// 图层1 三条栏的图标静置灰(顶条自设色,左柱与底栏经 `chrome::chrome_icon`)。
+/// 中性灰,不属下面那族蓝灰;图层2 卡上那一档走 `TEXT_MUTED`,分工见 `chrome::IconSurface`。
 pub const ICON: u32 = 0x666666;
+/// 悬停 / active 的加深终点。chrome 图标、卡上图标、面板选中行共用一个终点。
 pub const ICON_STRONG: u32 = 0x344054;
-/// 菜单栏未选中项文字(与 ICON_STRONG 同族 gray-500)。
+/// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。四处共用**同一个令牌**:
+/// 会话面板未选中行的图标与文字、面板分组标题、输入卡卡底那一行(附件图标 +
+/// 模型选择器)与卡底托盘的静置色。
+///
+/// 卡上不用 `ICON` 的理由:#666666 与底的**亮度差**在栏的 #F2F1ED 上是 137、在纯白卡上
+/// 是 153(不是 WCAG 对比度比值,那两个值约 2.6:1 与 5.7:1),静置态因此会被读成
+/// 常亮/选中态(2026-08-30 用户反馈)。要「卡上 = 面板未选中行」这条关系由编译期保证,
+/// 所以是共用令牌而不是两个等值常量——同下面 TEXT_PLACEHOLDER「语义一致就该同色」
+/// 那条纪律。哪个表面取哪一档收在 `chrome::IconSurface` 一处,详见 `chrome::card_icon`。
 pub const TEXT_MUTED: u32 = 0x667085;
 /// 「此处暂无内容」的提示字:输入卡占位符与列表空态共用一档
 /// (gray-400 #98A2B3 与 gray-300 #D0D5DD 之间)。语义一致就该同色——
@@ -190,6 +201,53 @@ mod tests {
                 b(hex) - r(hex),
             );
         }
+    }
+
+    #[test]
+    fn the_card_idle_grey_is_lighter_than_the_bar_idle_grey() {
+        // 「卡上静置图标比栏上浅一档」是 chrome::IconSurface 两个变体存在的前提
+        // (2026-08-30:同一个 ICON 在纯白卡上与底的亮度差 153、在栏上只有 137,
+        // 卡上因此显重、被读成选中态)。谁传哪一档由类型守,但**哪一档更浅**得靠这条——
+        // 把 TEXT_MUTED 调得比 ICON 深,两个变体就白分了,而编译器不会响。
+        assert!(
+            g(TEXT_MUTED) > g(ICON),
+            "卡上那档(TEXT_MUTED G={})必须比栏上那档(ICON G={})浅,否则 IconSurface 的两个变体失去意义",
+            g(TEXT_MUTED),
+            g(ICON),
+        );
+    }
+
+    #[test]
+    fn both_idle_greys_darken_toward_the_same_endpoint() {
+        // 悬停 / active 的加深终点只有一个,两档静置色都必须比它浅——否则「悬停加深」
+        // 在某个表面上会变成「悬停变浅」。三个入口共用 ICON_STRONG 这一点由
+        // chrome::icon_shell 不把该档交给调用方来保证,这里守的是方向。
+        for (name, idle) in [("栏上 ICON", ICON), ("卡上 TEXT_MUTED", TEXT_MUTED)] {
+            assert!(
+                g(idle) > g(ICON_STRONG),
+                "{name}(G={})必须比加深终点 ICON_STRONG(G={})浅,否则悬停会变浅",
+                g(idle),
+                g(ICON_STRONG),
+            );
+        }
+    }
+
+    #[test]
+    fn the_card_idle_grey_shares_the_panel_row_hue_family() {
+        // 「卡上静置图标 = 面板未选中行图标」这条关系由**共用同一个令牌**保证,
+        // 所以没什么可断言的;这里守的是它确实属于蓝灰族(B>R),不是中性灰——
+        // 有人把它调回 #666666 那样的中性灰,与面板那族的色温分工就没了,
+        // 而「共用令牌」这条性质还在,不会有别的东西响。
+        assert!(
+            b(TEXT_MUTED) - r(TEXT_MUTED) >= 6,
+            "TEXT_MUTED 褪成中性灰了:B-R={},与 ICON_STRONG 的蓝灰族对不上",
+            b(TEXT_MUTED) - r(TEXT_MUTED),
+        );
+        assert_eq!(
+            r(ICON),
+            b(ICON),
+            "ICON 是刻意的中性灰(R=B),改成带色温的话它与 TEXT_MUTED 的分工要重新想",
+        );
     }
 
     #[test]

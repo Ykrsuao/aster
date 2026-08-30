@@ -5,13 +5,14 @@ use gpui_component::{h_flex, v_flex, Icon};
 
 use crate::assets::icons;
 use crate::resize_drag::ResizeDrag;
-use crate::reveal::{collapse_and_unmount, HasReveal, RevealState};
+use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
 /// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围见
 /// `resize_drag::{MIN_W, MAX_W}`。
 const PANEL_W: f32 = 280.;
+const REVEAL_KEY: &str = "sidepanel-reveal";
 /// 右缘拖拽柄热区宽度(透明,只改光标、不画线——面板与纸靠色差分界)。
 const HANDLE_W: f32 = 8.;
 
@@ -168,7 +169,7 @@ fn entry_after_mode_change(selected: Option<PanelEntry>, mode: Mode) -> Option<P
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
 /// 内容:顶部模式切换器(Cowork/Code)+ 空列表区(暂无后端,不放假数据)。
 pub struct SidebarPanel {
-    reveal: RevealState,
+    reveal: RevealController,
     /// 展开宽度 + 右缘拖拽的锚点。收回后再展开保持用户拖出的值。
     /// 规则(首个事件只记锚、clamp 不棘轮)在 [`ResizeDrag`] 里,连带测试。
     resize: ResizeDrag,
@@ -186,16 +187,24 @@ pub struct SidebarPanel {
     row_motion: [RowMotion; PanelEntry::COUNT],
 }
 
-impl HasReveal for SidebarPanel {
-    fn reveal(&mut self) -> &mut RevealState {
+impl RevealHost for SidebarPanel {
+    fn reveal_controller(&self) -> &RevealController {
+        &self.reveal
+    }
+
+    fn reveal_controller_mut(&mut self) -> &mut RevealController {
         &mut self.reveal
+    }
+
+    fn reveal_spec(&self) -> RevealSpec {
+        RevealSpec::new(REVEAL_KEY, self.resize.width(), RevealDimension::Width)
     }
 }
 
 impl SidebarPanel {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            reveal: RevealState::open(),
+            reveal: RevealController::new(TargetState::Open, cx),
             resize: ResizeDrag::new(PANEL_W),
             mode: Mode::Cowork,
             selected_entry: Some(PanelEntry::NewTask),
@@ -205,33 +214,29 @@ impl SidebarPanel {
         }
     }
 
-    /// 是否处于展开态(供底栏图标点亮 active 用)。
-    pub fn is_open(&self) -> bool {
-        self.reveal.is_open()
+    /// 底栏按钮反映用户意图，所以收回指令接受后立即熄灭，不等动画卸载。
+    pub fn is_target_open(&self) -> bool {
+        reveal::status(self).target() == TargetState::Open
     }
 
     /// 点击开关:开则收、收则开(从当前屏上尺寸续走,不闪跳)。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.is_open() {
-            self.collapse(cx);
-        } else {
-            self.expand(cx);
+        match reveal::status(self).target() {
+            TargetState::Open => self.collapse(cx),
+            TargetState::Closed => self.expand(cx),
         }
     }
 
     fn expand(&mut self, cx: &mut Context<Self>) {
-        if self.reveal.expand(self.resize.width()) {
+        if reveal::set_target(self, TargetState::Open, cx) {
             // 外层 reveal 的 epoch 变了,滑块动画状态随祖先 id 重置、会重放一遍:
             // 把起点对齐到当前模式的位置,from==to 动画自然静止,重开面板不闪滑
             self.slider_from = self.mode.slider_pos();
-            cx.notify();
         }
     }
 
     fn collapse(&mut self, cx: &mut Context<Self>) {
-        // 收回 + 延迟卸载与三条边垫片同一条路径(见 reveal::collapse_and_unmount)
-        let open_w = self.resize.width();
-        collapse_and_unmount(self, open_w, cx);
+        reveal::set_target(self, TargetState::Closed, cx);
     }
 
     /// 切换模式:滑块从旧位续走,并把在新模式里不存在的选中态收回「新建」行
@@ -458,13 +463,11 @@ fn panel_entry_row(
     })
     // 图标 13px 与左柱同规格;下移 1px 光学补正——与输入卡项目托盘同款:
     // 图标盒/文字行盒各自几何居中后中文字形偏上,压 1px 才与文字视觉同线
-    .child(
-        div()
-            .relative()
-            .top(px(1.))
-            .flex_none()
-            .child(row_icon(entry.key(), icon, v.row_motion[entry.idx()])),
-    )
+    .child(div().relative().top(px(1.)).flex_none().child(row_icon(
+        entry.key(),
+        icon,
+        v.row_motion[entry.idx()],
+    )))
     .child(div().text_size(px(13.)).child(entry.label(v.mode)))
 }
 
@@ -557,58 +560,45 @@ fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
 
 impl Render for SidebarPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(animation) = self.reveal.animation() else {
-            // 隐藏态:完全不渲染
-            return div().into_any_element();
-        };
-        // 右缘拖拽柄:on_drag 记起点(渲染 Empty 无拖影),on_drag_move 全局跟手
-        // (GPUI drag session 内 mouse move 走 capture 广播,鼠标拖出柄外不丢)。
         let entity = cx.entity();
-        let make_handle = || {
-            let p1 = entity.clone();
-            let p2 = entity.clone();
-            div()
-                .id("sidepanel-resize-handle")
-                .absolute()
-                .right_0()
-                .top_0()
-                .h_full()
-                .w(px(HANDLE_W))
-                .cursor_col_resize()
-                .occlude()
-                .on_drag(PanelResizeDrag, move |_v, _offset, _window, cx| {
-                    // 新一轮拖拽:清锚。为什么锚点只能由首个 drag_move 自己记、
-                    // 以及为什么不在拖拽结束时清,见 ResizeDrag::begin / move_to。
-                    p1.update(cx, |p, _| p.resize.begin());
-                    cx.new(|_| PanelResizeDrag)
-                })
-                .on_drag_move::<PanelResizeDrag>(move |e, _window, cx| {
-                    p2.update(cx, |p, cx| {
-                        if p.resize.move_to(f32::from(e.event.position.x)) {
-                            cx.notify();
-                        }
-                    })
-                })
-        };
-        // 外层裁切包装:做宽度动画把面板露出/盖回;内容固定 self.width 宽不缩放。
-        let open_w = self.resize.width();
-        let view = self.view();
-        // child 需在 animate 之前挂上(AnimationElement 不再暴露 .child)。
-        // 开合共用一条插值(见 RevealAnimation::size_at):中途反向时从当前宽度
-        // 续走,不从端点重放闪跳。id 拼装、时长与缓动都在 animate 里。
-        animation
-            .animate(
+        reveal::render(self, |panel| {
+            // 右缘拖拽柄:on_drag 记起点(渲染 Empty 无拖影),on_drag_move 全局跟手
+            // (GPUI drag session 内 mouse move 走 capture 广播,鼠标拖出柄外不丢)。
+            let make_handle = || {
+                let p1 = entity.clone();
+                let p2 = entity.clone();
                 div()
+                    .id("sidepanel-resize-handle")
+                    .absolute()
+                    .right_0()
+                    .top_0()
                     .h_full()
-                    .flex_none()
-                    .overflow_hidden()
-                    .child(panel_body(view, &entity))
-                    .child(make_handle()),
-                "sidepanel-reveal",
-                open_w,
-                |wrap, width| wrap.w(width),
-            )
-            .into_any_element()
+                    .w(px(HANDLE_W))
+                    .cursor_col_resize()
+                    .occlude()
+                    .on_drag(PanelResizeDrag, move |_v, _offset, _window, cx| {
+                        // 新一轮拖拽:清锚。为什么锚点只能由首个 drag_move 自己记、
+                        // 以及为什么不在拖拽结束时清,见 ResizeDrag::begin / move_to。
+                        p1.update(cx, |p, _| p.resize.begin());
+                        cx.new(|_| PanelResizeDrag)
+                    })
+                    .on_drag_move::<PanelResizeDrag>(move |e, _window, cx| {
+                        p2.update(cx, |p, cx| {
+                            if p.resize.move_to(f32::from(e.event.position.x)) {
+                                cx.notify();
+                            }
+                        })
+                    })
+            };
+
+            // 外层裁切包装只描述内容；实时宽度、动画身份与缓动由 RevealSpec 接管。
+            div()
+                .h_full()
+                .flex_none()
+                .overflow_hidden()
+                .child(panel_body(panel.view(), &entity))
+                .child(make_handle())
+        })
     }
 }
 

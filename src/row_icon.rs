@@ -117,7 +117,7 @@ impl RowMotion {
     }
 
     /// 熄灯。`epoch` 是起播时拿到的票据:不匹配说明期间又起过新一轮,本次作废
-    /// (与 `reveal::RevealState::finish_collapse` 同式)。返回是否真的熄了,
+    /// (与 `reveal` 的过期释放票据同式)。返回是否真的熄了,
     /// 调用方据此决定要不要重绘。
     pub fn finish(&mut self, epoch: usize) -> bool {
         if !self.playing || self.epoch != epoch {
