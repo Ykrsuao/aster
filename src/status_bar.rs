@@ -45,7 +45,12 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     } else {
                         icons::PANEL_LEFT
                     },
-                    "切换面板",
+                    // 提示说的是「这一下点下去会发生什么」,不是控件叫什么名字——
+                    // 图标已经用填实/空心表达了当前状态,提示再复述一遍状态是浪费。
+                    // 跟着**目标态**翻转(与图标、active 基色同源),点完立刻改口;
+                    // 悬停中点击时 vendor 的托管浮层会在 mouse-down 先收起,
+                    // 不会留下一句已经过期的旧文案。
+                    if panel_open { "关闭面板" } else { "展开面板" },
                     Placement::Top,
                     panel_open,
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
@@ -55,7 +60,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                 .child(divider())
                 .child(chrome_icon(icons::SEARCH, "搜索", Placement::Top)),
         )
-        // 右组:终端 bug | git 文件树 | 树视图
+        // 右组:终端 调试 | Git 会话树 | 文件树
         .child(
             h_flex()
                 .items_center()
@@ -64,10 +69,10 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                 .child(slot())
                 .child(chrome_icon(icons::BUG, "调试", Placement::Top))
                 .child(divider())
-                .child(chrome_icon(icons::GIT_BRANCH, "Git 分支", Placement::Top))
+                .child(chrome_icon(icons::GIT_BRANCH, "Git", Placement::Top))
                 .child(slot())
-                .child(chrome_icon(icons::LIST_TREE, "文件树", Placement::Top))
+                .child(chrome_icon(icons::LIST_TREE, "会话树", Placement::Top))
                 .child(divider())
-                .child(chrome_icon(icons::FOLDER_TREE, "树视图", Placement::Top)),
+                .child(chrome_icon(icons::FOLDER_TREE, "文件树", Placement::Top)),
         )
 }
