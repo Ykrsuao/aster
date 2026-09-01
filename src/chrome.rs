@@ -85,6 +85,42 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
     }
 }
 
+/// 图标的强调档:决定静置与悬停两个前景色。
+///
+/// **是枚举而不是给 [`icon_shell`] 再叠一个 bool**:两个 bool(active / current)
+/// 类型相同、调换编译照过,而它们取的是两档不同的深色;同 [`IconSurface`] 那个坑的形状。
+/// 三个变体的取色也只在这里编码一次。
+#[derive(Clone, Copy)]
+enum IconEmphasis {
+    /// 普通可点图标:静置取表面那一档,悬停加深。
+    Idle,
+    /// 开关处于打开态([`chrome_toggle`])。
+    Active,
+    /// 左柱导航的当前所在页([`chrome_nav`])。
+    Current,
+}
+
+impl IconEmphasis {
+    /// 静置(未悬停)时的前景色。
+    fn base(self, surface: IconSurface) -> u32 {
+        match self {
+            Self::Idle => surface.idle(),
+            Self::Active => theme::ICON_STRONG,
+            Self::Current => theme::ICON_CURRENT,
+        }
+    }
+
+    /// 悬停时的前景色。**只加深、不回浅**——`ICON_CURRENT` 比加深终点还深,
+    /// 一律 hover 到 `ICON_STRONG` 的话,悬停当前页那枚会变浅,读成「离开了这一页」。
+    /// 「不回浅」这条由 `theme.rs` 的令牌关系与本模块的测试一起守。
+    fn hovered(self) -> u32 {
+        match self {
+            Self::Idle | Self::Active => theme::ICON_STRONG,
+            Self::Current => theme::ICON_CURRENT,
+        }
+    }
+}
+
 /// 图标所在的表面,决定静置色那一档——**只决定静置色**;悬停与 active 的加深终点
 /// 三个入口共用一个,不随表面变(见 [`icon_shell`])。
 ///
@@ -129,7 +165,40 @@ pub fn chrome_icon(
     tooltip: &'static str,
     placement: Placement,
 ) -> impl IntoElement {
-    icon_shell(path, path, tooltip, placement, IconSurface::Bar, false)
+    icon_shell(
+        path,
+        path,
+        tooltip,
+        placement,
+        IconSurface::Bar,
+        IconEmphasis::Idle,
+    )
+}
+
+/// 左柱导航图标:除多一个「当前所在页」的常亮态外与 [`chrome_icon`] 逐项相同。
+///
+/// **当前页取 `theme::ICON_CURRENT`,比 [`chrome_toggle`] 的 active 更深一档**——
+/// 两者都是「这一枚现在生效中」,但开关还有第二条通道(填实/空心换枚),颜色只是
+/// 帮腔;导航图标没有填实变体,颜色是唯一的通道,得自己走满一档。取哪一档由
+/// [`IconEmphasis`] 一处给出,调用方选不了。
+///
+/// chrome 上禁止底色与描边,所以当前页只能用**前景亮度**这一档表达。会话面板的
+/// 入口行反过来:底色标当前页、图标不变(见 `sidebar_panel.rs` 的反馈规格)——那条
+/// 规格的前提是行上有底色可用,左柱没有。两处不是同一条规矩的两种写法。
+///
+/// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转(变的只有颜色)。
+pub fn chrome_nav(
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    current: bool,
+) -> impl IntoElement {
+    let emphasis = if current {
+        IconEmphasis::Current
+    } else {
+        IconEmphasis::Idle
+    };
+    icon_shell(path, path, tooltip, placement, IconSurface::Bar, emphasis)
 }
 
 /// 输入卡上的可点图标:除静置色外与 [`chrome_icon`] 逐项相同。
@@ -148,7 +217,14 @@ pub fn card_icon(
     tooltip: &'static str,
     placement: Placement,
 ) -> impl IntoElement {
-    icon_shell(path, path, tooltip, placement, IconSurface::Card, false)
+    icon_shell(
+        path,
+        path,
+        tooltip,
+        placement,
+        IconSurface::Card,
+        IconEmphasis::Idle,
+    )
 }
 
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
@@ -169,7 +245,12 @@ pub fn chrome_toggle(
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    icon_shell(id, path, tooltip, placement, IconSurface::Bar, active)
+    let emphasis = if active {
+        IconEmphasis::Active
+    } else {
+        IconEmphasis::Idle
+    };
+    icon_shell(id, path, tooltip, placement, IconSurface::Bar, emphasis)
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
@@ -186,17 +267,13 @@ fn icon_shell(
     tooltip: &'static str,
     placement: Placement,
     surface: IconSurface,
-    active: bool,
+    emphasis: IconEmphasis,
 ) -> Stateful<Div> {
     div()
         .id(id)
         .cursor_pointer()
-        .text_color(rgb(if active {
-            theme::ICON_STRONG
-        } else {
-            surface.idle()
-        }))
-        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
+        .text_color(rgb(emphasis.base(surface)))
+        .hover(|s| s.text_color(rgb(emphasis.hovered())))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(Icon::empty().path(path).size(px(ICON_SIZE)))
 }
@@ -205,7 +282,33 @@ fn icon_shell(
 mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
-    use super::{BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE};
+    use super::{
+        IconEmphasis, IconSurface, BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET,
+        ICON_SIZE,
+    };
+
+    /// 悬停只许加深,不许回浅。`ICON_CURRENT` 比加深终点 `ICON_STRONG` 还深,
+    /// 若 hover 档一律给 `ICON_STRONG`,悬停「当前所在页」那枚会变浅,读成
+    /// 「离开了这一页」。这条守的是 [`IconEmphasis`] 两个取色档之间的方向;
+    /// 令牌本身谁深谁浅由 `theme.rs` 末尾那几条守。
+    #[test]
+    fn hovering_never_lightens_an_icon() {
+        let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
+        for surface in [IconSurface::Bar, IconSurface::Card] {
+            for emphasis in [
+                IconEmphasis::Idle,
+                IconEmphasis::Active,
+                IconEmphasis::Current,
+            ] {
+                assert!(
+                    g(emphasis.hovered()) <= g(emphasis.base(surface)),
+                    "悬停变浅了:静置 G={} → 悬停 G={}",
+                    g(emphasis.base(surface)),
+                    g(emphasis.hovered()),
+                );
+            }
+        }
+    }
 
     /// 栏里居中的图标盒必须落在整像素上,否则整枚图标坐在半像素、边缘发虚
     /// (CLAUDE.md 视觉准则:31 是奇数,里面居中的盒子边长也取奇数)。

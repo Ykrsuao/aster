@@ -41,6 +41,17 @@ pub const SEND_FG: u32 = 0xFFFFFF;
 pub const ICON: u32 = 0x666666;
 /// 悬停 / active 的加深终点。chrome 图标、卡上图标、面板选中行共用一个终点。
 pub const ICON_STRONG: u32 = 0x344054;
+/// 左柱「当前所在页」那一档(gray-900,与 ICON_STRONG 同族再深两级)。
+///
+/// **比加深终点 `ICON_STRONG` 还深**,所以它压在悬停之上:悬停当前页不会把它拉浅
+/// (那会被读成「离开了这一页」),这条由 `chrome::IconEmphasis` 的 hover 档与
+/// 本文件末尾的测试一起守。
+///
+/// **刻意不与底栏开关的 active 共用 `ICON_STRONG`**,虽然两者都是「这一枚现在生效中」:
+/// 开关还有第二条通道(panel-left ↔ panel-left-filled 换枚),颜色只是帮腔;左柱导航
+/// 图标没有填实变体,颜色是唯一的通道,得自己走满一档(2026-08-31 用户反馈「能不能再
+/// 明显一点」)。给开关也换上这一档的话,那边就成了两条通道各喊一遍。
+pub const ICON_CURRENT: u32 = 0x101828;
 /// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。四处共用**同一个令牌**:
 /// 会话面板未选中行的图标与文字、面板分组标题、输入卡卡底那一行(附件图标 +
 /// 模型选择器)与卡底托盘的静置色。
@@ -230,6 +241,26 @@ mod tests {
                 g(ICON_STRONG),
             );
         }
+    }
+
+    #[test]
+    fn the_current_page_tint_outranks_the_hover_endpoint() {
+        // 「当前所在页」必须比悬停加深终点还深。反过来的话,悬停任意一枚导航图标
+        // 都会比当前页那枚更重,当前页的信号被光标随手盖掉;而 chrome::IconEmphasis
+        // 的 hover 档也会把当前页拉浅,读成「离开了这一页」。
+        assert!(
+            g(ICON_CURRENT) < g(ICON_STRONG),
+            "当前页那档(ICON_CURRENT G={})必须比加深终点(ICON_STRONG G={})深",
+            g(ICON_CURRENT),
+            g(ICON_STRONG),
+        );
+        // 与 ICON_STRONG / TEXT_MUTED 同属蓝灰族:三档是同一条阶梯上的三级,
+        // 换成中性灰或带别的色温就不再是「同一件事的不同强度」了。
+        assert!(
+            b(ICON_CURRENT) - r(ICON_CURRENT) >= 6,
+            "ICON_CURRENT 褪成中性灰了:B-R={},与 ICON_STRONG 的蓝灰族对不上",
+            b(ICON_CURRENT) - r(ICON_CURRENT),
+        );
     }
 
     #[test]
