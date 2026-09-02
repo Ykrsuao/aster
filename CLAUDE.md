@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 4400 行、17 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、左柱三页切换(会话 / 工作台 / 知识库,后两页尚无内容)、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 5100 行、18 个源文件。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 91 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、派生尺寸关系(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 98 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -45,7 +45,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 根视图 `app.rs::RivusApp` 渲染两张平面:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #F2F1ED)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
-- **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸)+ 底垫片。白纸(纸底 + 让输入卡对纸居中)就排在 `app.rs::render` 里,没有单独的模块——那一层曾是 `content.rs`,只做转发,已删(见「状态组件 vs 纯函数」)。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
+- **图层2 纸**:`v_flex` 竖切——顶垫片 + 中段 `h_flex`(左垫片 + 会话面板 `SidebarPanel` + 白纸)+ 底垫片。白纸(纸底 + 让内容对纸居中)就排在 `app.rs::render` 里,没有单独的模块——那一层曾是 `content.rs`,只做转发,已删(见「状态组件 vs 纯函数」)。**纸上放什么按当前页取**(见「页面路由」):会话页是输入卡,另两页当前为空。三块垫片是同一个 `edge_spacer.rs::EdgeSpacer` 的三个实例,只有轴(`SpacerAxis::Width`/`Height`)与动画 key 不同。
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把纸的边推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板不是垫片**(它有底色有内容),只是同样复用 `reveal` 显隐生命周期。
 
@@ -60,10 +60,12 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
 - **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。注意 `title_bar.rs` 里那个 `px(17.)` 是**文字行高**,与图标间距无关,别一起替。
-- **`chrome_icon(path, tooltip, placement)`**:左柱 / 底栏的可点图标唯一实现(静置灰、悬停加深、手型、同族浮层提示),用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
+- **`chrome_icon(path, tooltip, placement)`**:底栏那些不可切换的可点图标(左柱三枚走 `chrome_nav`),静置灰、悬停加深、手型、同族浮层提示,用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
 - **`card_icon(path, tooltip, placement)`**:图层2 输入卡上那一枚(当前只有附件图标),除**静置色浅一档**外与 `chrome_icon` 逐项相同。同一个 `theme::ICON` #666666 与底的亮度差在栏上是 137、在纯白卡上是 153,卡上的静置图标因此被读成常亮/选中态(2026-08-30 用户反馈「看起来就好像我选中他了」)。卡上那档取 `theme::TEXT_MUTED`,**与会话面板未选中行共用同一个令牌**——那条关系要编译期保证,两个等值常量会各自漂移。
 - **`IconSurface`(`Bar`/`Card`)**:「哪个表面取哪一档静置色」的唯一编码处。**是枚举而不是给 `icon_shell` 传裸 `u32`**——静置色只有两个合法值,裸 u32 能传进 `theme::BORDER` 之类而编译照过、测试照绿(同 `EdgeSpacer::new(axis, key)` 那个坑的形状)。卡底那一行有三个着色点(附件图标、模型选择器、卡底托盘)全部引它,各写一份 `TEXT_MUTED` 就是同一个决定三处编码。**悬停与 active 的加深终点不随表面变**,`icon_shell` 不把那两档交给调用方。
-- **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(当前只有底栏面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。两个入口的三档前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
+- **`chrome_nav(path, tooltip, placement, current, on_click)`**:左柱导航那三枚(点击换页 + 当前页常亮)。当前页取 `theme::ICON_CURRENT`,**比开关的 active 终点 `ICON_STRONG` 更深一档**——两者都是「这一枚现在生效中」,但开关还有第二条通道(填实/空心换枚),颜色只是帮腔;导航图标没有填实变体,颜色是唯一的通道,得自己走满一档。**与 `chrome_toggle` 刻意保持两个入口**,虽然形状已经一样:两个 bool 语义不同(面板开着 / 人在这一页)、取的深色也是两档,合成一个入口就得靠调用方传对 `IconEmphasis`,而两个变体调换编译照过。
+- **`IconEmphasis`(`Idle`/`Active`/`Current`)**:「哪一档强调取哪两个前景色」的唯一编码处,同 `IconSurface` 那条理由——不给 `icon_shell` 再叠两个 bool(类型相同、调换编译照过)。它同时编码了「**悬停只加深、不回浅**」:`ICON_CURRENT` 比加深终点还深,一律 hover 到 `ICON_STRONG` 会让当前页那枚变浅、读成「离开了这一页」。方向由 `chrome.rs` 的测试守,令牌本身谁深谁浅由 `theme.rs` 守。
+- **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(当前只有底栏面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。四个入口的前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
 - **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
 
 ### 边缘展开策略(`edge_gesture.rs`)
@@ -94,7 +96,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 
-底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 200–480 并记住用户拖出的值。
+底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 200–480 并记住用户拖出的值。**壳三页共用、内容随页变**——`panel_body` 按 `Page` 穷尽 match,当前只有会话页有内容;共用的理由与代价见「页面路由」一节。下面所有规则说的都是会话页那套内容。
 
 - **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
 - **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,输出新宽度,返回「宽度是否变了」让调用方决定要不要 notify。`Render` 里只剩 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,拖过上下限再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 清锚挂在拖拽**开始**(gpui 没有可靠的结束事件),所以两轮之间锚点是陈旧的。锚点状态刻意用 `Arming`/`Set` 两态枚举而非 `Option`——那个 `None` 的实际含义是「下一个 move 拿来记锚」,不是「没有锚点」。
@@ -115,11 +117,22 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **位移类动效共用 `half_wave` 半波正弦包络**,「终点回原位」这条不变量因此只需守一次;它单独成函数也是为了能测——`Transformation` 的字段与 `into_matrix` 都是私有的,拿到变换值之后反而验不了。
 - **换枚两层的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
 
+### 页面路由 `page.rs`
+
+左柱三枚导航图标切换三页:会话(输入卡那一页)/ 工作台 / 知识库。**后两页当前是纯空白纸 + 空面板**——内容还没设计,刻意不摆占位文案,免得留下之后要拆的脚手架。
+
+- **`Page` 变体自带它在左柱上的全部外观**(`icon` / `label` / 在 `ALL` 里的位置),渲染侧 `sidebar_rail` 只是「遍历 `Page::ALL`」。同 `PanelEntry` 的抽法:加一页不必回渲染侧补一行,也不会出现「测试守的谓词不是决定屏上内容的那个」。图标路径兼作元素 id,所以图标与文案各自唯一由测试守(撞了会串 hover 与托管 tooltip)。
+- **`Router` 是纯状态 Entity(不渲染),路由状态只存一份**。三个读者各自 `read`:左柱的常亮判据与点击回调、图层2 白纸的内容(`app.rs`)、会话面板的内容(`sidebar_panel.rs`)。**面板不由根视图下传当前页**——它是独立 `Entity`,`Render` 里拿不到外部参数,根视图另存一份再 set 同步就是漂移的形状(同「没有第二份面板宽度状态」那条)。没有 `cx.observe`,重绘靠 gpui 的按窗口失效(同 `project.rs`)。
+- **两处按页分支都用穷尽 `match` 而非 `if page == Chat`**:加页时编译器会各点一次「这一页纸上/面板里放什么」,`if` 的 else 会静默把新页给成空白。**这是两个决定,当前答案相同只是巧合**——一页的纸与它的面板会各自演化,所以刻意不抽成 `has_content()` 之类的共用谓词。
+- **面板壳三页共用、内容随页变**:开合态、宽度、用户拖出的值、模式、选中行、动效状态全在同一个 `SidebarPanel` 实例上,切页不重建。理由是「面板开着吗、多宽」是**布局偏好而非页的属性**(同 VS Code 侧栏切 Explorer/Search 不各记一份)。**已知代价,刻意接受**:在还没内容的两页按底栏 panel-left 会开合出一条纯色空面板——那是那两页没内容造成的,不是共用造成的。
+- **`ai_input` 构造一次、只在会话页渲染**,所以草稿与已选工作文件夹跨页保持——离开一页不该丢掉正在写的东西。
+- **一处待决,现在不动**:`mode` / `selected_entry` / `row_motion` 语义上是**会话页**的状态(Cowork/Code 是会话的概念),却存在共用的壳上。目前无害(另两页不渲染它们,也改不动),等工作台真有了面板内容再决定是搬进页状态还是每页一套。提前拆就是猜。
+
 ### 状态组件 vs 纯函数
 
-有状态的是五个 `Entity<T>`(三个 `EdgeSpacer` + `SidebarPanel` + `AiInput`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
+有状态的是六个 `Entity<T>`(三个 `EdgeSpacer` + `SidebarPanel` + `AiInput` + `Router`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
-- **输入卡 `ai_input.rs::AiInput` 是第五个 Entity,自己管着编辑状态**(2026-08-26)。此前 `TextareaState` 的创建与三项配置、内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in` 共约 20 行全在 `RivusApp::new` 里,根视图因此得知道「什么是文本编辑」;三个渲染输入(聚焦态、有无内容、项目路径)还要在 `RivusApp::render` 里算好、穿过 `content.rs` 下传。**这是刻意打破「除 Entity 外一律纯函数」那条约定**,理由记在 `AiInput` 的头注释里。副效果:每敲一个字不再整棵树重绘。
+- **输入卡 `ai_input.rs::AiInput` 自己管着编辑状态**(2026-08-26)。此前 `TextareaState` 的创建与三项配置、内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in` 共约 20 行全在 `RivusApp::new` 里,根视图因此得知道「什么是文本编辑」;三个渲染输入(聚焦态、有无内容、项目路径)还要在 `RivusApp::render` 里算好、穿过 `content.rs` 下传。**这是刻意打破「除 Entity 外一律纯函数」那条约定**,理由记在 `AiInput` 的头注释里。副效果:每敲一个字不再整棵树重绘。
 - **`content.rs` 已删**(2026-08-26)。它收 5 个参数、把其中 4 个原样转发给输入卡,自己只有纸底 + 居中那几行——接口整个消失,内容只是搬家:纸底与居中进 `app.rs` 的图层2 布局(排图层2 本来就是那里的活),卡自己的响应式几何(上限 760 + 左右 48 边距)进 `AiInput::render`。原先卡外还套着两层包装 div(外层管 `flex_1`/`max_w`/`mx`,内层只管 `w_full`),两层只因分居两个文件而存在,已并成一层——**并层后真机截图逐像素比对为零差异**。
 - 输入卡规格:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。
 - **聚焦契约的两半现在同在 `ai_input.rs`**:点卡外失焦(`AiInput::render` 的 `on_mouse_down_out`)与卡内按下不失焦(`input_card` 里的 `cx.stop_propagation()`,少了它点进卡会先触发前者、光标闪一下就断)。这两半以前分居 `content.rs` 与 `ai_input.rs`,没有任何东西把它们绑在一起。**已知行为,刻意未动**:「卡外」对图层1 那些栏图标同样成立——点一下底栏搜索钮输入卡也会失焦,按「点纸面才失焦」的语义那些不算纸面;改它是行为变更,不在那次搬家的范围内。
@@ -134,7 +147,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。核心是**四级暖调明度阶梯**:输入卡 `FFFFFF` > 主区纸 `FDFDFC` > 会话面板 `F9F8F5` > 栏 `F2F1ED`,按绿通道记 255 > 253 > 248 > 241,**台阶 2 / 5 / 7**(越往暗档拉得越开)。加新表面时插进这个阶梯,别引入冷调白(判据:R≥B,纯白顶档取等号)。
 - **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。面板行三档反馈底色以 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改 `PANEL_SIDE_BG` 时这几档要一起重算。**这些关系原先只有注释守着,2026-08-26 起由 `theme.rs` 末尾的测试守**(阶梯的序/台阶/暖调、三档 Δ、悬停暖 vs 选中冷的色温分工),漏改会红,不必靠肉眼记。
-- **图标前景三档**:栏上静置 `ICON`(#666666 中性灰)/ 卡上静置 `TEXT_MUTED`(#667085 蓝灰,与会话面板未选中行**共用令牌**)/ 加深终点 `ICON_STRONG`(两档静置色共用一个终点)。取哪一档由 `chrome::IconSurface` 一处决定。**2026-08-30 起三条关系也由测试守**:卡上那档必须比栏上浅(否则 `IconSurface` 两个变体白分)、两档都必须比加深终点浅(否则「悬停加深」变成悬停变浅)、`TEXT_MUTED` 必须留在蓝灰族而 `ICON` 必须是中性灰(R=B,色温分工的前提)。
+- **图标前景四档**:栏上静置 `ICON`(#666666 中性灰)/ 卡上静置 `TEXT_MUTED`(#667085 蓝灰,与会话面板未选中行**共用令牌**)/ 加深终点 `ICON_STRONG`(两档静置色共用一个终点,也是开关 active 那一档)/ 左柱当前页 `ICON_CURRENT`(gray-900,**比加深终点还深**)。取哪一档由 `chrome::IconSurface`(表面)与 `chrome::IconEmphasis`(强调)两处决定。**2026-08-30 起三条关系由测试守**:卡上那档必须比栏上浅(否则 `IconSurface` 两个变体白分)、两档都必须比加深终点浅(否则「悬停加深」变成悬停变浅)、`TEXT_MUTED` 必须留在蓝灰族而 `ICON` 必须是中性灰(R=B,色温分工的前提)。**2026-09-01 加第四条**:`ICON_CURRENT` 必须比 `ICON_STRONG` 深且留在蓝灰族——悬停当前页那枚不能把它拉浅。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
 - **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
 - **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。
@@ -158,8 +171,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ## 仓库现状与约定
 
 - **当前树无后端**,只有 UI 外壳。
-- **仓库历史被刻意清空过**:只有 `feat/shell-dnfzt` 一条分支、一个初始提交。包名曾短暂改叫 aether,现已改回 `rivus`,与远端 `origin`(`Ykrsuao/Rivus`)重新一致。所以 `git log` / `git blame` 查不出任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
-- 早期迭代做过一版后端(`src/alveus/*`:Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化),后被整体撤销,**当前树里没有这些文件**;还有一份未完成的 bash/shell 工具工作同样不在树内。这些连同清理前的 62 条历史只可能留在本地分支(`history/pre-clean` / `backup/bash-shell-wip` / `master`,从不推送,也可能已被删除)。看到它们时注意那是历史不是现状。
+- **仓库历史被刻意清空过**:只有 `feat/shell-dnfzt` 一条分支,与远端 `origin`(`Ykrsuao/Rivus`)同步。包名曾短暂改叫 aether,现已改回 `rivus`。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
+- **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - 截图产物 `_shot*.png` / `.shot*.png` 已在 gitignore,不要提交。
