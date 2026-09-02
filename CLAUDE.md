@@ -86,7 +86,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 `reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `status(host)` / `render(host, element)` 三项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
 
-- **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。`Closing` 的 160ms 内因此是 `Closed + Occupied`,不是一个含混的「不再 open」。
+- **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。`Closing` 的 160ms 内因此是 `Closed + Occupied`,不是一个含混的「不再 open」。**说这两件事时就用这两个词**,不要漂到「打开状态」/「当前状态」/「已展开」——那几个说法恰好把两个概念混成一个,而它们分开正是本模块存在的理由。
 - `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。两类调用方都经 `status()` 明确选择语义。
 - `set_target` 把转移、通知与 GPUI 定时器接线收在同一处,票据与 timer 统一使用 `background_executor` 的时钟(测试虚拟时钟不会提前触发后永久卡在 Occupied)。重复目标是 no-op、不推进 `epoch`;收回签发带到期时刻的票据,只有「当前 epoch + 目标仍 Closed + 已到 160ms」的票据能释放占用。收回途中反向展开会推进 `epoch`,旧票据到点自动作废。
 - `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。
@@ -176,4 +176,3 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - 截图产物 `_shot*.png` / `.shot*.png` 与 `scripts/`(真机截图脚本)都在 gitignore,不要提交。
-- **领域词表在根 `CONTEXT.md`**:目前只定义了「目标态 / 占用态」两个词,那是 `reveal.rs` 正在用的真词表(见「Reveal 状态模块」)。输出里点到这两个概念时用词表里那个词,不要漂到它明确回避的同义词(「打开状态」/「已展开」)。没有 `docs/adr/`,也不要提前建。
