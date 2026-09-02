@@ -175,7 +175,7 @@ pub fn chrome_icon(
     )
 }
 
-/// 左柱导航图标:除多一个「当前所在页」的常亮态外与 [`chrome_icon`] 逐项相同。
+/// 左柱导航图标:点击换页 + 「当前所在页」常亮,其余与 [`chrome_icon`] 逐项相同。
 ///
 /// **当前页取 `theme::ICON_CURRENT`,比 [`chrome_toggle`] 的 active 更深一档**——
 /// 两者都是「这一枚现在生效中」,但开关还有第二条通道(填实/空心换枚),颜色只是
@@ -186,12 +186,20 @@ pub fn chrome_icon(
 /// 入口行反过来:底色标当前页、图标不变(见 `sidebar_panel.rs` 的反馈规格)——那条
 /// 规格的前提是行上有底色可用,左柱没有。两处不是同一条规矩的两种写法。
 ///
-/// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转(变的只有颜色)。
+/// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转(变的只有颜色),
+/// 所以不必像 [`chrome_toggle`] 那样把 id 与 path 分开传。
+///
+/// **与 [`chrome_toggle`] 刻意保持两个入口**,虽然形状已经一样(都是 id + 一个
+/// 常亮判据 + 一个回调):那两个 bool 的语义不同——开关的 `active` 是「这个面板
+/// 开着」,导航的 `current` 是「人在这一页」,取的深色也是两档。合成一个入口就得
+/// 靠调用方传对 [`IconEmphasis`],而两个变体调换编译照过(同本模块 `IconSurface`
+/// 那条注释里的坑)。
 pub fn chrome_nav(
     path: &'static str,
     tooltip: &'static str,
     placement: Placement,
     current: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let emphasis = if current {
         IconEmphasis::Current
@@ -199,6 +207,7 @@ pub fn chrome_nav(
         IconEmphasis::Idle
     };
     icon_shell(path, path, tooltip, placement, IconSurface::Bar, emphasis)
+        .on_click(move |_, window, cx| on_click(window, cx))
 }
 
 /// 输入卡上的可点图标:除静置色外与 [`chrome_icon`] 逐项相同。

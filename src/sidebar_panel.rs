@@ -4,6 +4,7 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
 
 use crate::assets::icons;
+use crate::page::{Page, Router};
 use crate::resize_drag::ResizeDrag;
 use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
@@ -165,14 +166,25 @@ fn entry_after_mode_change(selected: Option<PanelEntry>, mode: Mode) -> Option<P
 }
 
 /// 会话列表面板(图层2"纸"上的真实面板,非三栏那种透明垫片):
-/// 由底栏 panel-left 点击开合,展开时宽 0→280 把主区 content 往右挤,
+/// 由底栏 panel-left 点击开合(默认开),展开时宽 0→280 把主区 content 往右挤,
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
-/// 内容:顶部模式切换器(Cowork/Code)+ 空列表区(暂无后端,不放假数据)。
+///
+/// **壳三页共用、内容随页变**(2026-09-01):宽度、用户拖出的值、开合动画状态都在
+/// 本实例上,切页不重建,所以拖宽与开合跨页保持。里面放什么由 [`panel_body`] 按页
+/// 取——当前只有会话页有内容(模式切换器 + 入口行 + 列表区),工作台与知识库是纯
+/// 空色板,那两页的面板还没设计。
+///
+/// **已知后果,刻意接受**:在那两页按底栏 panel-left 会开合出一条纯色空面板。壳共用
+/// 的代价;备选是那两页把开关变灰不可点,但「面板开着」是壳的状态而非页的状态,
+/// 按页禁用会让开关的语义随页漂移。
 pub struct SidebarPanel {
     reveal: RevealController,
     /// 展开宽度 + 右缘拖拽的锚点。收回后再展开保持用户拖出的值。
     /// 规则(首个事件只记锚、clamp 不棘轮)在 [`ResizeDrag`] 里,连带测试。
     resize: ResizeDrag,
+    /// 当前在哪一页。**自己 read,不由根视图下传**:`Render` 里拿不到外部参数,
+    /// 而根视图另存一份再 set 同步就是漂移的形状(理由见 `page.rs` 的 [`Router`])。
+    router: Entity<Router>,
     /// 当前选中模式。
     mode: Mode,
     /// 入口行单选态:点击选中并常亮,再点别行则换灯。
@@ -202,10 +214,11 @@ impl RevealHost for SidebarPanel {
 }
 
 impl SidebarPanel {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
         Self {
             reveal: RevealController::new(TargetState::Open, cx),
             resize: ResizeDrag::new(PANEL_W),
+            router,
             mode: Mode::Cowork,
             selected_entry: Some(PanelEntry::NewTask),
             mode_epoch: 0,
@@ -278,9 +291,13 @@ impl SidebarPanel {
     }
 
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
-    fn view(&self) -> PanelView {
+    ///
+    /// 当前页由调用方(`Render`)先 read 出来传进来:`view` 只有 `&self`,而
+    /// [`Self::router`] 要 `&App` 才读得到。
+    fn view(&self, page: Page) -> PanelView {
         PanelView {
             width: self.resize.width(),
+            page,
             mode: self.mode,
             mode_epoch: self.mode_epoch,
             slider_from: self.slider_from,
@@ -299,6 +316,8 @@ impl SidebarPanel {
 struct PanelView {
     /// 面板展开宽度:内容按此固定宽渲染,不随开合动画缩放(外层裁切逐渐露出)。
     width: f32,
+    /// 当前页,决定面板里放什么(见 [`panel_body`])。
+    page: Page,
     mode: Mode,
     mode_epoch: usize,
     slider_from: f32,
@@ -528,39 +547,54 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
     rows
 }
 
-/// 面板内容(固定 width 宽):顶部模式切换器 + 列表区。
+/// 面板内容(固定 width 宽):壳三页共用,里面放什么按页取。
 /// 面板与右侧 content 靠色差分界,不画竖线。
 /// 动画期间由外层裁切逐渐露出,内容不随宽度缩放。
+///
+/// **穷尽 match 而不是 `if page == Chat`**:加页时编译器会在这里点一次「这一页
+/// 面板里放什么」,`if` 的 else 会静默把新页给成空板。工作台与知识库当前就是空板
+/// (2026-09-01 用户定的起点)——那两页的面板还没设计,先不摆占位内容。
+///
+/// 这与图层2 白纸那边的 match(`app.rs`)是**两个决定**,当前答案相同只是巧合:
+/// 一页的纸与它的面板会各自演化,不该合成一个「这一页有没有内容」的谓词。
 fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
-    v_flex()
+    let body = v_flex()
         .w(px(v.width))
         .h_full()
         .flex_none()
-        .bg(rgb(theme::PANEL_SIDE_BG))
-        .child(mode_switcher(v, entity))
-        .child(entry_rows(v, entity))
-        // 列表区:两组两个模式都有,只有「最近」的空态文案随模式变——
-        // Code 模式里躺的是会话而非任务(「新建任务」在那边叫「新建会话」)。
-        // 暂无后端,只出空态文案;有数据时的条目排布等接上数据再定。
-        .child(
-            v_flex()
-                .flex_1()
-                .w_full()
-                .child(list_section("项目", "没有项目", 24.))
-                .child(list_section(
-                    "最近",
-                    match v.mode {
-                        Mode::Cowork => "无任务",
-                        Mode::Code => "无会话",
-                    },
-                    22.,
-                )),
-        )
+        .bg(rgb(theme::PANEL_SIDE_BG));
+    match v.page {
+        Page::Chat => body
+            .child(mode_switcher(v, entity))
+            .child(entry_rows(v, entity))
+            // 列表区:两组两个模式都有,只有「最近」的空态文案随模式变——
+            // Code 模式里躺的是会话而非任务(「新建任务」在那边叫「新建会话」)。
+            // 暂无后端,只出空态文案;有数据时的条目排布等接上数据再定。
+            .child(
+                v_flex()
+                    .flex_1()
+                    .w_full()
+                    .child(list_section("项目", "没有项目", 24.))
+                    .child(list_section(
+                        "最近",
+                        match v.mode {
+                            Mode::Cowork => "无任务",
+                            Mode::Code => "无会话",
+                        },
+                        22.,
+                    )),
+            ),
+        Page::Workbench | Page::Library => body,
+    }
 }
 
 impl Render for SidebarPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        // 先把当前页读出来:下面的闭包只拿得到 `&Self`,读 router 要 `&App`。
+        // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
+        // `Router::go_to` 的 notify 据此让整窗失效(机制同 `project::Project`)。
+        let page = self.router.read(cx).current();
         reveal::render(self, |panel| {
             // 右缘拖拽柄:on_drag 记起点(渲染 Empty 无拖影),on_drag_move 全局跟手
             // (GPUI drag session 内 mouse move 走 capture 广播,鼠标拖出柄外不丢)。
@@ -596,7 +630,7 @@ impl Render for SidebarPanel {
                 .h_full()
                 .flex_none()
                 .overflow_hidden()
-                .child(panel_body(panel.view(), &entity))
+                .child(panel_body(panel.view(page), &entity))
                 .child(make_handle())
         })
     }

@@ -5,6 +5,7 @@ use crate::ai_input::AiInput;
 use crate::chrome::{BAR_SIZE, ICON_INSET};
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
+use crate::page::{Page, Router};
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
 use crate::status_bar::status_bar;
@@ -19,11 +20,25 @@ pub struct RivusApp {
     /// 最容易读串的一对概念,曾经字段与函数同名。
     spacers: [Entity<EdgeSpacer>; Edge::COUNT],
     /// 会话列表面板(点击底栏 panel-left 开合,主区内推开的真实面板)。
+    ///
+    /// **三页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
+    /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
     /// AI 输入卡。**自己管着编辑状态、聚焦契约与项目托盘**——根视图既不创建
     /// `TextareaState`、也不接 Enter/Focus 事件、也不替它算「有没有内容」。
     /// 打破「除 Entity 外一律纯函数」那条约定的理由记在 [`AiInput`] 的头注释里。
+    ///
+    /// **启动时构造一次,只在会话页渲染。** 于是切去别页再回来,草稿、已选工作
+    /// 文件夹都还在——状态活在 `Entity` 里,不随元素卸载消失。这是当前的行为,
+    /// 不是「暂时这样」:离开一页不该丢掉正在写的东西。
     ai_input: Entity<AiInput>,
+    /// 当前在哪一页(左柱三枚导航图标切换)。**纯状态 Entity,不渲染**。
+    ///
+    /// 三个读者:左柱的常亮判据与点击回调、下面图层2 白纸的内容、以及会话面板
+    /// 自己 read 它决定面板内容。**不在根视图另存一份再下传给面板**——面板是独立
+    /// `Entity`,`Render` 里拿不到外部参数,只能自己 read;两处各存一份靠 set 同步
+    /// 就是漂移的形状(理由同 `page.rs` 里 [`Router`] 的头注释)。
+    router: Entity<Router>,
     /// 三条边的自动展开手势(纯决策,规则与测试见 edge_gesture.rs)。
     gesture: EdgeGesture,
 }
@@ -36,10 +51,13 @@ impl RivusApp {
         // 写错的机会;原先这里是三行手写的 `EdgeSpacer::new(axis, key)`,其中两行
         // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
         let spacers = Edge::ALL.map(|edge| cx.new(|cx| EdgeSpacer::new(edge, cx)));
+        let router = cx.new(|_| Router::new());
+        let sidebar_panel = cx.new(|cx| SidebarPanel::new(router.clone(), cx));
         Self {
             spacers,
-            sidebar_panel: cx.new(|cx| SidebarPanel::new(cx)),
+            sidebar_panel,
             ai_input: cx.new(|cx| AiInput::new(window, cx)),
+            router,
             gesture: EdgeGesture::new(),
         }
     }
@@ -89,6 +107,16 @@ impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 按钮反映目标态：点击收回后立即熄灭，不等待 160ms 占用释放。
         let panel_target_open = self.sidebar_panel.read(cx).is_target_open();
+        let page = self.router.read(cx).current();
+        // 纸上放什么:会话页是输入卡;工作台与知识库当前是纯空白纸——那两页的内容
+        // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
+        //
+        // **穷尽 match 而不是 `if page == Chat`**:加页时编译器会在这里点一次
+        // 「这一页纸上放什么」,而 `if` 的 else 分支会静默把新页给成空白。
+        let paper = match page {
+            Page::Chat => Some(self.ai_input.clone()),
+            Page::Workbench | Page::Library => None,
+        };
         div()
             .size_full()
             .relative()
@@ -127,7 +155,7 @@ impl Render for RivusApp {
                             .h(px(BAR_SIZE))
                             .child(title_bar(window)),
                     )
-                    // 左柱:左缘 31px(导航图标)
+                    // 左柱:左缘 31px(导航图标,点击换页、当前页常亮)
                     .child(
                         div()
                             .absolute()
@@ -135,7 +163,7 @@ impl Render for RivusApp {
                             .top_0()
                             .bottom_0()
                             .w(px(BAR_SIZE))
-                            .child(sidebar_rail()),
+                            .child(sidebar_rail(&self.router, page)),
                     )
                     // 底条:下缘 31px(左右两组图标)
                     .child(
@@ -161,7 +189,7 @@ impl Render for RivusApp {
                             .child(self.spacers[Edge::Left.index()].clone())
                             .child(self.sidebar_panel.clone())
                             // 白纸(图层2 主体):盖在图层1 那张灰底上,三栏展开时随布局
-                            // 伸缩;输入卡是纸上的内容、对纸居中,栏露出纸伸缩时卡跟着走。
+                            // 伸缩;纸上的内容按页取,对纸居中、随纸走。
                             // 这几行以前是 `content.rs`——一个收 5 个参数、把其中 4 个
                             // 原样转发给输入卡的包装函数,自己只有纸底与居中这点内容。
                             // 排图层2 本来就是本处的活,那层中间人删掉了。
@@ -174,7 +202,7 @@ impl Render for RivusApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(self.ai_input.clone()),
+                                    .children(paper),
                             ),
                     )
                     .child(self.spacers[Edge::Bottom.index()].clone()),
