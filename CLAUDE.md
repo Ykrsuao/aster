@@ -175,18 +175,5 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
-- 截图产物 `_shot*.png` / `.shot*.png` 已在 gitignore,不要提交。
-
-## Agent skills
-
-### Issue tracker
-
-issue 跟在 GitHub Issues(`Ykrsuao/Rivus`),经 `gh` CLI 操作;外部 PR **不**作为需求入口进 triage。见 `docs/agents/issue-tracker.md`。
-
-### Triage labels
-
-五个角色用默认词表(`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`),`wontfix` 复用仓库原有标签。见 `docs/agents/triage-labels.md`。
-
-### Domain docs
-
-单上下文布局:根 `CONTEXT.md` + `docs/adr/`。见 `docs/agents/domain.md`。
+- 截图产物 `_shot*.png` / `.shot*.png` 与 `scripts/`(真机截图脚本)都在 gitignore,不要提交。
+- **领域词表在根 `CONTEXT.md`**:目前只定义了「目标态 / 占用态」两个词,那是 `reveal.rs` 正在用的真词表(见「Reveal 状态模块」)。输出里点到这两个概念时用词表里那个词,不要漂到它明确回避的同义词(「打开状态」/「已展开」)。没有 `docs/adr/`,也不要提前建。

@@ -6,3 +6,5 @@ Cargo.lock.bak
 .shot*.png
 _shot*.png
 .crop*.png
+# 真机截图脚本:本地开发工具,不入库
+/scripts/
