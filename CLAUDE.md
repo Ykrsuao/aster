@@ -176,3 +176,19 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - 截图产物 `_shot*.png` / `.shot*.png` 与 `scripts/`(真机截图脚本)都在 gitignore,不要提交。
+
+## Agent skills
+
+### Issue tracker
+
+issue 与 PRD 存为 GitHub issue(`Ykrsuao/Rivus`),走 `gh` CLI;外部 PR **不**作为
+triage 入口。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个状态标签沿用标准名(`needs-triage` / `needs-info` / `ready-for-agent` /
+`ready-for-human` / `wontfix`),与仓库原有的分类标签正交。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文布局(单 binary crate,刻意不做 workspace)。见 `docs/agents/domain.md`。
