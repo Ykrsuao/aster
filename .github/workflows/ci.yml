@@ -1,0 +1,89 @@
+name: CI
+
+# 本仓库的验收线一直是「`cargo check` 零警告、警告全看」+ 真机截图。
+# 前半句在这里从「习惯」变成「闸门」——2026-09-05 加 CI 之前,98 个测试、
+# vendor 补丁护栏、dead_code 纪律全都只靠人记得在本地跑,而 `cargo fmt --check`
+# 当时已经在 5 个文件里红了没人发现。
+
+on:
+  push:
+    branches: [feat/shell-dnfzt]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+# 同一分支上新 push 取消旧跑。gpui 冷编译很贵,别让过时的跑占着 runner。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows(fmt / clippy / test / build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 不用 dtolnay/rust-toolchain:rust-toolchain.toml 已经钉了 1.95.0 与
+      # clippy/rustfmt 两个 component,rustup 会自己照它装。工具链版本因此只有
+      # 一处编码,CI 与本地不会漂。
+      - name: 显示工具链
+        run: |
+          rustup show
+          cargo --version
+          rustc --version
+
+      # gpui 首次构建极慢,缓存是这条 job 能不能用的前提。
+      - uses: Swatinem/rust-cache@v2
+
+      # fmt 只在这一条跑——它与平台无关,两边各跑一次是白花时间。
+      - name: 格式
+        run: cargo fmt --check
+
+      # `-D warnings` 放在 `--` 之后,只作用于本 crate;设成 RUSTFLAGS 会连
+      # gpui 等依赖一起管,上游的警告会把我们的 CI 弄红。
+      - name: clippy(含测试与 vendor 护栏)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: 测试
+        run: cargo test
+
+      # 真的链一次 exe:clippy/check 都不链接,链接期的问题(MSVC、embed 资源)
+      # 只有这一步能抓。
+      - name: 构建
+        run: cargo build
+
+  linux:
+    name: Linux(check:守 cfg(not(windows)) 那条分支)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # gpui 在 Linux 上要 wayland / xkbcommon / fontconfig 的开发头文件——
+      # 这些是 -sys crate 的 build script 在 pkg-config 阶段要找的东西。
+      # 刻意**不**照抄 zed 的 `script/linux`:那份是全量构建 zed 用的(libgit2、
+      # pipewire、livekit……),rivus 只用 gpui + gpui-component。
+      - name: 装 gpui 的 Linux 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libwayland-dev \
+            libxkbcommon-x11-dev \
+            libx11-xcb-dev \
+            libfontconfig-dev
+
+      - uses: Swatinem/rust-cache@v2
+
+      # **这条 job 存在的唯一理由**:`folder_picker.rs` 里
+      # `#[cfg(not(target_os = "windows"))]` 那条分支在 Windows 上等于被注释掉,
+      # 拼错、调用不存在的函数、类型对不上都不会有任何提示(见该文件头注释里
+      # 「为什么不让两条路都在 Windows 上编译」)。Linux runner 会真正编译它。
+      #
+      # 只 clippy 不 test:`--all-targets` 已经把 `#[cfg(test)]` 一起类型检查了,
+      # 而跑测试要**链接**二进制,那需要 vulkan/wayland 的运行期库和一个显示环境。
+      # 这条 job 要的是类型检查,不是把应用跑起来。
+      - name: clippy(含测试)
+        run: cargo clippy --all-targets -- -D warnings

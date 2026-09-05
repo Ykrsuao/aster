@@ -1,3 +1,6 @@
 [toolchain]
 channel = "1.95.0"
+# profile = "minimal" 不含 clippy 与 rustfmt,而本仓库的验收线(零警告 + fmt 干净)
+# 全靠这两个。不显式列出来的话,换机 rustup 装完就少工具,CI 也会在第一步失败。
 profile = "minimal"
+components = ["clippy", "rustfmt"]

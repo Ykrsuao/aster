@@ -52,8 +52,13 @@ use gpui::{App, Window};
 #[cfg(any(not(target_os = "windows"), test))]
 use gpui::PathPromptOptions;
 
-/// 对话框标题。两条 adapter 共用——gpui 的 `PathPromptOptions` 表达不了标题,
-/// 所以这条只有原生 adapter 用得上,但取值仍收在这里,免得再次各写一份。
+/// 对话框标题。**只有原生 adapter 用得上**——gpui 的 `PathPromptOptions` 表达不了
+/// 标题。取值仍收在本模块而不是搬进 `native`,免得将来 fallback 能设标题时各写一份。
+///
+/// 带 `cfg` 是因为非 Windows 上没有任何读者:不带的话它在那些平台是 `dead_code`,
+/// 而本 crate 的验收线是零警告、且不用 `allow`(见 `theme.rs` 头注释),CI 的
+/// Linux job 会直接红。方向与 [`prompt_options`] 那条 `cfg` 正好互补。
+#[cfg(target_os = "windows")]
 const DIALOG_TITLE: &str = "选择工作文件夹";
 /// 确认按钮文案。原生 adapter 设成 OK 按钮标签,fallback 设成 `prompt`。
 const CONFIRM_LABEL: &str = "选择文件夹";
