@@ -172,7 +172,9 @@ mod tests {
     #[test]
     fn the_limits_leave_room_to_drag() {
         // 上下限反了或挨在一起,拖拽就成了摆设;初始宽度也该落在区间内
-        assert!(MIN_W < MAX_W, "宽度上下限反了");
-        assert!(MAX_W - MIN_W >= 100., "可拖区间太窄,拖拽手柄形同虚设");
+        // 三条都只依赖常量,用 const 块在编译期验——改了常量、契约被破坏时
+        // 编译直接红,比跑测试才发现更早。
+        const { assert!(MIN_W < MAX_W, "宽度上下限反了") };
+        const { assert!(MAX_W - MIN_W >= 100., "可拖区间太窄,拖拽手柄形同虚设") };
     }
 }

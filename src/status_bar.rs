@@ -50,7 +50,11 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                     // 跟着**目标态**翻转(与图标、active 基色同源),点完立刻改口;
                     // 悬停中点击时 vendor 的托管浮层会在 mouse-down 先收起,
                     // 不会留下一句已经过期的旧文案。
-                    if panel_open { "关闭面板" } else { "展开面板" },
+                    if panel_open {
+                        "关闭面板"
+                    } else {
+                        "展开面板"
+                    },
                     Placement::Top,
                     panel_open,
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),

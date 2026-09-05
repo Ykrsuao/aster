@@ -47,26 +47,26 @@ fn main() {
         global.font_family = "Noto Sans SC".into();
 
         let window_options = WindowOptions {
-                titlebar: Some(TitleBar::title_bar_options()),
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: point(px(120.), px(80.)),
-                    size: size(px(1600.), px(900.)),
-                })),
-                // 最小尺寸兜底:输入卡已自适应收窄(上限 760 + 左右各 48 边距,
-                // 见 ai_input::AiInput::render),下限只需保证常态可用——面板默认开 280
-                // 时卡仍有 ~400 宽。
-                // 面板手动拖到 480 的极端会把卡挤到 ~200,属已知边界,不为它抬高下限。
-                // (2026-08-16 前这里钉 1080,是「卡固定 760 不自适应」时代的旧决策,
-                // 与后来的自适应意图脱节,导致缩窗时卡几乎不收窄、只涨边距。)
-                window_min_size: Some(size(px(800.), px(600.))),
-                ..Default::default()
-            };
+            titlebar: Some(TitleBar::title_bar_options()),
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(120.), px(80.)),
+                size: size(px(1600.), px(900.)),
+            })),
+            // 最小尺寸兜底:输入卡已自适应收窄(上限 760 + 左右各 48 边距,
+            // 见 ai_input::AiInput::render),下限只需保证常态可用——面板默认开 280
+            // 时卡仍有 ~400 宽。
+            // 面板手动拖到 480 的极端会把卡挤到 ~200,属已知边界,不为它抬高下限。
+            // (2026-08-16 前这里钉 1080,是「卡固定 760 不自适应」时代的旧决策,
+            // 与后来的自适应意图脱节,导致缩窗时卡几乎不收窄、只涨边距。)
+            window_min_size: Some(size(px(800.), px(600.))),
+            ..Default::default()
+        };
 
         cx.open_window(window_options, |window, cx| {
-                let view = cx.new(|cx| app::RivusApp::new(window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
-            })
-            .expect("Failed to open window");
+            let view = cx.new(|cx| app::RivusApp::new(window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .expect("Failed to open window");
         cx.activate(true);
     });
 }

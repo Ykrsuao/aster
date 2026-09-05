@@ -265,17 +265,14 @@ fn swap_fade_layer(
     fade_out: bool,
 ) -> impl IntoElement {
     let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
-    Icon::empty()
-        .path(path)
-        .size(px(ICON_SIZE))
-        .with_animation(
-            layer_anim_id(key, epoch, fade_out),
-            Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
-            move |icon, delta| {
-                let op = swap_fade_opacity(delta, fade);
-                icon.opacity(if fade_out { 1. - op } else { op })
-            },
-        )
+    Icon::empty().path(path).size(px(ICON_SIZE)).with_animation(
+        layer_anim_id(key, epoch, fade_out),
+        Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
+        move |icon, delta| {
+            let op = swap_fade_opacity(delta, fade);
+            icon.opacity(if fade_out { 1. - op } else { op })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -331,8 +328,16 @@ mod tests {
                 layer_anim_id("row", epoch, false),
             );
             assert_ne!(out, into, "同一轮里两层撞了 id");
-            assert_ne!(out, layer_anim_id("row", epoch + 1, true), "淡出层没随 epoch 走");
-            assert_ne!(into, layer_anim_id("row", epoch + 1, false), "淡入层没随 epoch 走");
+            assert_ne!(
+                out,
+                layer_anim_id("row", epoch + 1, true),
+                "淡出层没随 epoch 走"
+            );
+            assert_ne!(
+                into,
+                layer_anim_id("row", epoch + 1, false),
+                "淡入层没随 epoch 走"
+            );
         }
     }
 
@@ -407,7 +412,11 @@ mod tests {
             icon.hold_ms() + EXTINGUISH_MARGIN_MS,
             "等待时长应当已含熄灯余量,调用方不该再自己加"
         );
-        assert_eq!(motion.epoch(), 1, "起播必须递增 epoch,否则动画 id 不变、不重放");
+        assert_eq!(
+            motion.epoch(),
+            1,
+            "起播必须递增 epoch,否则动画 id 不变、不重放"
+        );
     }
 
     /// 播放中再次悬停直接返回:不重放,避免半程跳回起点的抽搐。
@@ -476,7 +485,7 @@ mod tests {
     /// 收尾定格被切掉——三种 Motion 都以原位收尾,切掉就看得见跳一下。
     #[test]
     fn the_extinguish_margin_outlasts_the_animation() {
-        assert!(EXTINGUISH_MARGIN_MS > 0, "余量为 0 时熄灯可能切掉收尾帧");
+        const { assert!(EXTINGUISH_MARGIN_MS > 0, "余量为 0 时熄灯可能切掉收尾帧") };
         let icon = a_layered_icon();
         let mut motion = RowMotion::default();
         let wait = motion.start(icon).unwrap().as_millis() as u64;

@@ -79,11 +79,7 @@ fn login_area() -> impl IntoElement {
                 .text_color(rgb(theme::ICON))
                 .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
                 // 13px 盒在 31px 栏居中即整数偏移 9,不加补偿
-                .child(
-                    Icon::empty()
-                        .path(icons::CHEVRON_DOWN)
-                        .size(px(ICON_SIZE)),
-                ),
+                .child(Icon::empty().path(icons::CHEVRON_DOWN).size(px(ICON_SIZE))),
         )
 }
 

@@ -329,7 +329,7 @@ mod tests {
             0.,
             "栏宽 {BAR_SIZE} 与图标盒 {ICON_SIZE} 的差是奇数,居中内缩 {ICON_INSET} 落在半像素上,整枚图标会发虚"
         );
-        assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去");
+        const { assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去") };
     }
 
     /// 左柱与底栏的相邻图标目视距同源。写死 17 的话,改底栏衬距时左柱不会跟着动,
