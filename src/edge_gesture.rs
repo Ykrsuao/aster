@@ -155,7 +155,7 @@ impl EdgeGesture {
     /// - **展开**:在某边触发区内、朝该边累计净移动超过 [`EXPAND_TRAVEL`] 才展开。
     ///   纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
     /// - **收回**:越过距边 [`RELEASE`] 的收回线才收,轻微移出不抖。
-    /// - **同屏最多一条栏**:已展开栏的领地内屏蔽其它边的累计,见 [`Self::shadowed`]。
+    /// - **同屏最多一条栏**:其它边尚占用时不累计；本事件最多展开累计净位移最大的一边,相同则左边优先。
     pub fn on_move(
         &mut self,
         pos: Point<Pixels>,
@@ -172,6 +172,7 @@ impl EdgeGesture {
         let dx = pos.x - last.x;
         let dy = pos.y - last.y;
         let teleport = dx.abs() > TELEPORT || dy.abs() > TELEPORT;
+        let mut expansion: Option<Edge> = None;
 
         for edge in Edge::ALL {
             let distance = edge.distance(pos, viewport_h);
@@ -185,48 +186,38 @@ impl EdgeGesture {
                 continue;
             }
 
-            // 未展开的边:出了触发区、瞬移事件、或落在别的栏的领地里,都不累计
-            if distance >= TRIGGER || teleport || self.shadowed(edge, pos, viewport_h, lifecycle) {
+            // 未展开的边:出了触发区、瞬移事件、或别的栏尚未释放占用,都不累计
+            if distance >= TRIGGER || teleport || self.blocked_by_other_edge(edge, lifecycle) {
                 self.travel[edge.index()] = 0.;
                 continue;
             }
 
             // 反向即清零(max 0):来回蹭凑不满阈值,只有持续朝该边推才展开
             let travel = (self.travel[edge.index()] + edge.toward(dx, dy)).max(0.);
-            if travel > EXPAND_TRAVEL {
-                self.travel[edge.index()] = 0.;
-                decision.set(edge, EdgeAction::Expand);
-            } else {
-                self.travel[edge.index()] = travel;
+            self.travel[edge.index()] = travel;
+            if travel > EXPAND_TRAVEL
+                && expansion.is_none_or(|winner| {
+                    let winning_travel = self.travel[winner.index()];
+                    travel > winning_travel || (travel == winning_travel && edge == Edge::Left)
+                })
+            {
+                expansion = Some(edge);
             }
+        }
+
+        if let Some(edge) = expansion {
+            self.travel.fill(0.);
+            decision.set(edge, EdgeAction::Expand);
         }
         decision
     }
 
-    /// 是否落在**别的**已展开边的领地里。领地 = 栏体 + 保持带(一直到收回线):
-    /// 只盖栏体的话,从底栏斜向离开(沿底栏到左端、向上进保持带再向左)仍会在
-    /// 保持带里凑够侧栏的累计而双开。扩到收回线后,想唤别的栏必须先越过收回线
-    /// (原栏随之收回)——同屏最多一条栏。
-    ///
-    /// 三条边一视同仁。原实现只屏蔽了实际会撞上的那几对(左被上下屏蔽、上下被左
-    /// 屏蔽),上与下互不屏蔽;两者等价——上下同时成立需要视口高 < TRIGGER+RELEASE
-    /// = 71,而窗口高度下限是 600。
-    fn shadowed(
-        &self,
-        edge: Edge,
-        pos: Point<f32>,
-        viewport_h: f32,
-        lifecycle: EdgeLifecycle,
-    ) -> bool {
-        Edge::ALL.into_iter().any(|other| {
-            if other == edge || !lifecycle.occupied.get(other) {
-                return false;
-            }
-
-            // 稳定展开仍沿用原有领地规则；正在收回的边已无“保持”意图，但在
-            // 160ms 内仍占布局，所以无论鼠标走到哪都阻挡其它边，直到占用释放。
-            !lifecycle.target_open.get(other) || other.distance(pos, viewport_h) < RELEASE
-        })
+    /// 别的边仍占用时始终排他,包括本事件才开始收回的那一边。
+    /// 越过收回线只改变目标态；占用要等显隐生命周期真正释放,不能提前让位。
+    fn blocked_by_other_edge(&self, edge: Edge, lifecycle: EdgeLifecycle) -> bool {
+        Edge::ALL
+            .into_iter()
+            .any(|other| other != edge && lifecycle.occupied.get(other))
     }
 }
 
@@ -260,6 +251,17 @@ mod tests {
 
     fn collapses(decision: EdgeDecision, edge: Edge) -> bool {
         decision.get(edge) == EdgeAction::Collapse
+    }
+
+    fn assert_only_expands(decision: EdgeDecision, expected: Edge) {
+        for edge in Edge::ALL {
+            let expected_action = if edge == expected {
+                EdgeAction::Expand
+            } else {
+                EdgeAction::Leave
+            };
+            assert_eq!(decision.get(edge), expected_action, "只应展开 {expected:?}");
+        }
     }
 
     /// `Edge::ALL` 的顺序必须与 `index()` 一致。`RivusApp::spacers` 由
@@ -473,5 +475,163 @@ mod tests {
         let mut gesture = EdgeGesture::new();
         let decision = gesture.on_move(point(px(2.), px(400.)), px(VH), EdgeLifecycle::default());
         assert_eq!(decision, EdgeDecision::default());
+    }
+
+    #[test]
+    fn simultaneous_corner_ties_prefer_the_left_edge() {
+        for path in [[(20., 20.), (10., 10.)], [(20., VH - 20.), (10., VH - 10.)]] {
+            let mut gesture = EdgeGesture::new();
+            let decision = walk(&mut gesture, EdgeSet::default(), &path);
+            assert_only_expands(decision, Edge::Left);
+        }
+    }
+
+    #[test]
+    fn the_stronger_accumulated_push_wins_each_corner() {
+        for (path, expected) in [
+            ([(30., 30.), (10., 15.)], Edge::Left),
+            ([(30., 30.), (15., 10.)], Edge::Top),
+            ([(30., VH - 30.), (10., VH - 15.)], Edge::Left),
+            ([(30., VH - 30.), (15., VH - 10.)], Edge::Bottom),
+        ] {
+            let mut gesture = EdgeGesture::new();
+            let decision = walk(&mut gesture, EdgeSet::default(), &path);
+            assert_only_expands(decision, expected);
+        }
+    }
+
+    #[test]
+    fn corner_priority_uses_accumulated_travel_not_just_the_last_move() {
+        for (path, expected) in [
+            ([(30., 30.), (23., 30.), (20., 21.)], Edge::Left),
+            ([(30., 30.), (30., 23.), (21., 20.)], Edge::Top),
+            (
+                [(30., VH - 30.), (23., VH - 30.), (20., VH - 21.)],
+                Edge::Left,
+            ),
+            (
+                [(30., VH - 30.), (30., VH - 23.), (21., VH - 20.)],
+                Edge::Bottom,
+            ),
+        ] {
+            let mut gesture = EdgeGesture::new();
+            let decision = walk(&mut gesture, EdgeSet::default(), &path);
+            assert_only_expands(decision, expected);
+        }
+    }
+
+    #[test]
+    fn starting_a_collapse_does_not_expand_another_edge() {
+        for (occupied_edge, path) in [
+            (Edge::Top, [(30., 10.), (20., 50.)]),
+            (Edge::Bottom, [(30., VH - 10.), (20., VH - 50.)]),
+            (Edge::Left, [(10., 30.), (50., 20.)]),
+            (Edge::Left, [(10., VH - 30.), (50., VH - 20.)]),
+        ] {
+            let occupied = EdgeSet {
+                left: occupied_edge == Edge::Left,
+                top: occupied_edge == Edge::Top,
+                bottom: occupied_edge == Edge::Bottom,
+            };
+            let mut gesture = EdgeGesture::new();
+            let decision = walk(&mut gesture, occupied, &path);
+            for edge in Edge::ALL {
+                let expected = if edge == occupied_edge {
+                    EdgeAction::Collapse
+                } else {
+                    EdgeAction::Leave
+                };
+                assert_eq!(decision.get(edge), expected, "本事件收回后仍保留占用态");
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_edge_blocks_other_edges_on_the_release_line() {
+        for (occupied_edge, path) in [
+            (Edge::Top, [(30., 10.), (20., RELEASE)]),
+            (Edge::Bottom, [(30., VH - 10.), (20., VH - RELEASE)]),
+            (Edge::Left, [(10., 30.), (RELEASE, 20.)]),
+        ] {
+            let occupied = EdgeSet {
+                left: occupied_edge == Edge::Left,
+                top: occupied_edge == Edge::Top,
+                bottom: occupied_edge == Edge::Bottom,
+            };
+            let mut gesture = EdgeGesture::new();
+            let decision = walk(&mut gesture, occupied, &path);
+            assert_eq!(decision, EdgeDecision::default(), "收回线上仍独占空间");
+        }
+    }
+
+    #[test]
+    fn a_blocked_push_requires_fresh_movement_after_release() {
+        let closing = EdgeLifecycle::new(
+            EdgeSet::default(),
+            EdgeSet {
+                top: true,
+                ..Default::default()
+            },
+        );
+        let mut gesture = EdgeGesture::new();
+        let blocked = walk_lifecycle(&mut gesture, closing, &[(20., 80.), (0., 80.)]);
+        assert_eq!(blocked, EdgeDecision::default());
+
+        let released = EdgeLifecycle::default();
+        let stopped = gesture.on_move(point(px(0.), px(80.)), px(VH), released);
+        assert_eq!(stopped, EdgeDecision::default(), "占用释放不兑现旧的推动");
+        let moved_away = gesture.on_move(point(px(20.), px(80.)), px(VH), released);
+        assert_eq!(moved_away, EdgeDecision::default());
+        let pushed_again = gesture.on_move(point(px(10.), px(80.)), px(VH), released);
+        assert_only_expands(pushed_again, Edge::Left);
+    }
+
+    #[test]
+    fn each_event_preserves_exclusive_occupancy() {
+        let mut lifecycles = vec![EdgeLifecycle::default()];
+        for occupied_edge in Edge::ALL {
+            let occupied = EdgeSet {
+                left: occupied_edge == Edge::Left,
+                top: occupied_edge == Edge::Top,
+                bottom: occupied_edge == Edge::Bottom,
+            };
+            lifecycles.extend([
+                EdgeLifecycle::new(occupied, occupied),
+                EdgeLifecycle::new(EdgeSet::default(), occupied),
+            ]);
+        }
+        let positions: Vec<_> = [5., 20., 45.]
+            .into_iter()
+            .flat_map(|horizontal| {
+                [5., 20., 45., VH / 2., VH - 45., VH - 20., VH - 5.]
+                    .map(|vertical| (horizontal, vertical))
+            })
+            .collect();
+        for lifecycle in lifecycles {
+            for &start in &positions {
+                for &end in &positions {
+                    let mut gesture = EdgeGesture::new();
+                    let decision = walk_lifecycle(&mut gesture, lifecycle, &[start, end]);
+                    let expanded_count = Edge::ALL
+                        .into_iter()
+                        .filter(|&edge| expands(decision, edge))
+                        .count();
+                    assert!(
+                        expanded_count <= 1,
+                        "单事件最多展开一边: {lifecycle:?} {start:?} → {end:?}: {decision:?}"
+                    );
+                    for edge in Edge::ALL {
+                        if expands(decision, edge) {
+                            assert!(
+                                Edge::ALL.into_iter().all(|other| {
+                                    other == edge || !lifecycle.occupied.get(other)
+                                }),
+                                "别的边尚未释放占用: {lifecycle:?} {start:?} → {end:?}: {decision:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
