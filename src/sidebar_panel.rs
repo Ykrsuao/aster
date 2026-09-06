@@ -1,7 +1,10 @@
+mod mode_switch;
+
 use std::time::Duration;
 
 use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon};
+use mode_switch::{Mode, ModeSwitch, ModeView};
 
 use crate::assets::icons;
 use crate::page::{Page, Router};
@@ -23,25 +26,6 @@ struct PanelResizeDrag;
 impl Render for PanelResizeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         Empty
-    }
-}
-
-/// 模式选择:Cowork(协作) / Code(编码)。
-#[derive(PartialEq, Clone, Copy)]
-enum Mode {
-    Cowork,
-    Code,
-}
-
-impl Mode {
-    /// 切换器里本模式对应的滑块位置(0=左半区,1=右半区)。
-    /// 用 match 而非 `== Cowork` 的二元判断:加第三个模式时编译器会点出这里,
-    /// 不会静默把新模式映射到右半区。
-    fn slider_pos(self) -> f32 {
-        match self {
-            Self::Cowork => 0.,
-            Self::Code => 1.,
-        }
     }
 }
 
@@ -99,7 +83,7 @@ impl PanelEntry {
     /// 内容的那个谓词(2026-08-26 收口)。
     fn visible_in(self, mode: Mode) -> bool {
         match self {
-            Self::Project | Self::Schedule => mode == Mode::Cowork,
+            Self::Project | Self::Schedule => mode == Mode::Work,
             Self::NewTask | Self::Extensions => true,
         }
     }
@@ -141,27 +125,13 @@ impl PanelEntry {
     fn label(self, mode: Mode) -> &'static str {
         match self {
             Self::NewTask => match mode {
-                Mode::Cowork => "新建任务",
+                Mode::Work => "新建任务",
                 Mode::Code => "新建会话",
             },
             Self::Project => "项目",
             Self::Schedule => "定时任务",
             Self::Extensions => "扩展",
         }
-    }
-}
-
-/// 切模式后的选中行:原行在新模式仍可见就留着,不可见则回落到「新建」行。
-///
-/// 不回落的话,在 Cowork 选中「项目」再切去 Code,那一行随之卸载,整个面板
-/// 一处高亮都没有,读不出当前所在页。
-///
-/// 抽成纯函数是为了能单测——规则本身跟 gpui 无关,而 [`SidebarPanel::set_mode`]
-/// 要 `Context`,连着写就一行测试也落不了地(同 `edge_gesture.rs` 的抽法)。
-fn entry_after_mode_change(selected: Option<PanelEntry>, mode: Mode) -> Option<PanelEntry> {
-    match selected {
-        Some(entry) if !entry.visible_in(mode) => Some(PanelEntry::NewTask),
-        unchanged => unchanged,
     }
 }
 
@@ -185,15 +155,7 @@ pub struct SidebarPanel {
     /// 当前在哪一页。**自己 read,不由根视图下传**:`Render` 里拿不到外部参数,
     /// 而根视图另存一份再 set 同步就是漂移的形状(理由见 `page.rs` 的 [`Router`])。
     router: Entity<Router>,
-    /// 当前选中模式。
-    mode: Mode,
-    /// 入口行单选态:点击选中并常亮,再点别行则换灯。
-    /// 默认选中「新建任务」——当前主区(输入卡页)即新建任务页,选中态反映所在页。
-    selected_entry: Option<PanelEntry>,
-    /// 模式切换计数器:每次切换模式时自增,驱动滑块动画重放。
-    mode_epoch: usize,
-    /// 滑块动画起点(0=Cowork 位,1=Code 位):切换时记下旧位置,从旧位滑到新位。
-    slider_from: f32,
+    mode_switch: ModeSwitch,
     /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
     /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
     row_motion: [RowMotion; PanelEntry::COUNT],
@@ -219,10 +181,7 @@ impl SidebarPanel {
             reveal: RevealController::new(TargetState::Open, cx),
             resize: ResizeDrag::new(PANEL_W),
             router,
-            mode: Mode::Cowork,
-            selected_entry: Some(PanelEntry::NewTask),
-            mode_epoch: 0,
-            slider_from: 0.,
+            mode_switch: ModeSwitch::new(),
             row_motion: [RowMotion::default(); PanelEntry::COUNT],
         }
     }
@@ -242,9 +201,7 @@ impl SidebarPanel {
 
     fn expand(&mut self, cx: &mut Context<Self>) {
         if reveal::set_target(self, TargetState::Open, cx) {
-            // 外层 reveal 的 epoch 变了,滑块动画状态随祖先 id 重置、会重放一遍:
-            // 把起点对齐到当前模式的位置,from==to 动画自然静止,重开面板不闪滑
-            self.slider_from = self.mode.slider_pos();
+            self.mode_switch.on_panel_expand();
         }
     }
 
@@ -252,18 +209,10 @@ impl SidebarPanel {
         reveal::set_target(self, TargetState::Closed, cx);
     }
 
-    /// 切换模式:滑块从旧位续走,并把在新模式里不存在的选中态收回「新建」行
-    /// (回落规则与理由见 [`entry_after_mode_change`])。
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if self.mode == mode {
-            return;
+        if self.mode_switch.set_mode(mode) {
+            cx.notify();
         }
-        // 滑块起点取**旧**模式的位置,从旧位滑到新位,不从端点重放
-        self.slider_from = self.mode.slider_pos();
-        self.mode = mode;
-        self.mode_epoch += 1;
-        self.selected_entry = entry_after_mode_change(self.selected_entry, mode);
-        cx.notify();
     }
 
     /// 入口行图标的一次性动效:悬停进入时点起,定时器到点熄灭。
@@ -298,10 +247,7 @@ impl SidebarPanel {
         PanelView {
             width: self.resize.width(),
             page,
-            mode: self.mode,
-            mode_epoch: self.mode_epoch,
-            slider_from: self.slider_from,
-            selected: self.selected_entry,
+            mode: self.mode_switch.view(),
             row_motion: self.row_motion,
         }
     }
@@ -318,10 +264,7 @@ struct PanelView {
     width: f32,
     /// 当前页,决定面板里放什么(见 [`panel_body`])。
     page: Page,
-    mode: Mode,
-    mode_epoch: usize,
-    slider_from: f32,
-    selected: Option<PanelEntry>,
+    mode: ModeView,
     row_motion: [RowMotion; PanelEntry::COUNT],
 }
 
@@ -364,10 +307,11 @@ fn mode_item(
         )
 }
 
-/// 模式切换器:顶部长矩形容器,左侧 users+Cowork,右侧 code+Code,滑块跟随选中项。
+/// 模式切换器:顶部长矩形容器,左侧 users+Work,右侧 code+Code,滑块跟随选中项。
 /// 宽度跟随面板宽度,左右各留 8px 边距。
 fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
-    let current = v.mode;
+    let mode = v.mode;
+    let current = mode.current;
     let switcher_w = v.width - 16.; // 减去左右各 8px 边距
     let switcher_h = 36.;
     let item_w = (switcher_w - 8.) / 2.; // 4px 内衬后的半区宽,滑块正好盖满一个半区
@@ -383,14 +327,9 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
         .p(px(4.))
         .relative()
         .child({
-            // 滑块:绝对定位,从旧位(slider_from)滑到选中项位置,不从端点重放。
-            // mode_epoch 必须放在**动画 id** 里:gpui 按动画元素自身的 id 存进度,
-            // oneshot 播完即停;id 不变就永不重放(挂在内层 div id 上无效)。
-            let to = current.slider_pos();
-            let from = v.slider_from;
             div()
                 .absolute()
-                .left(px(4. + to * item_w))
+                .left(px(4. + mode.slider_position(1.) * item_w))
                 .top(px(4.))
                 .w(px(item_w))
                 .h(px(switcher_h - 8.))
@@ -398,16 +337,18 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
                 .rounded_md()
                 .shadow_sm()
                 .with_animation(
-                    ("mode-switcher-slide", v.mode_epoch),
+                    mode.animation_id(),
                     Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
-                    move |s, delta| s.left(px(4. + (from + (to - from) * delta) * item_w)),
+                    move |slider, progress| {
+                        slider.left(px(4. + mode.slider_position(progress) * item_w))
+                    },
                 )
         })
         .child(mode_item(
-            Mode::Cowork,
+            Mode::Work,
             current,
             icons::LIST_TODO,
-            "Cowork",
+            "Work",
             entity,
         ))
         .child(mode_item(
@@ -430,7 +371,7 @@ fn panel_entry_row(
     entry: PanelEntry,
     entity: &Entity<SidebarPanel>,
 ) -> impl IntoElement {
-    let selected = v.selected == Some(entry);
+    let selected = v.mode.selected == Some(entry);
     let icon = entry.icon();
     let e = entity.clone();
     let e2 = entity.clone();
@@ -474,8 +415,7 @@ fn panel_entry_row(
     });
     row.on_click(move |_, _, cx| {
         e.update(cx, |p, cx| {
-            if p.selected_entry != Some(entry) {
-                p.selected_entry = Some(entry);
+            if p.mode_switch.select_entry(Some(entry)) {
                 cx.notify();
             }
         })
@@ -487,7 +427,7 @@ fn panel_entry_row(
         icon,
         v.row_motion[entry.idx()],
     )))
-    .child(div().text_size(px(13.)).child(entry.label(v.mode)))
+    .child(div().text_size(px(13.)).child(entry.label(v.mode.current)))
 }
 
 /// 列表区的一个分组:深色实字标题 + 浅灰空态文案。
@@ -524,7 +464,7 @@ fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoE
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
 ///
-/// Cowork 四行(新建任务 / 项目 / 定时任务 / 扩展);Code 两行——编码模式不带项目管理
+/// Work 四行(新建任务 / 项目 / 定时任务 / 扩展);Code 两行——编码模式不带项目管理
 /// 与调度入口。图标规格与文案都向 entry 自己要(`icon()` / `label(mode)`),这里不再
 /// 复述一遍——**曾经这里另写了一份 `match v.mode`,与有测试守着的 `visible_in` 各说
 /// 一套,而决定屏上内容的是这里那份**(2026-08-26 收口)。
@@ -533,7 +473,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
     let mut rows = v_flex().w_full().flex_none();
     let mut first = true;
     for entry in PanelEntry::ALL {
-        if !entry.visible_in(v.mode) {
+        if !entry.visible_in(v.mode.current) {
             continue;
         }
         // 首行 mt12:行顶 y=64、图标 y 72..85(含 +1 光学补正,见 panel_entry_row);
@@ -577,8 +517,8 @@ fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
                     .child(list_section("项目", "没有项目", 24.))
                     .child(list_section(
                         "最近",
-                        match v.mode {
-                            Mode::Cowork => "无任务",
+                        match v.mode.current {
+                            Mode::Work => "无任务",
                             Mode::Code => "无会话",
                         },
                         22.,
@@ -640,47 +580,7 @@ impl Render for SidebarPanel {
 mod tests {
     // 只导纯逻辑项:`use super::*` 会把 gpui 的巨型泛型元素类型一并导入,
     // 撑爆 #[test] 宏展开的递归限制(本文件是元素工厂,几乎全是泛型)。
-    use super::{entry_after_mode_change, Mode, PanelEntry};
-
-    /// 切到 Code 时,只在 Cowork 出现的行要把选中态交还给「新建」行——否则那行
-    /// 随之卸载,整个面板一处高亮都没有,读不出当前所在页。
-    #[test]
-    fn selection_falls_back_when_the_row_leaves_the_new_mode() {
-        for gone in [PanelEntry::Project, PanelEntry::Schedule] {
-            assert_eq!(
-                entry_after_mode_change(Some(gone), Mode::Code),
-                Some(PanelEntry::NewTask)
-            );
-        }
-    }
-
-    /// 两个模式都有的行不该被回落——切模式时选中态跨模式保持。
-    #[test]
-    fn selection_survives_when_the_row_exists_in_both_modes() {
-        for kept in [PanelEntry::NewTask, PanelEntry::Extensions] {
-            for mode in [Mode::Cowork, Mode::Code] {
-                assert_eq!(entry_after_mode_change(Some(kept), mode), Some(kept));
-            }
-        }
-    }
-
-    /// 切回 Cowork 时那两行重新出现,但选中态已经在上一步交给「新建」了,
-    /// 不该凭空还原——回落是单向的。
-    #[test]
-    fn falling_back_is_not_undone_by_switching_back() {
-        let after_code = entry_after_mode_change(Some(PanelEntry::Project), Mode::Code);
-        assert_eq!(
-            entry_after_mode_change(after_code, Mode::Cowork),
-            Some(PanelEntry::NewTask)
-        );
-    }
-
-    /// 没有选中行时不该凭空点亮一行。
-    #[test]
-    fn no_selection_stays_empty() {
-        assert_eq!(entry_after_mode_change(None, Mode::Code), None);
-        assert_eq!(entry_after_mode_change(None, Mode::Cowork), None);
-    }
+    use super::{Mode, PanelEntry};
 
     /// 每个入口在**至少一个**模式下可见:某行若两个模式都不出现,它就永远进不了
     /// 界面,而回落规则会把选中态推给它 —— `visible_in` 加分支时这条会先红。
@@ -688,7 +588,7 @@ mod tests {
     fn every_entry_is_reachable_in_some_mode() {
         for entry in PanelEntry::ALL {
             assert!(
-                entry.visible_in(Mode::Cowork) || entry.visible_in(Mode::Code),
+                entry.visible_in(Mode::Work) || entry.visible_in(Mode::Code),
                 "{entry:?} 在两个模式下都不可见,永远进不了界面"
             );
         }
@@ -697,7 +597,7 @@ mod tests {
     /// 回落目标本身必须在任意模式下都可见,否则回落等于把选中态扔进虚空。
     #[test]
     fn the_fallback_target_is_always_visible() {
-        assert!(PanelEntry::NewTask.visible_in(Mode::Cowork));
+        assert!(PanelEntry::NewTask.visible_in(Mode::Work));
         assert!(PanelEntry::NewTask.visible_in(Mode::Code));
     }
 
@@ -741,14 +641,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            visible(Mode::Cowork),
+            visible(Mode::Work),
             vec![
                 PanelEntry::NewTask,
                 PanelEntry::Project,
                 PanelEntry::Schedule,
                 PanelEntry::Extensions,
             ],
-            "Cowork 应是四行,且按 idx 顺序"
+            "Work 应是四行,且按 idx 顺序"
         );
         assert_eq!(
             visible(Mode::Code),
@@ -757,18 +657,18 @@ mod tests {
         );
     }
 
-    /// 「新建」行的文案随模式变(Cowork 任务 / Code 会话),其余行不变——
+    /// 「新建」行的文案随模式变(Work 任务 / Code 会话),其余行不变——
     /// 这是「改 label 而不新增变体」那条决定的落点。
     #[test]
     fn only_the_new_entry_is_relabelled_per_mode() {
-        assert_eq!(PanelEntry::NewTask.label(Mode::Cowork), "新建任务");
+        assert_eq!(PanelEntry::NewTask.label(Mode::Work), "新建任务");
         assert_eq!(PanelEntry::NewTask.label(Mode::Code), "新建会话");
         for entry in PanelEntry::ALL {
             if entry == PanelEntry::NewTask {
                 continue;
             }
             assert_eq!(
-                entry.label(Mode::Cowork),
+                entry.label(Mode::Work),
                 entry.label(Mode::Code),
                 "{entry:?} 的文案不该随模式变"
             );

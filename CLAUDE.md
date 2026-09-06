@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 105 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式切换的选中态回落(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 113 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -94,7 +94,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。
 - `RevealController` 用与 GPUI 渲染相同的缓动式(`1-(1-t)^5`)采样当前画面,中途反向从当前尺寸续走；插值只有 `lerp_size` 一处。`anim_id(key, epoch)` 同时隔离实例与转场,避免三条边串台或 oneshot 不重放。
 - 测试经一个 `RevealHost` 假 adapter 和显式 `Instant` 覆盖目标/占用矩阵、159/160ms 边界、正常释放、`close → open → close` 过期票据、反向续走与重复目标；150/160ms 字面契约、GPUI 缓动一致性和动画身份保留内部契约测试。
-- **仓库里还有两处自己手拼动画 id**,它们各是独立动画、不走 reveal 的交接:模式切换器滑块(`sidebar_panel.rs`,200ms,`mode_epoch`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
+- **仓库里还有两处独立的动画身份**,它们不走 reveal 的交接:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeView::animation_id`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 
@@ -102,9 +102,10 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
 - **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,输出新宽度,返回「宽度是否变了」让调用方决定要不要 notify。`Render` 里只剩 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,拖过上下限再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 清锚挂在拖拽**开始**(gpui 没有可靠的结束事件),所以两轮之间锚点是陈旧的。锚点状态刻意用 `Arming`/`Set` 两态枚举而非 `Option`——那个 `None` 的实际含义是「下一个 move 拿来记锚」,不是「没有锚点」。
-- **模式切换器**:Cowork / Code。滑块起点取**旧**模式位置滑向新位。重开面板时 `expand()` 会把 `slider_from` 对齐到当前模式,`from == to` 动画自然静止,不闪滑。两项(`mode_item`)与滑块位置(`Mode::slider_pos`)都只有一份实现——原先两项是 36 行逐字复制,漏改一处切换器就左右不对称。
+- **模式切换器**:Work / Code,保留 200ms `ease_out_quint`。滑块从**旧模式的端点**滑向新位,连续切换也沿用这条规则,本次不改为追踪屏上瞬时位置。两项(`mode_item`)与模式位置(`Mode::slider_pos`)都只有一份实现;滑块渲染直接用 `ModeView::animation_id` 与 `slider_position`,不再自己拼动画身份和插值。
+- **模式状态在私有模块 `sidebar_panel/mode_switch.rs::ModeSwitch` 内统一转移**(2026-09-06):`set_mode` 一次更新模式、选中态回落、滑块起点与 epoch;重复点当前模式返回 false,既不重播也不要求重绘。`select_entry` 只改选中态,不碰滑块;重复选择也返回 false。`on_panel_expand` 只把滑块起点收束到当前模式,不改模式/选中态/epoch,所以重开不闪滑、下次切换仍正常播放。`SidebarPanel` 只持有这份状态并接线,`PanelView` 嵌入 `ModeView` 值快照;字段不能从界面一侧拆开写。原来只测回落函数的四项测试已换成实际转移接口测试,连默认态、连续切换、重复点击、选中与动画互不干扰、重开复位一并覆盖。页状态归属与图标动效不在这次改动范围内。
 - **入口行**:`PanelEntry` 同组单选,默认选中 NewTask,**它自己管着全部四样东西**——`idx`(row_motion 下标)、`key`(元素/动画 id)、`visible_in`(哪个模式出现)、`icon`(图标规格)、`label(mode)`(文案)。渲染侧 `entry_rows` 只是「遍历 `PanelEntry::ALL`、按 `visible_in` 过滤、首个可见行留 mt12 其余 3」。**2026-08-26 收口的坑**:以前 `entry_rows` 里另写了一份 `match v.mode` 决定实际排布,与有 6 个测试守着的 `visible_in` 各说一套——**测试守的谓词不是决定屏上内容的那个谓词**。现在只有一处编码。
-- Project / Schedule 只在 Cowork 出现;NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;规则抽在纯函数 `entry_after_mode_change` 里并有测试(`set_mode` 要 `Context`,连着写就测不了)。
+- Project / Schedule 只在 Work 出现;NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;这条规则由 `ModeSwitch::set_mode` 与其他模式状态一起执行、一起测试。共有行与空选中保持不变,切回 Work 不恢复已经回落掉的旧选中项。
 - `PanelEntry::ALL` 是数组字面量,**加变体时编译器不点它**(其余几个 `match` 会点),由 `idx_is_a_bijection_over_all_entries` 兜底;漏登记的另一个后果是那个变体没人构造,`dead_code` 也会响。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
 - **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**:① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在播放中。**规则本身在 `row_icon.rs::RowMotion::start` / `finish`**(纯转移、连测试):已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。`play_row_motion` 只剩「起个定时器、到点回来问一句」——`cx.spawn` 是接线不是规则。
@@ -128,7 +129,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **两处按页分支都用穷尽 `match` 而非 `if page == Chat`**:加页时编译器会各点一次「这一页纸上/面板里放什么」,`if` 的 else 会静默把新页给成空白。**这是两个决定,当前答案相同只是巧合**——一页的纸与它的面板会各自演化,所以刻意不抽成 `has_content()` 之类的共用谓词。
 - **面板壳三页共用、内容随页变**:开合态、宽度、用户拖出的值、模式、选中行、动效状态全在同一个 `SidebarPanel` 实例上,切页不重建。理由是「面板开着吗、多宽」是**布局偏好而非页的属性**(同 VS Code 侧栏切 Explorer/Search 不各记一份)。**已知代价,刻意接受**:在还没内容的两页按底栏 panel-left 会开合出一条纯色空面板——那是那两页没内容造成的,不是共用造成的。
 - **`ai_input` 构造一次、只在会话页渲染**,所以草稿与已选工作文件夹跨页保持——离开一页不该丢掉正在写的东西。
-- **一处待决,现在不动**:`mode` / `selected_entry` / `row_motion` 语义上是**会话页**的状态(Cowork/Code 是会话的概念),却存在共用的壳上。目前无害(另两页不渲染它们,也改不动),等工作台真有了面板内容再决定是搬进页状态还是每页一套。提前拆就是猜。
+- **一处待决,现在不动**:Work/Code 模式与选中行(`ModeSwitch`)、图标动效(`row_motion`)语义上是**会话页**的状态,却仍由共用的 `SidebarPanel` 持有。目前无害(另两页不渲染它们,也改不动),等工作台真有了面板内容再决定是搬进页状态还是每页一套。提前拆就是猜。
 
 ### 状态组件 vs 纯函数
 
