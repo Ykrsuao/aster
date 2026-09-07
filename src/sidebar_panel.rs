@@ -188,12 +188,12 @@ impl SidebarPanel {
 
     /// 底栏按钮反映用户意图，所以收回指令接受后立即熄灭，不等动画卸载。
     pub fn is_target_open(&self) -> bool {
-        reveal::status(self).target() == TargetState::Open
+        reveal::target(self) == TargetState::Open
     }
 
     /// 点击开关:开则收、收则开(从当前屏上尺寸续走,不闪跳)。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        match reveal::status(self).target() {
+        match reveal::target(self) {
             TargetState::Open => self.collapse(cx),
             TargetState::Closed => self.expand(cx),
         }
@@ -535,7 +535,8 @@ impl Render for SidebarPanel {
         // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
         // `Router::go_to` 的 notify 据此让整窗失效(机制同 `project::Project`)。
         let page = self.router.read(cx).current();
-        reveal::render(self, |panel| {
+        let now = cx.background_executor().now();
+        reveal::render(self, now, |panel| {
             // 右缘拖拽柄:on_drag 记起点(渲染 Empty 无拖影),on_drag_move 全局跟手
             // (GPUI drag session 内 mouse move 走 capture 广播,鼠标拖出柄外不丢)。
             let make_handle = || {

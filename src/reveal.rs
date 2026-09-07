@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, ease_out_quint, px, Animation, AnimationElement, AnimationExt, AnyElement, Context, Div,
-    IntoElement, Styled,
+    IntoElement, Styled, Task,
 };
 
 /// 开合动画时长。渲染、反向续走与卸载余量都从本模块取同一份值。
@@ -23,22 +23,12 @@ enum OccupancyState {
     Occupied,
 }
 
-/// 调用方能观察到的显隐状态。目标态与占用态刻意分开，避免 `Closing` 被误读。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct RevealStatus {
-    target: TargetState,
-    occupancy: OccupancyState,
-}
-
-impl RevealStatus {
-    pub(crate) fn target(self) -> TargetState {
-        self.target
-    }
-
-    pub(crate) fn is_occupied(self) -> bool {
-        self.occupancy == OccupancyState::Occupied
-    }
-}
+// 目标态与占用态刻意分成 [`target`] / [`is_occupied`] 两个读口,调用方按名字选语义。
+//
+// 原先是一个 `RevealStatus { target, occupancy }` 快照 + 两个访问器。2026-09-07 起
+// 占用的读取需要时钟(见 [`RevealController::release_due`])而目标态不需要,快照因此
+// 只剩一个字段有人读——**没有一个调用方同时要两半**:底栏按钮与同边反向只看目标态,
+// 跨边排他只看占用态。留着那个壳就得让读目标态的地方也捧一个 `now` 进来。
 
 /// 显隐尺寸落在哪一维。adapter 提供这个事实，动画实现负责真正应用尺寸。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,6 +141,16 @@ pub(crate) struct RevealController {
     epoch: usize,
     animation_from: f32,
     animation_started: Instant,
+    /// 本轮收回的占用释放时刻。**占用到期即视为已释放,不等票据**——
+    /// 释放曾经只由 [`set_target`] 里 `.detach()` 出去的定时器兑现,那个 task 一旦
+    /// 没跑完(2026-09-07 真机日志:底边快速开→关往复后 `occupied` 永久挂 true),
+    /// 边缘手势的同屏排他就把三条边全锁死,只能重启。现在它是兜底的第二条路:
+    /// task 是正常路径,这个到期时刻保证最坏情况只晚 10ms,不会永久锁死。
+    release_due: Option<Instant>,
+    /// 本轮收回的释放定时器。**存在控制器上而不是 `.detach()`**:新一轮收回覆盖旧
+    /// 句柄(旧 task 随之取消),展开时清空,于是「一轮收回对应一个在飞的释放」由
+    /// 所有权保证,`epoch` 守卫从唯一防线降级成冗余保险。
+    release_task: Option<Task<()>>,
 }
 
 impl RevealController {
@@ -170,18 +170,27 @@ impl RevealController {
             epoch: 0,
             animation_from: 0.,
             animation_started: now,
+            release_due: None,
+            release_task: None,
         }
     }
 
-    fn status(&self) -> RevealStatus {
-        RevealStatus {
-            target: self.target,
-            occupancy: self.occupancy,
+    /// 占用态,**已过收回到期时刻的一律算已释放**。
+    ///
+    /// 只读一个 `occupancy` 字段的话,释放就完全押在定时器 task 上;那个 task 没跑
+    /// 就是永久 `Occupied`(见 [`Self::release_due`] 的注释)。这里把「到期」也算进去,
+    /// 于是占用最长只会比动画多 10ms,与是否有 task 无关。
+    fn occupancy_at(&self, now: Instant) -> OccupancyState {
+        if self.occupancy == OccupancyState::Occupied
+            && self.release_due.is_some_and(|due| now >= due)
+        {
+            return OccupancyState::Released;
         }
+        self.occupancy
     }
 
-    fn animation(&self) -> Option<RevealAnimation> {
-        (self.occupancy == OccupancyState::Occupied).then_some(RevealAnimation {
+    fn animation_at(&self, now: Instant) -> Option<RevealAnimation> {
+        (self.occupancy_at(now) == OccupancyState::Occupied).then_some(RevealAnimation {
             direction: self.direction,
             epoch: self.epoch,
             from: self.animation_from,
@@ -202,14 +211,20 @@ impl RevealController {
             TargetState::Open => {
                 self.occupancy = OccupancyState::Occupied;
                 self.direction = RevealDirection::Opening;
+                // 反向展开:上一轮收回的到期时刻与定时器一起作废,否则那个到期时刻会
+                // 在本轮展开途中把占用判成已释放,别的边就能挤进来。
+                self.release_due = None;
+                self.release_task = None;
                 TargetChange::changed(None)
             }
             TargetState::Closed => {
-                // 收回开始只改变目标；占用一直保留到当前票据在 160ms 后兑现。
+                // 收回开始只改变目标；占用保留到 160ms 后,由票据或到期时刻兑现。
                 self.direction = RevealDirection::Closing;
+                let due_at = now + HIDE_DELAY;
+                self.release_due = Some(due_at);
                 TargetChange::changed(Some(ReleaseTicket {
                     epoch: self.epoch,
-                    due_at: now + HIDE_DELAY,
+                    due_at,
                 }))
             }
         }
@@ -226,11 +241,13 @@ impl RevealController {
         }
 
         self.occupancy = OccupancyState::Released;
+        self.release_due = None;
+        self.release_task = None;
         true
     }
 
     fn size_now(&self, extent: f32, now: Instant) -> f32 {
-        if self.occupancy == OccupancyState::Released {
+        if self.occupancy_at(now) == OccupancyState::Released {
             return 0.;
         }
         let elapsed = now.saturating_duration_since(self.animation_started);
@@ -264,7 +281,11 @@ pub(crate) fn set_target<T: RevealHost>(
 
     cx.notify();
     if let Some(ticket) = change.release_ticket {
-        cx.spawn(async move |this, cx| {
+        // **句柄存回控制器,不 `.detach()`。** detach 把「这一轮收回必须释放占用」的
+        // 存活性交给了 executor:2026-09-07 真机日志里底边快速开→关往复后,占用永久
+        // 挂在 true 上,三条边被同屏排他全锁死。存回去之后新一轮收回覆盖旧句柄
+        // (旧 task 随之取消),一轮收回恰好对应一个在飞的释放。
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HIDE_DELAY).await;
             this.update(cx, |host, cx| {
                 if release_at(host, ticket, cx.background_executor().now()) {
@@ -272,21 +293,34 @@ pub(crate) fn set_target<T: RevealHost>(
                 }
             })
             .ok();
-        })
-        .detach();
+        });
+        host.reveal_controller_mut().release_task = Some(task);
     }
     true
 }
 
-/// 读取目标态与占用态；调用方不接触内部转场阶段或票据。
-pub(crate) fn status<T: RevealHost>(host: &T) -> RevealStatus {
-    host.reveal_controller().status()
+/// 目标态。**不受释放到期影响,所以读它不需要时钟**——底栏按钮那类「反映用户意图」
+/// 的调用方走这里,不必为了一个 bool 去取一次 now。
+pub(crate) fn target<T: RevealHost>(host: &T) -> TargetState {
+    host.reveal_controller().target
+}
+
+/// 是否仍占着界面空间(收回动画的 160ms 内算占着)。
+///
+/// **要 `now`**:占用的释放同时由定时器与到期时刻两条路兑现(见
+/// [`RevealController::release_due`]),少了时钟就只剩定时器那一条。
+pub(crate) fn is_occupied<T: RevealHost>(host: &T, now: Instant) -> bool {
+    host.reveal_controller().occupancy_at(now) == OccupancyState::Occupied
 }
 
 /// 渲染仍占用空间的区域。尺寸、动画 id、缓动与开合方向全部由本模块应用。
 /// `element` 延迟构造，已释放时不会徒然搭建整棵面板元素树。
-pub(crate) fn render<T: RevealHost>(host: &T, element: impl FnOnce(&T) -> Div) -> AnyElement {
-    let Some(animation) = host.reveal_controller().animation() else {
+pub(crate) fn render<T: RevealHost>(
+    host: &T,
+    now: Instant,
+    element: impl FnOnce(&T) -> Div,
+) -> AnyElement {
+    let Some(animation) = host.reveal_controller().animation_at(now) else {
         return div().into_any_element();
     };
     let spec = host.reveal_spec();
@@ -341,10 +375,10 @@ mod tests {
         let closed = TestHost::new(TargetState::Closed, now);
         let open = TestHost::new(TargetState::Open, now);
 
-        assert_eq!(status(&closed).target(), TargetState::Closed);
-        assert!(!status(&closed).is_occupied());
-        assert_eq!(status(&open).target(), TargetState::Open);
-        assert!(status(&open).is_occupied());
+        assert_eq!(target(&closed), TargetState::Closed);
+        assert!(!is_occupied(&closed, now));
+        assert_eq!(target(&open), TargetState::Open);
+        assert!(is_occupied(&open, now));
     }
 
     #[test]
@@ -356,8 +390,8 @@ mod tests {
 
         assert!(change.changed);
         assert!(change.release_ticket.is_none());
-        assert_eq!(status(&host).target(), TargetState::Open);
-        assert!(status(&host).is_occupied());
+        assert_eq!(target(&host), TargetState::Open);
+        assert!(is_occupied(&host, now));
     }
 
     #[test]
@@ -368,17 +402,14 @@ mod tests {
             .release_ticket
             .unwrap();
 
+        let almost = now + HIDE_DELAY - Duration::from_millis(1);
         assert_eq!(ticket.due_at, now + Duration::from_millis(160));
-        assert_eq!(status(&host).target(), TargetState::Closed);
-        assert!(status(&host).is_occupied());
-        assert!(!release_at(
-            &mut host,
-            ticket,
-            now + HIDE_DELAY - Duration::from_millis(1)
-        ));
-        assert!(status(&host).is_occupied());
+        assert_eq!(target(&host), TargetState::Closed);
+        assert!(is_occupied(&host, now));
+        assert!(!release_at(&mut host, ticket, almost));
+        assert!(is_occupied(&host, almost));
         assert!(release_at(&mut host, ticket, now + HIDE_DELAY));
-        assert!(!status(&host).is_occupied());
+        assert!(!is_occupied(&host, now + HIDE_DELAY));
         assert!(!release_at(&mut host, ticket, now + HIDE_DELAY));
     }
 
@@ -406,13 +437,17 @@ mod tests {
         .release_ticket
         .unwrap();
 
+        // 旧票据到期在 now+160、当前票据在 now+180。取两者之间的 170 检查占用:
+        // 本轮的到期时刻尚未到,占用只能由当前票据兑现,所以这里验的确实是
+        // epoch 守卫而不是到期兜底。
         let both_due = now + Duration::from_millis(180);
-        assert_eq!(status(&host).target(), TargetState::Closed);
-        assert!(status(&host).is_occupied());
-        assert!(!release_at(&mut host, old_ticket, both_due));
-        assert!(status(&host).is_occupied());
+        let between = now + Duration::from_millis(170);
+        assert_eq!(target(&host), TargetState::Closed);
+        assert!(is_occupied(&host, between));
+        assert!(!release_at(&mut host, old_ticket, between));
+        assert!(is_occupied(&host, between));
         assert!(release_at(&mut host, current_ticket, both_due));
-        assert!(!status(&host).is_occupied());
+        assert!(!is_occupied(&host, both_due));
     }
 
     #[test]
@@ -423,10 +458,10 @@ mod tests {
         transition_at(&mut host, TargetState::Closed, close_at);
 
         let reopen_at = close_at + ANIMATION_DURATION / 2;
-        let closing = host.reveal_controller().animation().unwrap();
+        let closing = host.reveal_controller().animation_at(close_at).unwrap();
         let current = closing.size_at(ease_out_quint_copy(0.5), TEST_EXTENT);
         transition_at(&mut host, TargetState::Open, reopen_at);
-        let reopening = host.reveal_controller().animation().unwrap();
+        let reopening = host.reveal_controller().animation_at(reopen_at).unwrap();
 
         assert!((reopening.size_at(0., TEST_EXTENT) - current).abs() < 1e-6);
     }
@@ -453,37 +488,25 @@ mod tests {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Closed, now);
         assert!(transition_at(&mut host, TargetState::Open, now).changed);
-        let opening = host.reveal_controller().animation().unwrap();
+        let opening = host.reveal_controller().animation_at(now).unwrap();
 
-        assert!(
-            !transition_at(
-                &mut host,
-                TargetState::Open,
-                now + Duration::from_millis(10)
-            )
-            .changed
+        let at10 = now + Duration::from_millis(10);
+        assert!(!transition_at(&mut host, TargetState::Open, at10).changed);
+        assert_eq!(
+            host.reveal_controller().animation_at(at10).unwrap(),
+            opening
         );
-        assert_eq!(host.reveal_controller().animation().unwrap(), opening);
 
-        assert!(
-            transition_at(
-                &mut host,
-                TargetState::Closed,
-                now + Duration::from_millis(20)
-            )
-            .changed
-        );
-        let closing = host.reveal_controller().animation().unwrap();
+        let at20 = now + Duration::from_millis(20);
+        assert!(transition_at(&mut host, TargetState::Closed, at20).changed);
+        let closing = host.reveal_controller().animation_at(at20).unwrap();
         assert!(closing.epoch > opening.epoch);
-        assert!(
-            !transition_at(
-                &mut host,
-                TargetState::Closed,
-                now + Duration::from_millis(30)
-            )
-            .changed
+        let at30 = now + Duration::from_millis(30);
+        assert!(!transition_at(&mut host, TargetState::Closed, at30).changed);
+        assert_eq!(
+            host.reveal_controller().animation_at(at30).unwrap(),
+            closing
         );
-        assert_eq!(host.reveal_controller().animation().unwrap(), closing);
     }
 
     /// 反向续走的采样式必须与 gpui 实际渲染使用的缓动逐点一致。
@@ -505,6 +528,78 @@ mod tests {
     fn the_animation_id_carries_both_the_key_and_the_epoch() {
         assert_ne!(anim_id("spacer", 1), anim_id("spacer", 2));
         assert_ne!(anim_id("left-spacer", 1), anim_id("top-spacer", 1));
+    }
+
+    /// **2026-09-07 真机 bug 的回归测试**:释放定时器一次都不跑,占用也必须在
+    /// 160ms 后自行到期。
+    ///
+    /// 原先释放只由 `set_target` 里 `.detach()` 出去的 task 兑现;那条路没跑完时
+    /// `occupied` 永久挂 true,`edge_gesture::blocked_by_other_edge` 于是把**三条边
+    /// 全部**锁死(真机日志:底边快速开→关往复后左/顶/底都推不开,只能重启)。
+    /// 这里刻意**完全不调 `release_at`**——测的就是「没有票据兑现」这个最坏情况。
+    #[test]
+    fn occupancy_expires_on_its_own_when_the_release_timer_never_runs() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Open, now);
+        transition_at(&mut host, TargetState::Closed, now);
+
+        assert!(
+            is_occupied(&host, now + HIDE_DELAY - Duration::from_millis(1)),
+            "160ms 内仍须占布局,否则收回的最后一帧会被挤掉"
+        );
+        assert!(
+            !is_occupied(&host, now + HIDE_DELAY),
+            "到期即算释放:占用不能押在定时器 task 上"
+        );
+        assert!(
+            !is_occupied(&host, now + Duration::from_secs(60)),
+            "久等之后更不该还占着"
+        );
+    }
+
+    /// 快速开→关往复(真机复现路径)之后,占用仍须按**最后一轮**的到期时刻释放,
+    /// 且中途反向展开不能被上一轮的到期时刻提前判成已释放。
+    #[test]
+    fn flipping_open_and_closed_keeps_occupancy_tied_to_the_latest_round() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Closed, now);
+
+        transition_at(&mut host, TargetState::Open, now);
+        let close_at = now + Duration::from_millis(20);
+        transition_at(&mut host, TargetState::Closed, close_at);
+        // 上一轮的到期时刻是 close_at+160;在它之前反向展开。
+        let reopen_at = close_at + Duration::from_millis(40);
+        transition_at(&mut host, TargetState::Open, reopen_at);
+
+        assert!(
+            is_occupied(&host, close_at + HIDE_DELAY),
+            "已经反向展开了,旧的到期时刻不能把占用判掉"
+        );
+
+        let close_again_at = reopen_at + Duration::from_millis(30);
+        transition_at(&mut host, TargetState::Closed, close_again_at);
+        assert!(is_occupied(
+            &host,
+            close_again_at + HIDE_DELAY - Duration::from_millis(1)
+        ));
+        assert!(
+            !is_occupied(&host, close_again_at + HIDE_DELAY),
+            "最后一轮到期后必须释放"
+        );
+    }
+
+    /// 到期兜底不能顺手把「展开中」也判成已释放——那会让展开动画整个不进布局。
+    #[test]
+    fn an_opening_round_is_never_expired_by_the_fallback() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Closed, now);
+        transition_at(&mut host, TargetState::Open, now);
+
+        for after in [0, 160, 1_000, 60_000] {
+            let t = now + Duration::from_millis(after);
+            assert!(is_occupied(&host, t), "展开态在 +{after}ms 被判成已释放");
+            assert!(host.reveal_controller().animation_at(t).is_some());
+        }
     }
 
     #[test]

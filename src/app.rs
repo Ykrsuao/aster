@@ -78,7 +78,10 @@ impl RivusApp {
             bottom: spacer_target_open(Edge::Bottom),
         };
         // Closing 的 160ms 内仍占布局；其它边的排他必须读占用态。
-        let spacer_occupied = |edge: Edge| self.spacers[edge.index()].read(cx).is_occupied();
+        // 时钟从 executor 取(与 reveal 内部同源),占用到期即算释放——不押在定时器
+        // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
+        let now = cx.background_executor().now();
+        let spacer_occupied = |edge: Edge| self.spacers[edge.index()].read(cx).is_occupied(now);
         let occupied = EdgeSet {
             left: spacer_occupied(Edge::Left),
             top: spacer_occupied(Edge::Top),

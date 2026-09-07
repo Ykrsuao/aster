@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 113 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 116 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -86,14 +86,15 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### Reveal 状态模块
 
-`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `status(host)` / `render(host, element)` 三项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
+`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `target(host)` / `is_occupied(host, now)` / `render(host, now, element)` 四项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
 
 - **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。`Closing` 的 160ms 内因此是 `Closed + Occupied`,不是一个含混的「不再 open」。**说这两件事时就用这两个词**,不要漂到「打开状态」/「当前状态」/「已展开」——那几个说法恰好把两个概念混成一个,而它们分开正是本模块存在的理由。
-- `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。两类调用方都经 `status()` 明确选择语义。
+- `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。**两个读口按名字分开**(`target` / `is_occupied`),不再是一个 `status()` 返回的两字段快照——占用要时钟、目标不要,而没有一个调用方同时读两半;合成一个壳就得让读目标态的地方也捧一个 `now` 进来。
 - `set_target` 把转移、通知与 GPUI 定时器接线收在同一处,票据与 timer 统一使用 `background_executor` 的时钟(测试虚拟时钟不会提前触发后永久卡在 Occupied)。重复目标是 no-op、不推进 `epoch`;收回签发带到期时刻的票据,只有「当前 epoch + 目标仍 Closed + 已到 160ms」的票据能释放占用。收回途中反向展开会推进 `epoch`,旧票据到点自动作废。
-- `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。
+- **占用释放有两条路,缺一不可**(2026-09-07,真机 bug):① 释放定时器的 `Task` **存在控制器上,不 `.detach()`**——新一轮收回覆盖旧句柄(旧 task 随之取消),「一轮收回对应一个在飞的释放」由所有权保证,`epoch` 守卫从唯一防线降级成冗余保险;② `is_occupied` 把**到期时刻**也算进去(`release_due`),已过 160ms 的一律算已释放。原先释放只押在 detach 出去的 task 上,那条路没跑完时 `occupied` 永久挂 `true`,而 `edge_gesture::blocked_by_other_edge` 的同屏排他会因此把**三条边全部**锁死,只能重启——真机日志复现路径是底边快速开→关往复。**反向展开时必须一并清掉 `release_due`**,否则上一轮的到期时刻会在本轮展开途中把占用判成已释放,别的边就能挤进来(这条与 ① ② 各有变异验证过的测试)。
+- `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。**它也收 `now`**——「还占着吗」这个判据在渲染与手势两侧必须同源,渲染侧另算一套就会出现「元素还在但手势认为已释放」。
 - `RevealController` 用与 GPUI 渲染相同的缓动式(`1-(1-t)^5`)采样当前画面,中途反向从当前尺寸续走；插值只有 `lerp_size` 一处。`anim_id(key, epoch)` 同时隔离实例与转场,避免三条边串台或 oneshot 不重放。
-- 测试经一个 `RevealHost` 假 adapter 和显式 `Instant` 覆盖目标/占用矩阵、159/160ms 边界、正常释放、`close → open → close` 过期票据、反向续走与重复目标；150/160ms 字面契约、GPUI 缓动一致性和动画身份保留内部契约测试。
+- 测试经一个 `RevealHost` 假 adapter 和显式 `Instant` 覆盖目标/占用矩阵、159/160ms 边界、正常释放、`close → open → close` 过期票据、反向续走与重复目标；另有三条守占用释放的两条路(**定时器一次都不跑时占用仍须到期**、快速开关往复后占用绑最后一轮、到期兜底不许把展开中判成已释放);150/160ms 字面契约、GPUI 缓动一致性和动画身份保留内部契约测试。
 - **仓库里还有两处独立的动画身份**,它们不走 reveal 的交接:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeView::animation_id`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)

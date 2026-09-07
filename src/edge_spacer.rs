@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use gpui::*;
 
 use crate::chrome::BAR_SIZE;
@@ -86,13 +88,15 @@ impl EdgeSpacer {
     }
 
     /// 收回动画仍在布局里时继续算占用，供边缘手势执行同屏排他。
-    pub fn is_occupied(&self) -> bool {
-        reveal::status(self).is_occupied()
+    ///
+    /// **要 `now`**:占用到期即算释放,不押在定时器上(见 `reveal::status`)。
+    pub fn is_occupied(&self, now: Instant) -> bool {
+        reveal::is_occupied(self, now)
     }
 
     /// 手势用目标态判断同一条边是否可在收回途中反向展开。
     pub fn is_target_open(&self) -> bool {
-        reveal::status(self).target() == TargetState::Open
+        reveal::target(self) == TargetState::Open
     }
 
     pub fn expand(&mut self, cx: &mut Context<Self>) {
@@ -105,8 +109,9 @@ impl EdgeSpacer {
 }
 
 impl Render for EdgeSpacer {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        reveal::render(self, |host| {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        reveal::render(self, now, |host| {
             // 让位那一维之外的另一维撑满,交给 flex 容器定位。
             match host.axis {
                 SpacerAxis::Width => div().h_full(),
