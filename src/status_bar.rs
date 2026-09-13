@@ -3,6 +3,7 @@ use gpui_component::{h_flex, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
+use crate::right_panel::RightPanel;
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;
 
@@ -20,8 +21,16 @@ fn slot() -> impl IntoElement {
 /// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左右两组 + 竖分隔线。
 /// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8),无分割线的图标对
 /// 经透明线槽对齐到与有线的相同距离。
-pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoElement {
+pub fn status_bar(
+    panel: &Entity<SidebarPanel>,
+    right_panel: &Entity<RightPanel>,
+    cx: &App,
+) -> impl IntoElement {
+    // 开关反映目标态:点击后立即更新,不等待收回动画释放占用。
+    let panel_open = panel.read(cx).is_target_open();
+    let right_panel_open = right_panel.read(cx).is_target_open();
     let panel_toggle = panel.clone();
+    let right_panel_toggle = right_panel.clone();
     h_flex()
         .w_full()
         .h(px(BAR_SIZE))
@@ -64,7 +73,7 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                 .child(divider())
                 .child(chrome_icon(icons::SEARCH, "搜索", Placement::Top)),
         )
-        // 右组:终端 调试 | Git 会话树 | 文件树
+        // 右组:终端 调试 | Git 会话树 | 文件树 右侧面板
         .child(
             h_flex()
                 .items_center()
@@ -77,6 +86,23 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, panel_open: bool) -> impl IntoEl
                 .child(slot())
                 .child(chrome_icon(icons::LIST_TREE, "会话树", Placement::Top))
                 .child(divider())
-                .child(chrome_icon(icons::FOLDER_TREE, "文件树", Placement::Top)),
+                .child(chrome_icon(icons::FOLDER_TREE, "文件树", Placement::Top))
+                .child(slot())
+                .child(chrome_toggle(
+                    "status-right-panel-toggle",
+                    if right_panel_open {
+                        icons::PANEL_RIGHT_FILLED
+                    } else {
+                        icons::PANEL_RIGHT
+                    },
+                    if right_panel_open {
+                        "关闭面板"
+                    } else {
+                        "展开面板"
+                    },
+                    Placement::Top,
+                    right_panel_open,
+                    move |_, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(cx)),
+                )),
         )
 }

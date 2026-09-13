@@ -10,6 +10,7 @@ mod page;
 mod project;
 mod resize_drag;
 mod reveal;
+mod right_panel;
 mod row_icon;
 mod sidebar;
 mod sidebar_panel;

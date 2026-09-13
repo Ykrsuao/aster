@@ -344,14 +344,14 @@ fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> i
         // 1.25rem=20px,会让卡矮 3px)。
         // 包裹层是点击热区:图标行以上的整片(顶留白+文本行+下方空白,约卡面上 2/3)按下即聚焦出光标,
         // 不只文字基线;点在文字上时输入组件自会精确定位,这里的 focus 幂等不冲突。
-        // 竖向节奏:pt14 + 行23 + pb42 + 图标行26 + 卡底pb10 = 卡高115。
-        // pb 的三档史:52(旧)→32(嫌高收回)→42(32 嫌矮,取两档正中,2026-08-16);
+        // 竖向节奏:pt14 + 行23 + pb34 + 图标行26 + 卡底pb10 = 卡内高107。
+        // 仅收紧文本区下方留白,项目托盘保持独立的 BAR_SIZE 高度。
         // 引擎曾各塞 8px 内边距(卡高 141)已靠 vendor 补丁③归零,勿再调 pb 补偿引擎。
         .child(
             v_flex()
                 .cursor_text()
                 .pt(px(14.))
-                .pb(px(42.))
+                .pb(px(34.))
                 .child(
                     // Textarea 是 UI 层样式壳(Styled/appearance 可用);.small() 不再
                     // 存在——appearance(false) 下尺寸本就被下面显式样式全覆盖,删之无视觉差

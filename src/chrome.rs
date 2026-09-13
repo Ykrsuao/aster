@@ -21,6 +21,43 @@ use crate::theme;
 /// 不是「某几处高度恰好都是 31」。
 pub const BAR_SIZE: f32 = 31.;
 
+/// 左右面板共用的初始展开宽度。
+pub const DEFAULT_PANEL_WIDTH: f32 = 280.;
+
+#[derive(Clone, Copy)]
+pub enum SurfaceLevel {
+    MiddlePaper,
+    ContentPaper,
+}
+
+impl SurfaceLevel {
+    fn shadows(self) -> Vec<BoxShadow> {
+        let (near_offset, near_blur, far_offset, far_blur) = match self {
+            Self::MiddlePaper | Self::ContentPaper => (1., 3., 2., 8.),
+        };
+        vec![
+            BoxShadow {
+                color: rgba(theme::SURFACE_SHADOW_NEAR).into(),
+                offset: point(px(0.), px(near_offset)),
+                blur_radius: px(near_blur),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(theme::SURFACE_SHADOW_FAR).into(),
+                offset: point(px(0.), px(far_offset)),
+                blur_radius: px(far_blur),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ]
+    }
+}
+
+pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel) -> E {
+    element.shadow(level.shadows())
+}
+
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
 /// 数值相同是巧合,不要拿这个常量去设 `text_size`。
 /// 24px viewBox 的线性图标缩到这里时,源 SVG 统一用 1.5 描边；2px 会落成
@@ -292,9 +329,46 @@ mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
     use super::{
-        IconEmphasis, IconSurface, BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET,
-        ICON_SIZE,
+        elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W, ICON_GAP,
+        ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
     };
+
+    #[test]
+    fn content_paper_shadow_stays_close_to_the_edge() {
+        for shadow in SurfaceLevel::ContentPaper.shadows() {
+            assert!(shadow.blur_radius <= gpui::px(8.));
+            assert!(shadow.offset.y <= gpui::px(2.));
+            assert_eq!(shadow.spread_radius, gpui::px(0.));
+            assert!(!shadow.inset);
+        }
+    }
+
+    #[test]
+    fn both_paper_layers_use_the_same_shadow() {
+        assert_eq!(
+            SurfaceLevel::MiddlePaper.shadows(),
+            SurfaceLevel::ContentPaper.shadows(),
+        );
+    }
+
+    #[test]
+    fn elevation_does_not_add_gaps_or_rounded_corners() {
+        for level in [SurfaceLevel::MiddlePaper, SurfaceLevel::ContentPaper] {
+            let style = elevated_surface(gpui::StyleRefinement::default(), level);
+            assert!(style.corner_radii.top_left.is_none());
+            assert!(style.corner_radii.top_right.is_none());
+            assert!(style.corner_radii.bottom_left.is_none());
+            assert!(style.corner_radii.bottom_right.is_none());
+            assert!(style.padding.top.is_none());
+            assert!(style.padding.right.is_none());
+            assert!(style.padding.bottom.is_none());
+            assert!(style.padding.left.is_none());
+            assert!(style.margin.top.is_none());
+            assert!(style.margin.right.is_none());
+            assert!(style.margin.bottom.is_none());
+            assert!(style.margin.left.is_none());
+        }
+    }
 
     /// 悬停只许加深,不许回浅。`ICON_CURRENT` 比加深终点 `ICON_STRONG` 还深,
     /// 若 hover 档一律给 `ICON_STRONG`,悬停「当前所在页」那枚会变浅,读成

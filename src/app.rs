@@ -2,10 +2,11 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex};
 
 use crate::ai_input::AiInput;
-use crate::chrome::{BAR_SIZE, ICON_INSET};
+use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
+use crate::right_panel::RightPanel;
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
 use crate::status_bar::status_bar;
@@ -24,6 +25,8 @@ pub struct RivusApp {
     /// **三页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
     /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
+    /// 右侧独立面板,默认收起;与左侧一样跨页保留开合状态。
+    right_panel: Entity<RightPanel>,
     /// AI 输入卡。**自己管着编辑状态、聚焦契约与项目托盘**——根视图既不创建
     /// `TextareaState`、也不接 Enter/Focus 事件、也不替它算「有没有内容」。
     /// 打破「除 Entity 外一律纯函数」那条约定的理由记在 [`AiInput`] 的头注释里。
@@ -56,6 +59,7 @@ impl RivusApp {
         Self {
             spacers,
             sidebar_panel,
+            right_panel: cx.new(RightPanel::new),
             ai_input: cx.new(|cx| AiInput::new(window, cx)),
             router,
             gesture: EdgeGesture::new(),
@@ -108,8 +112,6 @@ impl RivusApp {
 
 impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 按钮反映目标态：点击收回后立即熄灭，不等待 160ms 占用释放。
-        let panel_target_open = self.sidebar_panel.read(cx).is_target_open();
         let page = self.router.read(cx).current();
         // 纸上放什么:会话页是输入卡;工作台与知识库当前是纯空白纸——那两页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
@@ -126,7 +128,7 @@ impl Render for RivusApp {
             .bg(rgb(theme::APP_BG))
             // 全窗口统一的边缘展开/收回策略
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
-            // 图层1:一整张浅色底(#F3F3F3)铺满全窗,永远渲染——所有栏图标
+            // 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标
             // 钉死在这张底上:左上角唯一一枚 Logo、顶条(拖拽区+头像+窗控钮)、
             // 左柱导航、底条左右两组。纸(图层2)盖在上面,三缘垫片推开纸时,
             // 露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
@@ -176,12 +178,10 @@ impl Render for RivusApp {
                             .left_0()
                             .right_0()
                             .h(px(BAR_SIZE))
-                            .child(status_bar(&self.sidebar_panel, panel_target_open)),
+                            .child(status_bar(&self.sidebar_panel, &self.right_panel, cx)),
                     ),
             )
-            // 图层2:纸(白色主区,输入卡在其中对纸居中、随纸走)与三块透明
-            // 垫片——垫片做宽/高动画把纸的三缘推开/放回,露出图层1的对应边缘;
-            // 栏与纸无空间重叠,动画的只有纸的边。
+            // 中间纸是一张连续的底,主内容白纸在其上。边缘让位后才露出层间阴影。
             .child(
                 v_flex()
                     .size_full()
@@ -190,22 +190,32 @@ impl Render for RivusApp {
                         h_flex()
                             .flex_1()
                             .child(self.spacers[Edge::Left.index()].clone())
-                            .child(self.sidebar_panel.clone())
-                            // 白纸(图层2 主体):盖在图层1 那张灰底上,三栏展开时随布局
-                            // 伸缩;纸上的内容按页取,对纸居中、随纸走。
-                            // 这几行以前是 `content.rs`——一个收 5 个参数、把其中 4 个
-                            // 原样转发给输入卡的包装函数,自己只有纸底与居中这点内容。
-                            // 排图层2 本来就是本处的活,那层中间人删掉了。
                             .child(
-                                div()
-                                    .id("content")
+                                elevated_surface(
+                                    h_flex().id("middle-paper"),
+                                    SurfaceLevel::MiddlePaper,
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .bg(rgb(theme::PANEL_SIDE_BG))
+                                .child(self.sidebar_panel.clone())
+                                // 两侧只让出中间纸的可见区域,不各画一张浮层。
+                                .child(deferred(
+                                    elevated_surface(
+                                        div().id("content"),
+                                        SurfaceLevel::ContentPaper,
+                                    )
                                     .flex_1()
+                                    .min_w_0()
                                     .h_full()
                                     .bg(rgb(theme::CONTENT_BG))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .children(paper),
+                                ))
+                                .child(self.right_panel.clone()),
                             ),
                     )
                     .child(self.spacers[Edge::Bottom.index()].clone()),

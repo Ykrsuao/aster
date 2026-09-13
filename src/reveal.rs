@@ -261,7 +261,7 @@ impl RevealController {
     }
 }
 
-/// 两个 adapter 共用的真实 seam：只提供控制器存放处与本实例的几何规格。
+/// 显隐区域共用的接口：只提供控制器存放处与本实例的几何规格。
 pub(crate) trait RevealHost: 'static {
     fn reveal_controller(&self) -> &RevealController;
     fn reveal_controller_mut(&mut self) -> &mut RevealController;
@@ -392,6 +392,42 @@ mod tests {
         assert!(change.release_ticket.is_none());
         assert_eq!(target(&host), TargetState::Open);
         assert!(is_occupied(&host, now));
+    }
+
+    #[test]
+    fn independent_panels_keep_their_own_targets_and_release_tickets() {
+        let now = Instant::now();
+        let mut left = TestHost::new(TargetState::Open, now);
+        let mut right = TestHost::new(TargetState::Closed, now);
+
+        transition_at(&mut right, TargetState::Open, now);
+        let left_ticket = transition_at(
+            &mut left,
+            TargetState::Closed,
+            now + Duration::from_millis(20),
+        )
+        .release_ticket
+        .unwrap();
+        let right_ticket = transition_at(
+            &mut right,
+            TargetState::Closed,
+            now + Duration::from_millis(40),
+        )
+        .release_ticket
+        .unwrap();
+        transition_at(
+            &mut right,
+            TargetState::Open,
+            now + Duration::from_millis(60),
+        );
+
+        let settled = now + Duration::from_millis(200);
+        assert!(release_at(&mut left, left_ticket, settled));
+        assert!(!release_at(&mut right, right_ticket, settled));
+        assert_eq!(target(&left), TargetState::Closed);
+        assert!(!is_occupied(&left, settled));
+        assert_eq!(target(&right), TargetState::Open);
+        assert!(is_occupied(&right, settled));
     }
 
     #[test]

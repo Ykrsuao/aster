@@ -78,7 +78,7 @@ pub mod icons {
         LAYOUT_DASHBOARD = "layout-dashboard";
         LIBRARY = "library";
 
-        // ── 底栏(status_bar.rs);PANEL_LEFT 两枚随面板开合翻转 ──
+        // ── 底栏(status_bar.rs);左右面板图标随各自开合翻转 ──
         PANEL_LEFT = "panel-left";
         PANEL_LEFT_FILLED = "panel-left-filled";
         ORIGAMI = "origami";
@@ -88,6 +88,8 @@ pub mod icons {
         GIT_BRANCH = "git-branch";
         LIST_TREE = "list-tree";
         FOLDER_TREE = "folder-tree";
+        PANEL_RIGHT = "panel-right";
+        PANEL_RIGHT_FILLED = "panel-right-filled";
 
         // ── 顶栏窗控钮(title_bar.rs;11px 网格自绘钉像素,见 CLAUDE.md 视觉准则) ──
         WINDOW_MINIMIZE = "window-minimize";
@@ -148,19 +150,14 @@ mod tests {
 
     /// 打包了但当前没人渲染的图标。
     ///
-    /// 它们**刻意不进 [`icons`]**:进了就是四条常驻 `dead_code` 警告,而本仓库的
-    /// 验收线是「`cargo check` 通过、警告全看」——四条永久警告等于把这条纪律作废,
+    /// 它们**刻意不进 [`icons`]**:进了就是常驻的 `dead_code` 警告,而本仓库的
+    /// 验收线是「`cargo check` 通过、警告全看」——永久警告等于把这条纪律作废,
     /// 之后真正该看的那条也会被一起忽略。停在这份清单里,反向校验照过,
     /// 「打包了却没人画」这件事也仍然写在明面上,而不是只活在某处注释里。
     ///
     /// **要用其中一枚:把它从这里搬进 `declare_icons!`,渲染侧引名字。** 反过来,
     /// 某枚图标以后不再渲染了,`dead_code` 会先响一声,那时再搬回来。
-    const RESERVED: &[&str] = &[
-        "icons/archive.svg",
-        "icons/panel-right.svg",
-        "icons/panel-right-filled.svg",
-        "icons/user-round.svg",
-    ];
+    const RESERVED: &[&str] = &["icons/archive.svg", "icons/user-round.svg"];
 
     /// 代码里没人读、但必须随包发布的文件:内嵌字体的 SIL OFL 许可要求随二进制分发。
     const SHIPPED_ONLY: &[&str] = &["fonts/OFL.txt"];

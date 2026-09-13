@@ -7,18 +7,18 @@ use gpui_component::{h_flex, v_flex, Icon};
 use mode_switch::{Mode, ModeSwitch, ModeView};
 
 use crate::assets::icons;
+use crate::chrome::{DEFAULT_PANEL_WIDTH, ICON_SIZE};
 use crate::page::{Page, Router};
-use crate::resize_drag::ResizeDrag;
+use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
-/// 面板展开宽度(初始值;2026-07-23 240→280)。用户拖右缘可改,范围见
-/// `resize_drag::{MIN_W, MAX_W}`。
-const PANEL_W: f32 = 280.;
 const REVEAL_KEY: &str = "sidepanel-reveal";
 /// 右缘拖拽柄热区宽度(透明,只改光标、不画线——面板与纸靠色差分界)。
 const HANDLE_W: f32 = 8.;
+const PANEL_GUTTER: f32 = 12.;
+const PANEL_CONTENT_INSET: f32 = 20.;
 
 /// 右缘拖拽的拖拽值标记:渲染为 Empty(无拖影),只在 drag session 里做类型匹配。
 struct PanelResizeDrag;
@@ -179,7 +179,7 @@ impl SidebarPanel {
     pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
         Self {
             reveal: RevealController::new(TargetState::Open, cx),
-            resize: ResizeDrag::new(PANEL_W),
+            resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH, ResizeEdge::Right),
             router,
             mode_switch: ModeSwitch::new(),
             row_motion: [RowMotion::default(); PanelEntry::COUNT],
@@ -284,63 +284,76 @@ fn mode_item(
     let fg = rgb(if mode == current {
         theme::ICON_STRONG
     } else {
-        theme::TEXT_MUTED
+        theme::PANEL_LABEL
     });
     h_flex()
+        .id(match mode {
+            Mode::Work => "panel-mode-work",
+            Mode::Code => "panel-mode-code",
+        })
         .flex_1()
+        .min_w_0()
         .h_full()
         .items_center()
         .justify_center()
-        .gap_2()
+        .gap(px(6.))
         .relative()
+        .text_color(fg)
         .cursor_pointer()
+        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             e.update(cx, |panel, cx| panel.set_mode(mode, cx))
         })
-        .child(Icon::empty().path(icon).size_3().text_color(fg))
+        .child(Icon::empty().path(icon).size(px(ICON_SIZE)))
         .child(
             div()
                 .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
+                .line_height(px(19.))
+                .font_weight(if mode == current {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
                 .child(label),
         )
 }
 
-/// 模式切换器:顶部长矩形容器,左侧 users+Work,右侧 code+Code,滑块跟随选中项。
-/// 宽度跟随面板宽度,左右各留 8px 边距。
+/// 模式切换器:中性浅槽与白色滑块,滑块跟随选中项。
+/// 宽度与入口行共用 PANEL_GUTTER,不额外叠阴影。
 fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
     let mode = v.mode;
     let current = mode.current;
-    let switcher_w = v.width - 16.; // 减去左右各 8px 边距
-    let switcher_h = 36.;
-    let item_w = (switcher_w - 8.) / 2.; // 4px 内衬后的半区宽,滑块正好盖满一个半区
+    let switcher_w = v.width - 2. * PANEL_GUTTER;
+    let switcher_h = 33.;
+    let inset = 3.;
+    let item_w = (switcher_w - 2. * inset) / 2.;
 
     h_flex()
         .w(px(switcher_w))
         .h(px(switcher_h))
         .flex_none()
-        .mx(px(8.))
+        .mx(px(PANEL_GUTTER))
         .mt(px(16.))
         .bg(rgb(theme::SWITCH_TRACK_BG))
-        .rounded_lg()
-        .p(px(4.))
+        .rounded(px(7.))
+        .p(px(inset))
         .relative()
         .child({
             div()
                 .absolute()
-                .left(px(4. + mode.slider_position(1.) * item_w))
-                .top(px(4.))
+                .left(px(inset + mode.slider_position(1.) * item_w))
+                .top(px(inset))
                 .w(px(item_w))
-                .h(px(switcher_h - 8.))
+                .h(px(switcher_h - 2. * inset))
                 .bg(rgb(theme::SWITCH_SLIDER_BG))
-                .rounded_md()
-                .shadow_sm()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgba(theme::CARD_BORDER))
                 .with_animation(
                     mode.animation_id(),
                     Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
                     move |slider, progress| {
-                        slider.left(px(4. + mode.slider_position(progress) * item_w))
+                        slider.left(px(inset + mode.slider_position(progress) * item_w))
                     },
                 )
         })
@@ -361,7 +374,7 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
 }
 
 /// 面板入口行(三行共用,暂无后端):同组单选——点击选中并常亮(槽底色+深字),
-/// 再点别行换灯,同一时间至多一行选中。与切换器同 8px 侧边距。
+/// 再点别行换灯,同一时间至多一行选中。与切换器共用侧边距。
 ///
 /// 图标形态见 [`RowIcon`]。三行的反馈规格统一为「图标动效 = 可点提示,底色 = 当前
 /// 所在页」:动效一律只在 hover 时发生,选中态不改图标——两种信号各司其职、不重叠。
@@ -377,28 +390,28 @@ fn panel_entry_row(
     let e2 = entity.clone();
     let row = h_flex()
         .id(entry.key())
-        .w(px(v.width - 16.))
+        .w(px(v.width - 2. * PANEL_GUTTER))
         // 27 高:图标上下衬 (27-13)/2=7 为整数,行顶/图标都落整像素;
         // 行高收薄让两行的可见内容靠拢,行距 3 时图标中心距=30,与左柱同节奏
         .h(px(27.))
         .flex_none()
-        // 与顶部切换器同 8px 侧边距,行内再衬 12:图标离面板左缘 20px
-        .mx(px(8.))
+        // 外侧与切换器对齐,图标仍保持离面板左缘 20px。
+        .mx(px(PANEL_GUTTER))
         .mt(px(mt))
-        .px(px(12.))
+        .px(px(PANEL_CONTENT_INSET - PANEL_GUTTER))
         .gap_2()
         .items_center()
         .rounded_md()
         .cursor_pointer();
-    // 选中:常亮冷灰底 + 深字,标示当前所在页,常驻不随光标走;
-    // 未选中:灰字,靠下面统一的悬停暖底示意可点。
+    // 选中:轻冷灰底 + 深字与字重,标示当前项,常驻不随光标走;
+    // 未选中:灰字,靠中性悬停底示意可点。
     // 三档底色的取值与 Δ 关系见 theme.rs 的「会话面板行三档反馈底色」。
     let row = if selected {
         row.bg(rgb(theme::ROW_BG_SELECTED))
             .text_color(rgb(theme::ICON_STRONG))
     } else {
         row.text_color(rgb(theme::TEXT_MUTED))
-            // 悬停底色属于「纸」而非泛蓝,与暖调面板同温;深字辅助分辨
+            // 悬停与新纸面同为中性灰,不再掺暖黄色。
             .hover(|s| {
                 s.bg(rgb(theme::ROW_BG_HOVER))
                     .text_color(rgb(theme::ICON_STRONG))
@@ -427,37 +440,46 @@ fn panel_entry_row(
         icon,
         v.row_motion[entry.idx()],
     )))
-    .child(div().text_size(px(13.)).child(entry.label(v.mode.current)))
+    .child(
+        div()
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .child(entry.label(v.mode.current)),
+    )
 }
 
-/// 列表区的一个分组:深色实字标题 + 浅灰空态文案。
+/// 列表区的一个分组:小号实字标题 + 可读的次级空态。
 ///
 /// 文字左缘 20px,与入口行**图标**同列——项目/会话条目是与入口行并列的另一组,
 /// 不是它们的子项,不缩进到入口行文字那一列(280 宽的窄柱也省不起那 21px)。
-/// 标题不可点、不需要底色矩形,所以直接 px(20),不走入口行 mx8+px12 的分离。
-///
-/// 标题色 2026-08-16 由 ICON_STRONG 改 TEXT_MUTED(用户要求:面板文字色统一,
-/// 标题与入口行同色,分层只靠 MEDIUM 字重与留白);空态文案取 TEXT_PLACEHOLDER
-/// (与输入卡占位符同值)——「此处暂无内容」语义,刻意比正文浅一档。
+/// 标题不可点、不需要底色矩形,直接引用入口行的内容内缩。
+/// 灰纸上的空态与白色输入卡占位符分档,避免状态文字在灰底上过淡。
 /// 分组之间不画分隔线(与「面板和纸靠色差分界」同规矩)。
 fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoElement {
     v_flex()
         .w_full()
         .flex_none()
         .mt(px(mt))
-        .px(px(20.))
-        .gap(px(10.))
+        .px(px(PANEL_CONTENT_INSET))
+        .gap(px(8.))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(12.))
+                .line_height(px(18.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::PANEL_LABEL))
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(13.))
-                .text_color(rgb(theme::TEXT_PLACEHOLDER))
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(rgb(theme::PANEL_EMPTY_TEXT))
                 .child(empty),
         )
 }
@@ -476,7 +498,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
         if !entry.visible_in(v.mode.current) {
             continue;
         }
-        // 首行 mt12:行顶 y=64、图标 y 72..85(含 +1 光学补正,见 panel_entry_row);
+        // 首行 mt12,与切换器拉开一档;
         // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
         // 取「首个可见行」而非「首个变体」——Code 模式下 NewTask 之后直接接扩展行,
         // 中间那两行不占位,间距不该跟着漏。
@@ -498,11 +520,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
 /// 这与图层2 白纸那边的 match(`app.rs`)是**两个决定**,当前答案相同只是巧合:
 /// 一页的纸与它的面板会各自演化,不该合成一个「这一页有没有内容」的谓词。
 fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
-    let body = v_flex()
-        .w(px(v.width))
-        .h_full()
-        .flex_none()
-        .bg(rgb(theme::PANEL_SIDE_BG));
+    let body = v_flex().w(px(v.width)).h_full().flex_none();
     match v.page {
         Page::Chat => body
             .child(mode_switcher(v, entity))
@@ -521,7 +539,7 @@ fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
                             Mode::Work => "无任务",
                             Mode::Code => "无会话",
                         },
-                        22.,
+                        24.,
                     )),
             ),
         Page::Workbench | Page::Library => body,
@@ -559,14 +577,16 @@ impl Render for SidebarPanel {
                     })
                     .on_drag_move::<PanelResizeDrag>(move |e, _window, cx| {
                         p2.update(cx, |p, cx| {
-                            if p.resize.move_to(f32::from(e.event.position.x)) {
-                                cx.notify();
+                            match p.resize.move_to(f32::from(e.event.position.x)) {
+                                ResizeAction::None => {}
+                                ResizeAction::Resize => cx.notify(),
+                                ResizeAction::Collapse => p.collapse(cx),
                             }
                         })
                     })
             };
 
-            // 外层裁切包装只描述内容；实时宽度、动画身份与缓动由 RevealSpec 接管。
+            // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
             div()
                 .h_full()
                 .flex_none()

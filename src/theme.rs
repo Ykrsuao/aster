@@ -2,20 +2,15 @@
 //!
 //! 没有 `allow(dead_code)`:令牌一旦没人引用就该删,靠编译器提醒。
 
-/// 窗口底 / chrome 底:四级明度阶梯最暗档(暖调族)。
-/// 阶梯(2026-07-23 定 v2 整体提亮,07-26 中间两档各再提一次):
-/// 输入卡 FFFFFF > 主区纸 FDFDFC > 会话面板 F9F8F5 > 栏 F2F1ED。
-/// 按绿通道记:255 > 253 > 248 > 241,台阶 2 / 5 / 7(越往暗档拉得越开)。
-/// 全族 R≥B——纯白顶档取等号,其余三档 R>B,加新表面别引入冷调白。
-/// 序、台阶、暖调三条都由本模块末尾的测试守着,改档位不同步就会红。
-pub const APP_BG: u32 = 0xF2F1ED;
-pub const CHROME_BG: u32 = 0xF2F1ED;
-/// 主区"纸面":阶梯第三档(暖白,非纯白),让纯白输入卡浮起一层(纸/卡分层)。
-/// 2026-07-26 FCFCFA → FDFDFC 提白半档(用户要求),仍留一丝与纯白卡的落差。
-pub const CONTENT_BG: u32 = 0xFDFDFC;
-/// 会话列表面板底:阶梯第二档,比主区纸面再暗一档(同暖调族),做出"面板压在纸上"的层次。
-/// 2026-07-26 F8F7F4 → F9F8F5 提白 1/4 档(FAF9F6 试过嫌白),仍低于纸面保分界。
-pub const PANEL_SIDE_BG: u32 = 0xF9F8F5;
+/// 三层使用中性灰:主内容 FFFFFF > 中间纸 F6F6F6 > Chrome ECECEC。
+/// RGB 明度为 255 > 246 > 236,台阶 9 / 10;输入卡与主内容同为纯白。
+/// 顶层纯白、三层顺序和中性色由本模块末尾的测试守住。
+pub const APP_BG: u32 = 0xECECEC;
+pub const CHROME_BG: u32 = APP_BG;
+/// 最上层主内容白纸必须为纯白,不再使用偏暖的近白色。
+pub const CONTENT_BG: u32 = 0xFFFFFF;
+/// 连续中间纸的浅灰底色;两侧展开区域露出这张纸。
+pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
 /// 分隔线/栏边线:2026-07-15 灰阶收敛并入冷灰族 gray-300(原中性 #DDDDDD)。
 /// 与 BORDER_STRONG 同值不同角色:这条是结构分隔线,后者是控件描边,允许日后分开调。
 pub const BORDER: u32 = 0xD0D5DD;
@@ -31,6 +26,9 @@ pub const CARD_BORDER: u32 = 0x10182812;
 /// 近层贴触(小偏移小模糊)+ 远层环境(大偏移大模糊),两层才有"浮"的体积感。
 pub const CARD_SHADOW_NEAR: u32 = 0x1018280D;
 pub const CARD_SHADOW_FAR: u32 = 0x1018280F;
+/// 大面积浮起表面的贴触与环境阴影,与输入卡共用墨色族。
+pub const SURFACE_SHADOW_NEAR: u32 = 0x10182818;
+pub const SURFACE_SHADOW_FAR: u32 = 0x10182810;
 /// 发送按钮底色与悬停底色(gray-900 / gray-800)。
 pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
@@ -52,46 +50,47 @@ pub const ICON_STRONG: u32 = 0x344054;
 /// 图标没有填实变体,颜色是唯一的通道,得自己走满一档(2026-08-31 用户反馈「能不能再
 /// 明显一点」)。给开关也换上这一档的话,那边就成了两条通道各喊一遍。
 pub const ICON_CURRENT: u32 = 0x101828;
-/// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。四处共用**同一个令牌**:
-/// 会话面板未选中行的图标与文字、面板分组标题、输入卡卡底那一行(附件图标 +
+/// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。共用**同一个令牌**:
+/// 会话面板未选中行的图标与文字、输入卡卡底那一行(附件图标 +
 /// 模型选择器)与卡底托盘的静置色。
 ///
-/// 卡上不用 `ICON` 的理由:#666666 与底的**亮度差**在栏的 #F2F1ED 上是 137、在纯白卡上
-/// 是 153(不是 WCAG 对比度比值,那两个值约 2.6:1 与 5.7:1),静置态因此会被读成
-/// 常亮/选中态(2026-08-30 用户反馈)。要「卡上 = 面板未选中行」这条关系由编译期保证,
+/// 卡上与栏上的静置图标继续分档;纯白背景上的附件图标取较浅一档,避免常亮感。
+/// 要「卡上 = 面板未选中行」这条关系由编译期保证,
 /// 所以是共用令牌而不是两个等值常量——同下面 TEXT_PLACEHOLDER「语义一致就该同色」
 /// 那条纪律。哪个表面取哪一档收在 `chrome::IconSurface` 一处,详见 `chrome::card_icon`。
 pub const TEXT_MUTED: u32 = 0x667085;
-/// 「此处暂无内容」的提示字:输入卡占位符与列表空态共用一档
-/// (gray-400 #98A2B3 与 gray-300 #D0D5DD 之间)。语义一致就该同色——
-/// 调深浅只改这里,`main.rs` 的 `muted_foreground` 覆盖也引用本常量。
+/// 白色输入卡的占位提示(gray-400 与 gray-300 之间)。
+/// 面板空态是需要读出的状态,在灰底上另用 PANEL_EMPTY_TEXT,不沿用这档弱提示。
+/// `main.rs` 的 `muted_foreground` 覆盖也引用本常量。
 pub const TEXT_PLACEHOLDER: u32 = 0xB4BCC8;
-/// 输入卡面:纯白,浮于暖灰纸面之上(与 CONTENT_BG 构成纸/卡两层)。
+/// 输入卡与主内容同为纯白,通过原有边框和阴影区分。
 pub const INPUT_BG: u32 = 0xFFFFFF;
 /// 输入光标 gray-600:#344054 看着近黑、品牌蓝太跳,取中间档。
 /// 由 `main.rs` 覆盖进 gpui-component 全局主题(与 TEXT_PLACEHOLDER 同为三槽之一,
 /// 那两槽已引用本模块,这一槽不该再是裸字面量)。
 pub const CARET: u32 = 0x475467;
 
-// ── 会话面板行三档反馈底色 ─────────────────────────────────────────────
-// 以面板底 PANEL_SIDE_BG 的**绿通道**(0xF9F8F5 → G=248)为基准记亮度差:
-// 悬停 Δ6(G=242)/ 选中 Δ11(G=237)/ 按下 Δ17(G=231),三档递进。
-// 2026-07-29 悬停 Δ4.3→6、选中 Δ7.9→11 各提约 1.4 倍——原值太淡,选中行与面板底
-// 几乎分不开;先试过 1.8 倍(Δ8/Δ14)嫌过。加深时色度要同比加浓(悬停 R-B 6→7,
-// 选中 B-R 4→7),否则会褪成灰、丢掉冷暖分工。
-// 改 PANEL_SIDE_BG 时这三档要一起重算——Δ 关系与冷暖分工由本模块末尾的测试守着,
-// 改了不同步就会红(原先只有这段注释,漏改无人报警)。
-/// 悬停:暖调平铺底色(取面板暖色族),扁平不浮起,与面板同温。
-pub const ROW_BG_HOVER: u32 = 0xF4F2ED;
-/// 选中:常亮冷灰底,标示当前所在页,常驻不随光标走。
-pub const ROW_BG_SELECTED: u32 = 0xEBEDF2;
+// ── 会话面板内容与反馈 ─────────────────────────────────────────────────
+/// 分组标题与未选中模式的文字:低色度深灰,不改变输入卡与栏上的前景档位。
+pub const PANEL_LABEL: u32 = 0x535862;
+/// 灰纸上的空态:比标题安静,与 PANEL_SIDE_BG 的文字对比度仍达到 4.5:1。
+pub const PANEL_EMPTY_TEXT: u32 = 0x69707A;
+
+// 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
+// 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
+// 悬停与纸面同为中性灰,选中/按下仅留轻微冷调;不再沿用旧暖纸面的米色反馈。
+// 色差、低色度与文字对比度由本模块末尾的测试一起守住。
+/// 悬停:中性平铺底色,不额外浮起。
+pub const ROW_BG_HOVER: u32 = 0xF0F0F0;
+/// 选中:轻冷灰底,配合入口文字字重标示当前项,常驻不随光标走。
+pub const ROW_BG_SELECTED: u32 = 0xE9EBED;
 /// 按压:瞬间再深一档,点击有落点感,松手即转选中态。
-pub const ROW_BG_ACTIVE: u32 = 0xE4E7EC;
+pub const ROW_BG_ACTIVE: u32 = 0xE3E5E7;
 
 // ── 模式切换器(Work / Code)─────────────────────────────────────────
-/// 槽底:比面板底深半档(G=240,Δ8),显形但不抢眼。
-pub const SWITCH_TRACK_BG: u32 = 0xEFF0F3;
-/// 滑块:纯白,从槽底浮起一层(同输入卡的纸/卡分层手法)。
+/// 槽底:中性灰,比中间纸深半档(G=238,Δ8),显形但不抢眼。
+pub const SWITCH_TRACK_BG: u32 = 0xEEEEEE;
+/// 滑块:纯白,只用发丝描边定形,不再叠一层阴影。
 pub const SWITCH_SLIDER_BG: u32 = 0xFFFFFF;
 
 // ── 自绘窗控钮 ─────────────────────────────────────────────────────────
@@ -126,13 +125,44 @@ mod tests {
         (hex & 0xFF) as i32
     }
 
-    /// 四级明度阶梯,由亮到暗。加新表面要插进这个数组里,别另起一族。
-    const LADDER: [(&str, u32); 4] = [
-        ("输入卡 INPUT_BG", INPUT_BG),
-        ("主区纸 CONTENT_BG", CONTENT_BG),
-        ("会话面板 PANEL_SIDE_BG", PANEL_SIDE_BG),
-        ("栏 APP_BG", APP_BG),
+    fn luminance(hex: u32) -> f64 {
+        let linear = |channel: i32| {
+            let value = channel as f64 / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r(hex)) + 0.7152 * linear(g(hex)) + 0.0722 * linear(b(hex))
+    }
+
+    fn contrast(foreground: u32, background: u32) -> f64 {
+        let foreground = luminance(foreground);
+        let background = luminance(background);
+        (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
+    }
+
+    /// 三层纸面由亮到暗;输入卡属于主内容,不再单列为第四档。
+    const LADDER: [(&str, u32); 3] = [
+        ("主内容白纸 CONTENT_BG", CONTENT_BG),
+        ("中间纸 PANEL_SIDE_BG", PANEL_SIDE_BG),
+        ("底层 CHROME_BG", CHROME_BG),
     ];
+
+    #[test]
+    fn surface_shadows_remain_light_and_share_the_card_ink() {
+        for color in [SURFACE_SHADOW_NEAR, SURFACE_SHADOW_FAR] {
+            assert_eq!(color >> 8, CARD_SHADOW_NEAR >> 8);
+            let alpha = color & 0xFF;
+            assert!(alpha > 0 && alpha <= 0x20);
+        }
+    }
+
+    #[test]
+    fn top_content_paper_is_pure_white() {
+        assert_eq!(CONTENT_BG, 0xFFFFFF);
+    }
 
     #[test]
     fn ladder_descends_strictly_by_green_channel() {
@@ -150,26 +180,20 @@ mod tests {
 
     #[test]
     fn ladder_steps_match_the_recorded_sizes() {
-        // 2 / 5 / 7:越往暗档拉得越开。这三个数就是模块开头注释里写的那三个,
-        // 调档位时改这里 = 逼你同步改注释。
+        // 三层的两个明度台阶,与模块开头的配色约定一致。
         let steps: Vec<i32> = LADDER.windows(2).map(|p| g(p[0].1) - g(p[1].1)).collect();
         assert_eq!(
             steps,
-            vec![2, 5, 7],
+            vec![9, 10],
             "阶梯台阶变了。改档位是可以的,但模块开头的阶梯注释要一起改",
         );
     }
 
     #[test]
-    fn ladder_never_goes_cool() {
-        // 「别引入冷调白」= 红通道永不低于蓝通道。纯白顶档取等号。
+    fn ladder_stays_neutral() {
         for (name, hex) in LADDER {
-            assert!(
-                r(hex) >= b(hex),
-                "{name} 偏冷了(R={} < B={}),暖调族里不该出现冷白",
-                r(hex),
-                b(hex),
-            );
+            assert_eq!(r(hex), g(hex), "{name} 不应带色偏");
+            assert_eq!(g(hex), b(hex), "{name} 不应带色偏");
         }
     }
 
@@ -193,25 +217,44 @@ mod tests {
     }
 
     #[test]
-    fn panel_row_feedback_keeps_the_warm_cool_split() {
-        // 三档不是同一族:悬停走面板暖色,选中/按下是常亮冷灰,靠色温区分
-        // 「光标在这」与「当前所在页」。加深时色度要同比加浓,否则会褪成灰、
-        // 丢掉这层分工——所以这里连色度幅值一起钉。
-        assert!(
-            r(ROW_BG_HOVER) - b(ROW_BG_HOVER) >= 6,
-            "悬停底色褪成灰了:R-B={},暖调不足",
-            r(ROW_BG_HOVER) - b(ROW_BG_HOVER),
-        );
+    fn panel_controls_match_the_neutral_paper() {
+        for color in [ROW_BG_HOVER, SWITCH_TRACK_BG] {
+            assert_eq!(r(color), g(color), "悬停与切换槽应保持中性灰");
+            assert_eq!(g(color), b(color), "悬停与切换槽不应偏黄或偏蓝");
+        }
         for (name, hex) in [
             ("选中 ROW_BG_SELECTED", ROW_BG_SELECTED),
             ("按下 ROW_BG_ACTIVE", ROW_BG_ACTIVE),
         ] {
             assert!(
-                b(hex) - r(hex) >= 6,
-                "{name} 褪成灰了:B-R={},冷调不足,会与悬停态混淆",
+                r(hex) <= g(hex) && g(hex) <= b(hex) && (2..=6).contains(&(b(hex) - r(hex))),
+                "{name} 只保留轻微冷调:B-R={},不应退回高色度底色",
                 b(hex) - r(hex),
             );
         }
+    }
+
+    #[test]
+    fn panel_text_is_readable_on_each_surface() {
+        for (name, foreground, background) in [
+            ("入口", TEXT_MUTED, PANEL_SIDE_BG),
+            ("分组标题", PANEL_LABEL, PANEL_SIDE_BG),
+            ("空态", PANEL_EMPTY_TEXT, PANEL_SIDE_BG),
+            ("未选中模式", PANEL_LABEL, SWITCH_TRACK_BG),
+            ("选中模式", ICON_STRONG, SWITCH_SLIDER_BG),
+            ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
+            ("选中入口", ICON_STRONG, ROW_BG_SELECTED),
+            ("按下入口", ICON_STRONG, ROW_BG_ACTIVE),
+        ] {
+            let ratio = contrast(foreground, background);
+            assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");
+        }
+    }
+
+    #[test]
+    fn panel_empty_text_stays_quieter_than_its_heading() {
+        assert!(luminance(PANEL_EMPTY_TEXT) > luminance(PANEL_LABEL));
+        assert!(luminance(PANEL_EMPTY_TEXT) < luminance(TEXT_PLACEHOLDER));
     }
 
     #[test]
@@ -294,7 +337,8 @@ mod tests {
 
     #[test]
     fn slider_and_card_sit_at_the_top_of_the_ladder() {
-        // 滑块与输入卡共用「从底面浮起一层」的手法,都取纯白顶档。
+        // 主内容、输入卡与滑块都取纯白,层次由阴影和边框体现。
+        assert_eq!(INPUT_BG, CONTENT_BG, "输入卡与主内容同为纯白");
         assert_eq!(SWITCH_SLIDER_BG, INPUT_BG, "滑块应与输入卡同取纯白顶档");
     }
 }
