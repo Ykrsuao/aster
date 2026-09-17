@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、左柱三页切换(会话 / 工作台 / 知识库,后两页尚无内容)、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 5100 行、18 个源文件。
+Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、左柱三页切换(会话 / 工作台 / 知识库,后两页尚无内容)、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、主内容内的右面板(开合/拖宽/全屏)、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 8500 行、24 个源文件(21 个实现 + 3 个测试子模块)。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -15,6 +15,8 @@ cargo check                              # UI 改动的最低验收
 cargo run                                # 开 1600×900 窗口
 cargo test                               # 全部测试
 cargo test all_required_icons_present    # 单测按名字过滤
+cargo fmt --check                        # CI 闸门之一
+cargo clippy --all-targets -- -D warnings # CI 闸门之二(本 crate 的警告即错误)
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
@@ -22,6 +24,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
+- **CI 在 `.github/workflows/ci.yml`**(2026-09-05 加),两个 job:**Windows** 依次跑 `cargo fmt --check` / `clippy --all-targets -- -D warnings` / `test` / `build`(真的链一次 exe——check 与 clippy 都不链接,MSVC 与 embed 资源的问题只有这一步能抓);**Linux** 只跑 clippy,存在理由只有一个:让 `folder_picker.rs` 里 `cfg(not(target_os = "windows"))` 那条分支真正被编译一次(见该文件头注释)。所以「`cargo check` 零警告」这条验收线**已经从习惯变成闸门**,改动落地前至少本地跑一遍 fmt 与 clippy;`rust-toolchain.toml` 显式列了 `clippy` + `rustfmt` 两个 component 就是为它俩。
 
 ### Windows 构建环境
 
@@ -63,7 +66,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **`BAR_SIZE = 31.`**:栏体尺寸。图层1 三条栏、图层2 三块垫片、边缘手势触发区宽度**全部同源于此**,不是「某几处高度恰好都是 31」。奇数是刻意的(31 里居中的 13 图标盒偏移 9 才落整像素)。
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
-- **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。注意 `title_bar.rs` 里那个 `px(17.)` 是**文字行高**,与图标间距无关,别一起替。
+- **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。`ICON_GAP` 的 17 与视觉准则里「11px 字钉 17px 行高」那个 17 数值相同但各调各的,别一起替。
+- **`WINDOW_CONTROL_WIDTH = 34.` / `DEFAULT_PANEL_WIDTH = 280.`**:前者是窗控钮与面板全屏钮共用的列宽(让上下两枚图标的中心落在同一条竖线上);后者是左侧会话面板的初始展开宽度。右侧面板的尺寸策略**不在这里**,在 `right_panel/layout.rs`。
 - **`chrome_icon(path, tooltip, placement)`**:底栏那些不可切换的可点图标(左柱三枚走 `chrome_nav`),静置灰、悬停加深、手型、同族浮层提示,用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
 - **`card_icon(path, tooltip, placement)`**:图层2 输入卡上那一枚(当前只有附件图标),除**静置色浅一档**外与 `chrome_icon` 逐项相同。同一个 `theme::ICON` #666666 与底的亮度差在栏上是 137、在纯白卡上是 153,卡上的静置图标因此被读成常亮/选中态(2026-08-30 用户反馈「看起来就好像我选中他了」)。卡上那档取 `theme::TEXT_MUTED`,**与会话面板未选中行共用同一个令牌**——那条关系要编译期保证,两个等值常量会各自漂移。
 - **`IconSurface`(`Bar`/`Card`)**:「哪个表面取哪一档静置色」的唯一编码处。**是枚举而不是给 `icon_shell` 传裸 `u32`**——静置色只有两个合法值,裸 u32 能传进 `theme::BORDER` 之类而编译照过、测试照绿(同 `EdgeSpacer::new(axis, key)` 那个坑的形状)。卡底那一行有三个着色点(附件图标、模型选择器、卡底托盘)全部引它,各写一份 `TEXT_MUTED` 就是同一个决定三处编码。**悬停与 active 的加深终点不随表面变**,`icon_shell` 不把那两档交给调用方。
@@ -114,8 +118,8 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **模式切换器**:Work / Code,保留 200ms `ease_out_quint`。滑块从**旧模式的端点**滑向新位,连续切换也沿用这条规则,本次不改为追踪屏上瞬时位置。两项(`mode_item`)与模式位置(`Mode::slider_pos`)都只有一份实现;滑块渲染直接用 `ModeView::animation_id` 与 `slider_position`,不再自己拼动画身份和插值。
 - **面板内部适配三层中性底色**:切换器与入口行共用 12px 外侧留白,图标与分组仍对齐到左侧 20px。切换器高 33px、内衬 3px,白滑块只留发丝描边、不叠阴影;入口仍是 27px 行高与 13px 图标,选中项用深字与 MEDIUM 字重强调。分组与空态为 12px/18px,组内间距 8px、组间 24px。标题走 `PANEL_LABEL`,灰底空态走 `PANEL_EMPTY_TEXT`,不再与白色输入卡占位符共色;文字对比度由测试守住 4.5:1。
 - **模式状态在私有模块 `sidebar_panel/mode_switch.rs::ModeSwitch` 内统一转移**(2026-09-06):`set_mode` 一次更新模式、选中态回落、滑块起点与 epoch;重复点当前模式返回 false,既不重播也不要求重绘。`select_entry` 只改选中态,不碰滑块;重复选择也返回 false。`on_panel_expand` 只把滑块起点收束到当前模式,不改模式/选中态/epoch,所以重开不闪滑、下次切换仍正常播放。`SidebarPanel` 只持有这份状态并接线,`PanelView` 嵌入 `ModeView` 值快照;字段不能从界面一侧拆开写。原来只测回落函数的四项测试已换成实际转移接口测试,连默认态、连续切换、重复点击、选中与动画互不干扰、重开复位一并覆盖。页状态归属与图标动效不在这次改动范围内。
-- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask,**它自己管着全部四样东西**——`idx`(row_motion 下标)、`key`(元素/动画 id)、`visible_in`(哪个模式出现)、`icon`(图标规格)、`label(mode)`(文案)。渲染侧 `entry_rows` 只是「遍历 `PanelEntry::ALL`、按 `visible_in` 过滤、首个可见行留 mt12 其余 3」。**2026-08-26 收口的坑**:以前 `entry_rows` 里另写了一份 `match v.mode` 决定实际排布,与有 6 个测试守着的 `visible_in` 各说一套——**测试守的谓词不是决定屏上内容的那个谓词**。现在只有一处编码。
-- Project / Schedule 只在 Work 出现;NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;这条规则由 `ModeSwitch::set_mode` 与其他模式状态一起执行、一起测试。共有行与空选中保持不变,切回 Work 不恢复已经回落掉的旧选中项。
+- **入口行**:`PanelEntry` 同组单选,默认选中 NewTask,**它自己管着全部五样东西**——`idx`(row_motion 下标)、`key`(元素/动画 id)、`visible_in`(哪个模式出现)、`icon`(图标规格)、`label(mode)`(文案)。渲染侧 `entry_rows` 只是「遍历 `PanelEntry::ALL`、按 `visible_in` 过滤、首个可见行留 mt12 其余 3」。**2026-08-26 收口的坑**:以前 `entry_rows` 里另写了一份 `match v.mode` 决定实际排布,与有 6 个测试守着的 `visible_in` 各说一套——**测试守的谓词不是决定屏上内容的那个谓词**。现在只有一处编码。
+- **四个入口**:NewTask / Project / Schedule / Extensions(扩展)。Project 与 Schedule 只在 Work 出现;**NewTask 与 Extensions 两种模式都在**(`visible_in` 里写作 `Self::NewTask | Self::Extensions => true`)。NewTask 在 Code 模式改叫「新建会话」——**改 label 而不新增变体**,它是同一个入口。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;这条规则由 `ModeSwitch::set_mode` 与其他模式状态一起执行、一起测试。共有行(两种模式都在的那两行)与空选中保持不变,切回 Work 不恢复已经回落掉的旧选中项。
 - `PanelEntry::ALL` 是数组字面量,**加变体时编译器不点它**(其余几个 `match` 会点),由 `idx_is_a_bijection_over_all_entries` 兜底;漏登记的另一个后果是那个变体没人构造,`dead_code` 也会响。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
 - **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**:① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在播放中。**规则本身在 `row_icon.rs::RowMotion::start` / `finish`**(纯转移、连测试):已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。`play_row_motion` 只剩「起个定时器、到点回来问一句」——`cx.spawn` 是接线不是规则。
@@ -126,7 +130,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **规格与状态分开**:`RowIcon` 只描述「图标是什么」(编译期常量),`RowMotion` 是每帧在变的状态。两者曾塞在同一个 enum 变体里,后果是四行入口的每个构造点都要把状态元组拆开写进图标定义中间。
 - **`RowMotion` 的两个字段是私有的**,只能经 `start(icon)` / `finish(ticket)` 转移。原先是 `pub`,调用方得记住「置 `playing` 的同时必须递增 `epoch`」——只置前者的话 `layer_anim_id` 算出的 id 不变,oneshot 播完即停就永不重放,而类型拦不住那种写法。熄灯余量 `EXTINGUISH_MARGIN_MS` 也搬进本模块:它以前在 `sidebar_panel` 里实现(`hold_ms + 20`)、在这里注释,一个决定两个文件。
-- **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。技能行同样拆层:方块和圆静止,只让三角形上浮。
+- **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。扩展行同样拆层:方块和圆静止,只让三角形上浮。
 - **位移类动效共用 `half_wave` 半波正弦包络**,「终点回原位」这条不变量因此只需守一次;它单独成函数也是为了能测——`Transformation` 的字段与 `into_matrix` 都是私有的,拿到变换值之后反而验不了。
 - **换枚两层的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
 
@@ -196,11 +200,11 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ## 仓库现状与约定
 
 - **当前树无后端**,只有 UI 外壳。
-- **仓库历史被刻意清空过**:只有 `feat/shell-dnfzt` 一条分支,与远端 `origin`(`Ykrsuao/Rivus`)同步。包名曾短暂改叫 aether,现已改回 `rivus`。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
+- **仓库历史被刻意清空过**:只有 `main` 一条分支(原名 `feat/shell-dnfzt`,后随主干改名切成 `main`,CI 的触发分支同步改过),与远端 `origin`(`Ykrsuao/Rivus`)同步。包名曾短暂改叫 aether,现已改回 `rivus`。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/docs/test/polish)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
-- 截图产物 `_shot*.png` / `.shot*.png` 与 `scripts/`(真机截图脚本)都在 gitignore,不要提交。
+- 截图产物 `.shot*.png` / `_shot*.png` / `.crop*.png`(置顶截图 → 裁切 → 放大的中间产物)都在 gitignore,不要提交。`scripts/` 下两个脚本要分开看:`shot.ps1`(真机截图)是入库工具,`right-panel-qa.ps1`(SendInput 自动化)是一次性验收工具、已忽略。`docs/agents/*` 与 `.github/workflows/ci.yml` 都是入库文件。
 
 ## Agent skills
 

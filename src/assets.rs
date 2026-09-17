@@ -117,7 +117,7 @@ pub mod icons {
         SHAPES_TRI = "shapes-tri";
 
         // ── 多处共用 ──
-        // 下拉箭头:顶栏 Sign in 与输入卡的模型选择各一处
+        // 下拉箭头:输入卡的模型选择器
         CHEVRON_DOWN = "chevron-down";
         // folder 两枚:项目托盘悬停换脸 + 面板「项目」行的换枚动效
         FOLDER = "folder";

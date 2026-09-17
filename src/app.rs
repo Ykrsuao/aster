@@ -163,7 +163,7 @@ impl Render for RivusApp {
             .bg(rgb(theme::APP_BG))
             .child(edge_mouse_events)
             // 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标
-            // 钉死在这张底上:左上角唯一一枚 Logo、顶条(拖拽区+头像+窗控钮)、
+            // 钉死在这张底上:左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、
             // 左柱导航、底条左右两组。纸(图层2)盖在上面,三缘垫片推开纸时,
             // 露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
             .child(
@@ -184,7 +184,7 @@ impl Render for RivusApp {
                             .pl(px(ICON_INSET))
                             .child(logo_img()),
                     )
-                    // 顶条:上缘 31px(拖拽区 + 头像 + 窗控钮)
+                    // 顶条:上缘 31px(拖拽区 + 窗控钮)
                     .child(
                         div()
                             .absolute()
