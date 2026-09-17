@@ -102,7 +102,7 @@ pub fn status_bar(
                     },
                     Placement::Top,
                     right_panel_open,
-                    move |_, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(cx)),
+                    move |window, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(window, cx)),
                 )),
         )
 }

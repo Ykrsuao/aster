@@ -21,32 +21,39 @@ use crate::theme;
 /// 不是「某几处高度恰好都是 31」。
 pub const BAR_SIZE: f32 = 31.;
 
-/// 左右面板共用的初始展开宽度。
+/// 窗控钮与面板全屏钮共用列宽,让上下两枚图标的中心落在同一条竖线上。
+pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
+
+/// 左侧会话面板的初始展开宽度;右侧尺寸策略在 right_panel/layout.rs。
 pub const DEFAULT_PANEL_WIDTH: f32 = 280.;
 
 #[derive(Clone, Copy)]
 pub enum SurfaceLevel {
     MiddlePaper,
     ContentPaper,
+    InputCard,
 }
 
 impl SurfaceLevel {
     fn shadows(self) -> Vec<BoxShadow> {
-        let (near_offset, near_blur, far_offset, far_blur) = match self {
-            Self::MiddlePaper | Self::ContentPaper => (1., 3., 2., 8.),
+        let (near_color, far_color) = match self {
+            Self::MiddlePaper | Self::ContentPaper => {
+                (theme::SURFACE_SHADOW_NEAR, theme::SURFACE_SHADOW_FAR)
+            }
+            Self::InputCard => (theme::INPUT_SHADOW_NEAR, theme::INPUT_SHADOW_FAR),
         };
         vec![
             BoxShadow {
-                color: rgba(theme::SURFACE_SHADOW_NEAR).into(),
-                offset: point(px(0.), px(near_offset)),
-                blur_radius: px(near_blur),
+                color: rgba(near_color).into(),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
                 spread_radius: px(0.),
                 inset: false,
             },
             BoxShadow {
-                color: rgba(theme::SURFACE_SHADOW_FAR).into(),
-                offset: point(px(0.), px(far_offset)),
-                blur_radius: px(far_blur),
+                color: rgba(far_color).into(),
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(8.),
                 spread_radius: px(0.),
                 inset: false,
             },
@@ -82,9 +89,8 @@ pub const DIVIDER_W: f32 = 1.;
 /// 只靠一句注释相连。现在左柱用这个派生值,改衬距时两边一起动。
 pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
 
-/// 卡片两层软阴影:近层贴触(小偏移小模糊)+ 远层环境(大偏移大模糊),
-/// 两层才有「浮」的体积感。输入卡与悬停提示共用同一族浮起感,故只此一份。
-pub fn card_shadow() -> Vec<BoxShadow> {
+/// 悬停提示保留宽幅软阴影;输入卡改用 [`SurfaceLevel::InputCard`] 的贴边纸面阴影。
+fn card_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow {
             color: rgba(theme::CARD_SHADOW_NEAR).into(),
@@ -104,7 +110,7 @@ pub fn card_shadow() -> Vec<BoxShadow> {
 }
 
 /// 精致 tooltip:白底浮层、12px 蓝灰字、圆角 6px、发丝边框、两层软阴影
-/// (与输入卡同族),比默认 tooltip 更轻、更贴合 Rivus 的视觉体系。
+/// 比默认 tooltip 更轻、更贴合 Rivus 的视觉体系。
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         gpui_component::tooltip::Tooltip::new(text)
@@ -300,8 +306,38 @@ pub fn chrome_toggle(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// 三个入口共用的骨架。模块内部的缝:返回 `Stateful<Div>` 只为让
-/// [`chrome_toggle`] 挂得上 `on_click`,不对外暴露。
+/// 面板工具按钮:图标仍为 13px,透明点击范围与顶栏窗控钮共用 34px 列宽。
+pub fn panel_toggle(
+    id: &'static str,
+    path: &'static str,
+    tooltip: &'static str,
+    active: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let emphasis = if active {
+        IconEmphasis::Active
+    } else {
+        IconEmphasis::Idle
+    };
+    icon_shell(
+        id,
+        path,
+        tooltip,
+        Placement::Bottom,
+        IconSurface::Bar,
+        emphasis,
+    )
+    .w(px(WINDOW_CONTROL_WIDTH))
+    .h(px(BAR_SIZE))
+    .flex_none()
+    .flex()
+    .items_center()
+    .justify_center()
+    .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
+/// 对外保持不透明元素。
 ///
 /// 静置色由调用方按表面选([`IconSurface`]);**悬停与 active 那两档不给**——
 /// 那两档是「同一个加深终点」,三个入口一致才谈得上统一手感,交出去就会有人各调一份。
@@ -317,6 +353,7 @@ fn icon_shell(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .cursor_pointer()
         .text_color(rgb(emphasis.base(surface)))
         .hover(|s| s.text_color(rgb(emphasis.hovered())))
@@ -352,8 +389,29 @@ mod tests {
     }
 
     #[test]
+    fn input_card_shadow_is_lighter_with_the_same_geometry() {
+        let card = SurfaceLevel::InputCard.shadows();
+        let paper = SurfaceLevel::ContentPaper.shadows();
+        assert_eq!(card.len(), paper.len());
+        for (card, paper) in card.iter().zip(&paper) {
+            assert_eq!(card.offset, paper.offset);
+            assert_eq!(card.blur_radius, paper.blur_radius);
+            assert_eq!(card.spread_radius, paper.spread_radius);
+            assert_eq!(card.inset, paper.inset);
+            assert_eq!(card.color.h, paper.color.h);
+            assert_eq!(card.color.s, paper.color.s);
+            assert_eq!(card.color.l, paper.color.l);
+            assert!(card.color.a > 0. && card.color.a < paper.color.a);
+        }
+    }
+
+    #[test]
     fn elevation_does_not_add_gaps_or_rounded_corners() {
-        for level in [SurfaceLevel::MiddlePaper, SurfaceLevel::ContentPaper] {
+        for level in [
+            SurfaceLevel::MiddlePaper,
+            SurfaceLevel::ContentPaper,
+            SurfaceLevel::InputCard,
+        ] {
             let style = elevated_surface(gpui::StyleRefinement::default(), level);
             assert!(style.corner_radii.top_left.is_none());
             assert!(style.corner_radii.top_right.is_none());

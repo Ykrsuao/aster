@@ -18,7 +18,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- 当前 116 个测试。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与动画身份(`reveal.rs`)、拖拽调宽规则(`resize_drag.rs`)、目录选择器的结局归一(`folder_picker.rs`)、选择结局落状态(`project.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 208 个测试(206 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -42,13 +42,14 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 布局与悬浮层级(核心,不是普通三段布局)
 
-根视图 `app.rs::RivusApp` 保留 chrome 整底 + 前景 flex 的几何布局,绘制分为三层:
+根视图 `app.rs::RivusApp` 保留 chrome 整底 + 前景 flex 的几何布局,右面板属于主内容区:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`CHROME_BG` #ECECEC)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左右两组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
-- **图层2 中间纸**:是一整张连续的纸,不是左右两块独立面板。`middle-paper` 统一绘制 `PANEL_SIDE_BG` 底色与 `SurfaceLevel::MiddlePaper` 的阴影;左右视图只提供内容、裁切和展开宽度,自身不画背景或阴影。
-- **图层3 主内容白纸**:使用 `SurfaceLevel::ContentPaper`,覆盖在整张中间纸上方,展开两侧区域时缩小自身占位,露出其下的中间纸。通过 `deferred` 的默认优先级 0 延后绘制,阴影投在中间纸上;tooltip 的优先级 2 仍在白纸上方。
+- **图层2 中间纸**:`middle-paper` 统一绘制 `PANEL_SIDE_BG` 底色与 `SurfaceLevel::MiddlePaper` 的阴影;左侧视图只提供内容、裁切和展开宽度,自身不画背景或阴影。
+- **图层3 主内容白纸**:使用 `SurfaceLevel::ContentPaper`,覆盖在中间纸上方,展开左侧区域时缩小自身占位,露出其下的中间纸。通过 `deferred` 的默认优先级 0 延后绘制,阴影投在中间纸上。
+- **主内容内的右面板**:与输入卡所在区域同属 `content` 的子项,不再与中间纸并列。普通模式在主内容内占右侧 flex 宽度,以 1px 的 `PANEL_DIVIDER` 细线分隔;全屏模式只填满主内容区,不覆盖左侧会话面板,也不画内部分隔线。右面板不再叠加独立纸面阴影,避免同一主内容内部出现模糊灰带。使用 `deferred` 优先级 1,在同档输入卡之后注册和绘制。tooltip 保持优先级 2,避免嵌套面板因晚注册反过来盖住提示。
 
-前景 `v_flex` 保留顶垫片 + 中段 `h_flex`(左垫片 + 中间纸)+ 底垫片;中间纸内部再排左侧内容、主内容白纸、右侧展开区域。**不添加外边留白或圆角**,只在展开、露出下层时用阴影表现悬浮。`chrome::elevated_surface` 仅设置阴影,颜色集中在 `theme.rs` 的 `SURFACE_SHADOW_*`。中间纸与主内容白纸共用完全相同的两层阴影:近层偏移 1px/模糊 3px,远层偏移 2px/模糊 8px;输入卡原有样式不变。**主内容按当前页取**:会话页是输入卡,另两页当前为空。
+前景 `v_flex` 保留顶垫片 + 中段 `h_flex`(左垫片 + 工作区)+ 底垫片;工作区内的中间纸排左侧会话面板与主内容白纸,主内容内部再排页面内容和右面板。右面板开合只改变主内容内部的分宽,不改变主内容外边界。**纸面不添加外边留白或圆角**,只在展开、露出下层时用阴影表现悬浮。`chrome::elevated_surface` 仅设置阴影,颜色集中在 `theme.rs` 的 `SURFACE_SHADOW_*` 与 `INPUT_SHADOW_*`。中间纸、主内容白纸与输入卡(`SurfaceLevel::InputCard`)共用两层阴影的几何:近层偏移 1px/模糊 3px,远层偏移 2px/模糊 8px;输入卡的透明度单独减半,纸面不变。输入卡只保留上方与两侧阴影,外层裁切盒在卡底截止;上方与左右各留 16px 绘制空间,以负边距抵消,不改变尺寸与居中位置。项目托盘本身不加阴影,也不承接卡底投影,保持平面样式。输入卡保留原有圆角与常态发丝边,聚焦时边框不加深,只显示光标。卡面以 `deferred` 优先级 1 绘制,tooltip 优先级 2 仍在其上且不受裁切影响。**页面内容按当前页取**:会话页是输入卡,另两页当前为空;右面板的实例跨页保留。
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把中间纸及其内容整体推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板是中间纸上的内容区域**,只是同样复用 `reveal` 显隐生命周期。
 
@@ -68,14 +69,15 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **`IconSurface`(`Bar`/`Card`)**:「哪个表面取哪一档静置色」的唯一编码处。**是枚举而不是给 `icon_shell` 传裸 `u32`**——静置色只有两个合法值,裸 u32 能传进 `theme::BORDER` 之类而编译照过、测试照绿(同 `EdgeSpacer::new(axis, key)` 那个坑的形状)。卡底那一行有三个着色点(附件图标、模型选择器、卡底托盘)全部引它,各写一份 `TEXT_MUTED` 就是同一个决定三处编码。**悬停与 active 的加深终点不随表面变**,`icon_shell` 不把那两档交给调用方。
 - **`chrome_nav(path, tooltip, placement, current, on_click)`**:左柱导航那三枚(点击换页 + 当前页常亮)。当前页取 `theme::ICON_CURRENT`,**比开关的 active 终点 `ICON_STRONG` 更深一档**——两者都是「这一枚现在生效中」,但开关还有第二条通道(填实/空心换枚),颜色只是帮腔;导航图标没有填实变体,颜色是唯一的通道,得自己走满一档。**与 `chrome_toggle` 刻意保持两个入口**,虽然形状已经一样:两个 bool 语义不同(面板开着 / 人在这一页)、取的深色也是两档,合成一个入口就得靠调用方传对 `IconEmphasis`,而两个变体调换编译照过。
 - **`IconEmphasis`(`Idle`/`Active`/`Current`)**:「哪一档强调取哪两个前景色」的唯一编码处,同 `IconSurface` 那条理由——不给 `icon_shell` 再叠两个 bool(类型相同、调换编译照过)。它同时编码了「**悬停只加深、不回浅**」:`ICON_CURRENT` 比加深终点还深,一律 hover 到 `ICON_STRONG` 会让当前页那枚变浅、读成「离开了这一页」。方向由 `chrome.rs` 的测试守,令牌本身谁深谁浅由 `theme.rs` 守。
-- **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(底栏左右面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`,右侧同理),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。左右开关各有独立的稳定 id。四个入口的前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
-- **`refined_tooltip` / `card_shadow()`**:悬停提示与输入卡共用同一族浮起感,两层软阴影只此一份。
+- **`chrome_toggle(id, path, tooltip, placement, active, on_click)`**:可切换的那一档(底栏左右面板开关)。**`id` 与 `path` 分开传**——开关的渲染路径随状态翻转(`panel-left` ↔ `panel-left-filled`,右侧同理),拿路径当 id 会让按 id 存的交互态(悬停跟踪、托管 tooltip)每次开合被整个丢弃重来。左右开关各有独立的稳定 id。各入口的前景色由私有的 `icon_shell` 一处给出;原先开关住在 `status_bar.rs`,靠「后设 `text_color` 覆盖先设」这条 GPUI 层叠假设成立,还把 `theme::ICON` 又抄了一遍。
+- **`panel_toggle(id, path, tooltip, active, on_click)`**:面板顶部工具按钮,沿用同一套图标配色和提示,透明点击范围为 `WINDOW_CONTROL_WIDTH` × `BAR_SIZE`(34x31px),13px 图标居中。列宽与顶栏窗控钮同源,让右上角全屏图标与上方关闭图标的中心落在同一条竖线上。固定向下显示提示,不增加可见底色或描边,返回不透明元素。
+- **`refined_tooltip` / 私有 `card_shadow()`**:悬停提示保留原有两层宽幅软阴影;输入卡走 `elevated_surface` 的强度减半的贴边阴影并裁掉底边投影,项目托盘不加阴影,不改变提示样式。
 
 ### 边缘展开策略(`edge_gesture.rs`)
 
 三条垫片由根视图统一的全窗 mouse-move 驱动,四个常量:`TRIGGER 31` / `RELEASE 40` / `EXPAND_TRAVEL 8` / `TELEPORT 300`。
 
-规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高和 `EdgeLifecycle { target_open, occupied }`,输出该展开/收回哪几条边。两个同型 `EdgeSet` 收进具名结构,构造点没有传反语义的机会。`app.rs::handle_mouse_move` 只负责读取两种状态、把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——规则均有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
+规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、`EdgeLifecycle { target_open, occupied }` 与本次 `held` 保持边集合,输出该展开/收回哪几条边。两个同型生命周期 `EdgeSet` 收进具名结构,构造点没有传反语义的机会。`app.rs::handle_mouse_move` 读取生命周期和局部控件优先区域,再把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——规则均有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
 
 三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。触发区宽度取 `chrome::BAR_SIZE`。
 
@@ -86,27 +88,29 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **同屏最多一条栏**:其它边只要仍 Occupied,就全局屏蔽本边累计,包括**本事件才开始收回**的情况与恰好踩在收回线上的情况；不能用「已离开领地」代替「占用已释放」。占用持续到 160ms 收回完成,而**同一条边不屏蔽自己**,可以立即反向展开。
 - **等待期间的推动不排队**(2026-09-05 用户确认):旧栏收完后,鼠标停住不动不会自动显示新栏；需要新的朝边推动重新越过阈值。如果已经推到边缘并停住,就先移开一点再推回来。这保留主动推动的触发方式,不引入延迟自动展开。
 - **瞬移过滤**:单事件位移 >300px 判为虚构增量(鼠标离窗再入、弹窗遮罩冻结后的首个事件),一次就能凑满 8px 阈值造成「路过就弹栏」;瞬移事件跳过累计,但仍按位置做收回检查。
+- **控件优先**:鼠标位于右面板全屏按钮实际点击范围及外扩 4px 内时,仅把顶边加入 `held`。顶栏保持当前目标态,该边累计立即清零;仍更新鼠标基线并正常处理左边、底边,不能提前跳过整个 mouse-move。离开按钮区域后恢复常规判断,不兑现保护期间的旧位移。按钮范围在实际绘制时更新,随顶栏让位和窗口缩放变化;准备或复用元素时保留上一帧的有效范围,不能在 `render` 开头清空。面板开合会清掉旧范围,关闭或首次尚未绘制按钮时不启用保护。
 
 ### Reveal 状态模块
 
-`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `target(host)` / `is_occupied(host, now)` / `render(host, now, element)` 四项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
+`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **3 个 adapter / 5 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel` + `RightPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `target(host)` / `is_occupied(host, now)` / `render(host, now, element)` 四项；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
 
 - **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。`Closing` 的 160ms 内因此是 `Closed + Occupied`,不是一个含混的「不再 open」。**说这两件事时就用这两个词**,不要漂到「打开状态」/「当前状态」/「已展开」——那几个说法恰好把两个概念混成一个,而它们分开正是本模块存在的理由。
 - `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。**两个读口按名字分开**(`target` / `is_occupied`),不再是一个 `status()` 返回的两字段快照——占用要时钟、目标不要,而没有一个调用方同时读两半;合成一个壳就得让读目标态的地方也捧一个 `now` 进来。
-- `set_target` 把转移、通知与 GPUI 定时器接线收在同一处,票据与 timer 统一使用 `background_executor` 的时钟(测试虚拟时钟不会提前触发后永久卡在 Occupied)。重复目标是 no-op、不推进 `epoch`;收回签发带到期时刻的票据,只有「当前 epoch + 目标仍 Closed + 已到 160ms」的票据能释放占用。收回途中反向展开会推进 `epoch`,旧票据到点自动作废。
+- `set_target` 把转移、通知与 GPUI 定时器接线收在同一处,票据与 timer 统一使用 `background_executor` 的时钟(测试虚拟时钟不会提前触发后永久卡在 Occupied)。重复目标是 no-op、不推进 `epoch`;收回签发带到期时刻的票据,只有「当前 epoch + 目标仍 Closed + 已到 160ms」的票据能释放占用。**定时器只补等到原票据的到期时刻**,已到期则在任务获调度后立即处理。2026-09-16 的真实调度测试抓到:原先在异步体里再等完整 160ms,任务晚 80ms 启动就把通知推迟到 240ms,占用查询却已在 160ms 到期,两条路径不同步。收回途中反向展开会推进 `epoch`,旧票据到点自动作废。
 - **占用释放有两条路,缺一不可**(2026-09-07,真机 bug):① 释放定时器的 `Task` **存在控制器上,不 `.detach()`**——新一轮收回覆盖旧句柄(旧 task 随之取消),「一轮收回对应一个在飞的释放」由所有权保证,`epoch` 守卫从唯一防线降级成冗余保险;② `is_occupied` 把**到期时刻**也算进去(`release_due`),已过 160ms 的一律算已释放。原先释放只押在 detach 出去的 task 上,那条路没跑完时 `occupied` 永久挂 `true`,而 `edge_gesture::blocked_by_other_edge` 的同屏排他会因此把**三条边全部**锁死,只能重启——真机日志复现路径是底边快速开→关往复。**反向展开时必须一并清掉 `release_due`**,否则上一轮的到期时刻会在本轮展开途中把占用判成已释放,别的边就能挤进来(这条与 ① ② 各有变异验证过的测试)。
 - `render` 是唯一渲染交接:未占用时不构造元素树；占用时由模块统一应用实时 `extent`、宽/高方向、动画 id、150ms 时长和 `ease_out_quint`。`EdgeSpacer` 给固定 `BAR_SIZE`,`SidebarPanel` 每次从 `ResizeDrag::width()` 给实时宽度,没有第二份面板宽度状态。**它也收 `now`**——「还占着吗」这个判据在渲染与手势两侧必须同源,渲染侧另算一套就会出现「元素还在但手势认为已释放」。
 - `RevealController` 用与 GPUI 渲染相同的缓动式(`1-(1-t)^5`)采样当前画面,中途反向从当前尺寸续走；插值只有 `lerp_size` 一处。`anim_id(key, epoch)` 同时隔离实例与转场,避免三条边串台或 oneshot 不重放。
-- 测试经一个 `RevealHost` 假 adapter 和显式 `Instant` 覆盖目标/占用矩阵、159/160ms 边界、正常释放、`close → open → close` 过期票据、反向续走与重复目标；另有三条守占用释放的两条路(**定时器一次都不跑时占用仍须到期**、快速开关往复后占用绑最后一轮、到期兜底不许把展开中判成已释放);150/160ms 字面契约、GPUI 缓动一致性和动画身份保留内部契约测试。
+- **真实调度测试在 `reveal/lifecycle_tests.rs`**:7 项 `gpui::test` 经 `RevealHost` 测试 adapter 调用与生产相同的 `set_target` / `target` / `is_occupied` / `render`,覆盖立即展开、159/160ms 边界、晚调度、重复目标、反向展开、`close → open → close` 与实例隔离。订阅真实通知并观察自动重绘和元素退出布局,不手动调用 `draw` / `refresh`,也不人工兑现票据。时钟经 `dispatcher.scheduler().clock().advance` 独立推进,再用 `TestAppContext::run_until_parked` 调度;**不要换成 `executor.advance_clock`**,后者会先运行排队任务,制造不出晚启动。7 项测试经 50 个调度种子复跑;移除释放通知、丢弃任务句柄、不清理旧到期标记的三项变异均会红。
+- `reveal.rs` 保留 11 项内部契约测试:早到/重复/过期票据、反向续走采样、150/160ms 字面契约、GPUI 缓动一致性、动画身份,以及**定时器一次都不跑时占用仍须到期**、快速开关往复后占用绑最后一轮、到期兜底不许把展开中判成已释放。初始目标、展开和实例隔离的三项旧手动转移测试已由真实入口覆盖取代。
 - **仓库里还有两处独立的动画身份**,它们不走 reveal 的交接:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeView::animation_id`)与入口行图标动效(`row_icon.rs`,`layer_anim_id`)。改那两处时同一条 epoch 规矩照样成立。
 
 ### 会话面板 `sidebar_panel.rs`(最大的一个文件)
 
-底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 200–480 并记住用户拖出的值。**壳三页共用、内容随页变**——`panel_body` 按 `Page` 穷尽 match,当前只有会话页有内容;共用的理由与代价见「页面路由」一节。下面所有规则说的都是会话页那套内容。
+底栏 panel-left 点击开合(默认开),右缘 8px 透明拖拽柄可调宽 240–480 并记住用户拖出的值。**壳三页共用、内容随页变**——`panel_body` 按 `Page` 穷尽 match,当前只有会话页有内容;共用的理由与代价见「页面路由」一节。下面所有规则说的都是会话页那套内容。
 
 - **渲染状态一律走 `PanelView` 快照**:`Render` 里拿不到 `&self` 往下传(元素闭包要 move 进 `Entity`,与 `&self` 借用冲突),字段曾被逐个拆出来沿三层元素工厂透传(`panel_body` 一度 7 个参数、6 个只是转发)。加状态字段时改 `PanelView` 一处即可。
-- **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,返回 `ResizeAction`(无动作 / 更新宽度 / 请求收起)。`ResizeEdge` 指定被拖的边:左侧面板用 `Right`,右侧面板用 `Left`,反向位移在规则内处理,调用方不自行取负。`Render` 里只剩 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,尚未触发收起时拖过上下限再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 清锚挂在拖拽**开始**时。锚点用 `Arming` / `Set` / `Collapsed` 三态,请求收起后锁住本轮,直到下一次 `begin`。
-- **拖拽收起**:正常宽度仍是 200–480px;左侧继续向左拖、右侧继续向右拖,未 clamp 的投影宽度到 `MIN_W / 2 = 100px` 时只发出一次收起请求,由各自面板交给 `reveal` 关闭。最小宽度和收起阈值之间留缓冲区,不会刚到 200px 就误关。保存的宽度不归零,维持最后一个正常宽度,所以动画不跳宽、关闭重开也不变成细缝;本轮余下移动不再改宽度或重新展开。
+- **拖拽调宽的规则在 `resize_drag.rs`**(纯决策,不碰 `Context`/`Entity`/`Window`,同 `edge_gesture.rs` 的抽法):输入鼠标窗口绝对 x,返回 `ResizeAction`(无动作 / 更新宽度 / 请求收起 / 请求拉开)。`ResizeEdge` 指定被拖的边:左侧面板用 `Right`,右侧面板用 `Left`,反向位移在规则内处理,调用方不自行取负。`ResizeDrag::new` 使用左侧默认区间 240–480px,`with_bounds` 为指定实例配置独立区间,初始化、拖拽及重开始终共用该区间。面板侧只做 GPUI 接线——**聚拢的是规则,不是接线**。三条决定连测试:① `on_drag` 的 offset 是相对拖拽柄原点的坐标,与 `on_drag_move` 的窗口绝对坐标**不同源、不能相减**,所以锚点只能由首个 `drag_move` 用绝对坐标自己记(代价:该事件被消耗,按下到首个 move 之间的偏移会烙进本轮);② clamp 作用在**绝对**宽度上,拖过边界再拖回**不棘轮**(朴素增量写法会在边界粘一下);③ 每次拖拽**开始**仍重新记锚,不能只依赖松手事件。锚点用 `Arming` / `Set` / `Collapsed` / `Stopped` 四态,`Collapsed` 保留原坐标与宽度,`Stopped` 才忽略余下移动,直到下一次 `begin`。
+- **拖拽收起可反向拉开**(2026-09-16 用户澄清):右面板向右拖到收起后,只要左键未松开,向左反拖还能拉开;左面板反之。未 clamp 的投影宽度到固定的 `COLLAPSE_W = 100px` 时发出一次 `Collapse`,仍保留原锚点;投影重新大于 100px 时发出一次 `Expand`,恢复按同一轮净位移计算的宽度,可以反复往返。最小宽度与收起阈值之间的缓冲不变。收回动画仍从最后可见宽度开始,不归零或先跳宽;反向拉开既适用于动画期间,也适用于面板完全卸载后。松手才结束这轮拖拽,之后单纯移动不会重新展开。左侧按钮重开保留上次宽度;右侧由 `PanelLayout` 区分关闭原因,拖拽收起后按钮重开为 360px,但同一轮反向拉开按净位移恢复,并撤销这次最小宽度重开策略。`ResizeDrag::reset_for_reopen` 只用于按钮重开,应用调用方选定的宽度并终止旧拖拽。
 - **模式切换器**:Work / Code,保留 200ms `ease_out_quint`。滑块从**旧模式的端点**滑向新位,连续切换也沿用这条规则,本次不改为追踪屏上瞬时位置。两项(`mode_item`)与模式位置(`Mode::slider_pos`)都只有一份实现;滑块渲染直接用 `ModeView::animation_id` 与 `slider_position`,不再自己拼动画身份和插值。
 - **面板内部适配三层中性底色**:切换器与入口行共用 12px 外侧留白,图标与分组仍对齐到左侧 20px。切换器高 33px、内衬 3px,白滑块只留发丝描边、不叠阴影;入口仍是 27px 行高与 13px 图标,选中项用深字与 MEDIUM 字重强调。分组与空态为 12px/18px,组内间距 8px、组间 24px。标题走 `PANEL_LABEL`,灰底空态走 `PANEL_EMPTY_TEXT`,不再与白色输入卡占位符共色;文字对比度由测试守住 4.5:1。
 - **模式状态在私有模块 `sidebar_panel/mode_switch.rs::ModeSwitch` 内统一转移**(2026-09-06):`set_mode` 一次更新模式、选中态回落、滑块起点与 epoch;重复点当前模式返回 false,既不重播也不要求重绘。`select_entry` 只改选中态,不碰滑块;重复选择也返回 false。`on_panel_expand` 只把滑块起点收束到当前模式,不改模式/选中态/epoch,所以重开不闪滑、下次切换仍正常播放。`SidebarPanel` 只持有这份状态并接线,`PanelView` 嵌入 `ModeView` 值快照;字段不能从界面一侧拆开写。原来只测回落函数的四项测试已换成实际转移接口测试,连默认态、连续切换、重复点击、选中与动画互不干扰、重开复位一并覆盖。页状态归属与图标动效不在这次改动范围内。
@@ -139,9 +143,12 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 ### 右侧面板
 
-- `right_panel.rs::RightPanel` 是独立的持久 `Entity`,默认收起,跨页保留开合状态。它在中间纸内为右侧区域让出宽度,自身透明,展开时压缩上方主内容白纸,露出下方中间纸;当前不放占位文案。
-- 左右区域共用 `chrome::DEFAULT_PANEL_WIDTH = 280.` 的初始宽度与 `RevealHost` 开合生命周期,底色来自同一张中间纸。右侧左缘有 8px 透明拖拽柄,向左增宽、向右收窄,范围与左侧同为 200–480px;继续向右拖会按同一阈值收起。宽度由自身的 `ResizeDrag` 保存,关闭重开与切页不重置。
-- 左右面板使用不同的拖拽载荷类型(`PanelResizeDrag` / `RightPanelResizeDrag`),避免 GPUI 的全局 drag-move 广播同时改动两侧。拖拽柄不添加底色或分隔线。
+- `right_panel.rs::RightPanel` 是独立的持久 `Entity`,默认收起,跨页保留开合状态、宽度和全屏模式。布局上属于主内容区,与输入卡所在区域并列;普通模式占主内容右侧的 flex 宽度,全屏模式只覆盖主内容区。两种模式都是主内容内部的纯白分区,不额外投影;普通模式仅保留左侧 1px 浅色分隔线,全屏时去掉。当前不放占位文案。
+- `right_panel/layout.rs::PanelLayout` 集中尺寸与模式规则,只依赖纯逻辑 `ResizeDrag`,可直接单测。首次打开为最小宽度 360px;点击图标关闭再打开保留最后宽度,拖拽收起后的按钮重开才恢复 360px。拖拽收起只登记下次按钮重开策略,当前宽度留给 `reveal` 采样,因此快速拖拽也不会先跳宽度再关闭;未松手继续拉开仍按原锚点计算宽度,不会套用按钮重开的 360px。左侧仍为初始 280px、范围 240–480px,不受右侧宽度策略影响。
+- 普通上限为主内容区实际布局宽度的 60%(向下取整),封顶 900px。`app.rs` 通过主内容内部无绘制内容的 `canvas` 测量完整主内容宽度,传给 `RightPanel::set_content_width`;自动扣除左侧会话面板与边栏让位,但不扣除右面板自身,避免限宽反馈循环。布局变化只调整上限,不会触发全屏。全屏或拖拽收起期间使用 `ResizeDrag::set_max_width_preserving_drag` 收窄保存的普通宽度但保留锚点,避免边栏让位或主内容尺寸变化中断拖拽;已结束的拖拽也不会因此重新开始。普通展开模式仍沿用原有限宽规则。窗口过小时优先保证面板不溢出主内容区。
+- 左缘保留 8px 透明拖拽柄:向左增宽,到普通上限后**钉死宽度,拖拽不再能进全屏**(2026-09-17 用户决定,原先是拖过缓冲距离填满主内容区):无论拖过多远、同轮往返多少次,面板始终停在普通上限内。越界位移照常保留——回拖立即按本轮锚点的净位移跟手、不棘轮;新一轮拖拽重新记锚,不继承上一轮的过冲位移。全屏只有右上角按钮与 Escape 两个入口;按钮进入全屏会终止进行中的拖拽(`begin_resize` 在全屏下是 no-op,同轮未松手的事件一概无效),松手后的单纯移动也不改宽度。
+- 两侧各自的 `track_resize` 把类型限定的 `on_drag_move` 和松手监听挂到持续存在的窗口根表面;拖拽柄只负责开始,面板/拖拽柄卸载后仍能收到本轮事件。根视图只提供宿主,看不到拖拽载荷类型与尺寸规则。根表面捕获左键松手和外部松手,移动事件发现左键已松开时也终止本轮,保留最后宽度。按钮开合、右面板全屏按钮/Escape 切换同样终止旧拖拽,**拖拽收起本身不终止**。纯规则与 GPUI 事件测试覆盖两侧收起/拉开的反复往返、动画期间与完全卸载后反向、边栏让位、松手确认关闭、丢失松手事件、按钮关闭隔断旧拖拽、拖拽过冲钉死在上限、按钮全屏后旧拖拽事件无效。监听随收起移除、丢失松手后仍保留锚点两项变异均已确认会红。
+- 左右面板使用不同的拖拽载荷类型(`PanelResizeDrag` / `RightPanelResizeDrag`),避免 GPUI 的全局 drag-move 广播同时改动两侧。拖拽热区维持 8px 透明,右侧热区向左补回描边宽度,覆盖分隔线本身,不把整条热区画成色带。
 - 底栏文件树右侧的开关只控制 `RightPanel`,与左侧独立。图标随目标态切换 `PANEL_RIGHT` / `PANEL_RIGHT_FILLED`,提示同步切换“展开面板”/“关闭面板”,采用与左侧相同的 1.5 描边和 active/hover 配色。
 
 ### 状态组件 vs 纯函数
@@ -150,18 +157,20 @@ cargo test all_required_icons_present    # 单测按名字过滤
 
 - **输入卡 `ai_input.rs::AiInput` 自己管着编辑状态**(2026-08-26)。此前 `TextareaState` 的创建与三项配置、内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in` 共约 20 行全在 `RivusApp::new` 里,根视图因此得知道「什么是文本编辑」;三个渲染输入(聚焦态、有无内容、项目路径)还要在 `RivusApp::render` 里算好、穿过 `content.rs` 下传。**这是刻意打破「除 Entity 外一律纯函数」那条约定**,理由记在 `AiInput` 的头注释里。副效果:每敲一个字不再整棵树重绘。
 - **`content.rs` 已删**(2026-08-26)。它收 5 个参数、把其中 4 个原样转发给输入卡,自己只有纸底 + 居中那几行——接口整个消失,内容只是搬家:纸底与居中进 `app.rs` 的图层2 布局(排图层2 本来就是那里的活),卡自己的响应式几何(上限 760 + 左右 48 边距)进 `AiInput::render`。原先卡外还套着两层包装 div(外层管 `flex_1`/`max_w`/`mx`,内层只管 `w_full`),两层只因分居两个文件而存在,已并成一层——**并层后真机截图逐像素比对为零差异**。
-- 输入卡规格:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。
+- 输入卡规格:auto_grow 1→8 行、**点击才聚焦**(不默认聚焦)、聚焦不加深卡片描边(只显示光标)、Enter 提交 = 清空、Shift+Enter 换行,行高钉 23px。
 - **聚焦契约的两半现在同在 `ai_input.rs`**:点卡外失焦(`AiInput::render` 的 `on_mouse_down_out`)与卡内按下不失焦(`input_card` 里的 `cx.stop_propagation()`,少了它点进卡会先触发前者、光标闪一下就断)。这两半以前分居 `content.rs` 与 `ai_input.rs`,没有任何东西把它们绑在一起。**已知行为,刻意未动**:「卡外」对图层1 那些栏图标同样成立——点一下底栏搜索钮输入卡也会失焦,按「点纸面才失焦」的语义那些不算纸面;改它是行为变更,不在那次搬家的范围内。
 - **「能不能发」与「发送」各只有一个实现**(`is_sendable` / `submit_draft`,均已收成模块私有):发送钮的点亮态、Enter 的动作判据、点钮的动作全走这两个。以前是同一条规则两处写——Enter 分支内联 `.trim().is_empty()`,发送钮吃 `app.rs` 上游算好的 `has_text` 布尔,漂了的后果是钮亮着按下去没反应或者反过来。判据按 Unicode 空白算,全角空格(U+3000)也不算内容(中文输入法下容易误打)。
 - `project.rs::Project` 是纯状态 Entity(不渲染),**由 `AiInput` 持有**——当前唯一的读者与写者都是卡底那条项目托盘;后端要读工作文件夹时再往上提,让编译器逼一次明确的搬迁,好过先放在根视图上当没人读的字段。点托盘直接弹系统目录选择框,完整路径回显在托盘上,托盘图标变 × 可清空。选择器进行中会忽略重复点击。**刻意不做「创建项目」弹窗那一套**(名称/多文件夹/主文件夹),一次点击 = 一次文件夹选择。
 - Project 没有任何 `cx.observe`,重绘靠 gpui 的**按窗口**失效:窗口渲染时 `read` 过的 entity 会被登记(`App::record_entities_accessed`),`Project::notify` 据此让整个窗口失效。所以「谁去 `read` 那个 label」换了视图也不影响重绘——`AiInput::render` 读它与从前 `RivusApp::render` 读它等价(真机验过:选定文件夹后路径确实回显)。
 - **平台差异关在 `folder_picker.rs` 里,`Project` 看不到**(2026-08-26 收口)。缝的接口:单选、只选目录、不阻塞前台执行器,一定回来**恰好一个** `PickOutcome`(`Chosen` / `Cancelled` / `Failed`,**启动失败也走 `Failed`**),标题与按钮文案由该模块钉死。以前 `Project::pick` 里直接摊着两条 `#[cfg]`,后果:两个实现从不在同一次编译里出现(一致纯属巧合);切换点是目标三元组而非值,测试选不了分支;Windows 那条多出「启动就失败」一条只在该平台存在的错误路径,而它**必须记得解锁重入标志**,忘了托盘永久点不动;两条路的对话框标题还不一样。
 - **两条路里唯一会腐烂的逻辑刻意不带 `cfg`**——`outcome_from`(通道结果 → 结局)两条 adapter 共用;`first_path` / `prompt_options` 用 `cfg(any(not(windows), test))`,于是在 Windows 上也编译、也被测试。这**没能**做到「非 Windows 那条路整体在 Windows 上编译」(Win32 COM 代码与它互斥),但把会烂的那部分捞出来了。原生 adapter 走独立 STA 的 `IFileOpenDialog`;取消判据是硬编码的 `HRESULT`,由测试拿 windows crate 真正的 `ERROR_CANCELLED` 反算钉住(写错的话「用户取消」会被当成错误、文件夹静默不变)。
-- **结局落到状态上走纯函数 `Project::apply_outcome`**(返回是否需要重绘),四条规则连测试:先解锁重入标志再看结局(放在 match 之前,以后加 early return 也漏不掉)、选定则替换并重绘、取消/出错保持原文件夹且**不重绘**、出错只进 stderr 不上界面。以前这四条全埋在 `pick` 的 async 闭包里,一条也测不了。
+- **结局处理集中在 `Project::apply_outcome`**(返回是否需要重绘),四条规则经真实 `pick` 流程一起测试:先解锁重入标志再看结局(放在 match 之前,以后加 early return 也漏不掉)、选定则替换并重绘、取消/出错保持原文件夹且**不重绘**、出错只进 stderr 不上界面。以前这四条全埋在 `pick` 的 async 闭包里,一条也测不了。
+- **选择器是 `Project` 的私有函数依赖 `FolderPicker`**(2026-09-16):默认仍指向 `folder_picker::pick_folder`,应用侧 `new` / `pick` / `clear` / `label` 接口不变,没有新增平台分支或公开配置。测试构造实例时只替换 `picker`,通过 oneshot 控制归一后的 `PickOutcome`;生产与测试共用重入保护、异步等待、结局落状态和通知的同一条实现。
+- **流程测试在 `project/workflow_tests.rs`**:5 项 `gpui::test` 取代原先 6 项直接操作内部状态的测试,不读写 `folder` / `picking`,不调用 `begin_pick` / `finish_pick` / `apply_outcome`。覆盖选择中实际调用 `clear`、重复选择、初始目录传递、选定与清空的自动重绘、空清空不通知、取消/失败后的重试、实例释放后的迟到结果。取消/失败按有无原目录与立即/延迟返回组成 8 组用例。测试经 50 个调度种子复跑;移除清空保护、允许重复选择、结局不解锁、漏发成功通知的四项变异均会红。测试不打开系统对话框,不替代原生选择器真机验收;`folder_picker.rs` 的结局归一与 Windows 取消码护栏仍保留。
 
 ### 主题 / 字体 / 资源
 
-- **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。采用**三层中性灰明度阶梯**:最上方主内容白纸 `FFFFFF` > 中间整张纸 `F6F6F6` > 底层 Chrome `ECECEC`,RGB 明度 255 > 246 > 236,**台阶 9 / 10**。顶层必须纯白,输入卡同样纯白,靠原有阴影与边框区分;不再把输入卡单列为第四档底色。
+- **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。采用**三层中性灰明度阶梯**:最上方主内容白纸 `FFFFFF` > 中间整张纸 `F6F6F6` > 底层 Chrome `ECECEC`,RGB 明度 255 > 246 > 236,**台阶 9 / 10**。顶层必须纯白,输入卡同样纯白,靠统一的纸面阴影与原有边框区分;不再把输入卡单列为第四档底色。
 - **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。侧栏行三档反馈底色以中间纸 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改中间纸颜色时这几档一起重算。悬停与切换槽保持中性灰,选中/按下只留轻微冷调(B-R 为 2–6),不再沿用暖色悬停。`theme.rs` 的测试守住顶层纯白、三层顺序、反馈色差、低色度和面板文字对比度。
 - **图标前景四档**:栏上静置 `ICON`(#666666 中性灰)/ 卡上静置 `TEXT_MUTED`(#667085 蓝灰,与会话面板未选中行**共用令牌**)/ 加深终点 `ICON_STRONG`(两档静置色共用一个终点,也是开关 active 那一档)/ 左柱当前页 `ICON_CURRENT`(gray-900,**比加深终点还深**)。取哪一档由 `chrome::IconSurface`(表面)与 `chrome::IconEmphasis`(强调)两处决定。**2026-08-30 起三条关系由测试守**:卡上那档必须比栏上浅(否则 `IconSurface` 两个变体白分)、两档都必须比加深终点浅(否则「悬停加深」变成悬停变浅)、`TEXT_MUTED` 必须留在蓝灰族而 `ICON` 必须是中性灰(R=B,色温分工的前提)。**2026-09-01 加第四条**:`ICON_CURRENT` 必须比 `ICON_STRONG` 深且留在蓝灰族——悬停当前页那枚不能把它拉浅。
 - `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
@@ -169,7 +178,7 @@ cargo test all_required_icons_present    # 单测按名字过滤
 - **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_component_assets::Assets`。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。
 - **路径不写字面量,一律引 `assets::icons` 的常量**(2026-08-26):`Icon::empty().path(icons::SEARCH)`。以前六个文件里散着 30 处内联字符串,拼错(`icons/serach.svg`)编译照过、测试照绿,屏上一片空白只能靠肉眼发现;现在拼错的是标识符,`error[E0425]`。常量由 `declare_icons!` 宏声明(`NAME = "stem";` → `"icons/stem.svg"`),名字必须是文件名的 SCREAMING_SNAKE(有测试守),看到 `icons::FOLDER_OPEN` 就知道找哪个 svg。非图标的两枚同法:`assets::LOGO`、`assets::FONT_NOTO_SANS_SC`。
 - **「打包了但没人画」现在由 `dead_code` 报**,与 `theme.rs` 里「令牌没人引用就该删」是同一条纪律、同一个提醒人。关键实现细节:宏展开出的测试用清单 `icons::ALL` **刻意用 `concat!` 重算字面量、不引用上面的常量**——引用了每个常量就都算「有人用」,`dead_code` 永不响,这条性质当场作废(变异验证过:去掉一处渲染,`cargo check` / `--all-targets` / `cargo test` 三档都报 `constant LIBRARY is never used`)。
-- 三份登记表加起来 = `assets/` 应有的全部文件,**双向校验**(正向查登记的都打包进去了、反向查打包进去的都登记了;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的):`icons::ALL`(32 枚已渲染)+ `RESERVED`(2 枚备而未渲:archive、user-round)+ `SHIPPED_ONLY`(OFL.txt,许可要求随包发)+ Logo 与字体两枚常量,共 37 项。**`RESERVED` 那 2 枚刻意不声明成常量**——声明了就是两条常驻 `dead_code` 警告,而本仓库验收线是「`cargo check` 零警告、警告全看」,两条永久警告等于把这条纪律作废、之后真该看的那条也会被一起忽略。要用其中一枚就搬进 `declare_icons!`。
+- 三份登记表加起来 = `assets/` 应有的全部文件,**双向校验**(正向查登记的都打包进去了、反向查打包进去的都登记了;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的):`icons::ALL`(33 枚已渲染)+ `RESERVED`(2 枚备而未渲:archive、user-round)+ `SHIPPED_ONLY`(OFL.txt,许可要求随包发)+ Logo 与字体两枚常量,共 38 项。**`RESERVED` 那 2 枚刻意不声明成常量**——声明了就是两条常驻 `dead_code` 警告,而本仓库验收线是「`cargo check` 零警告、警告全看」,两条永久警告等于把这条纪律作废、之后真该看的那条也会被一起忽略。要用其中一枚就搬进 `declare_icons!`。
 - 常量化仍**不**保证「这个位置放的是对的那一枚」——名字↔文件由测试守,但把 `icons::SEARCH` 写到本该放 `icons::BUG` 的地方编译照过。那一层只有真机截图能验。
 
 ## 视觉准则(13px 小图标)

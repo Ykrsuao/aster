@@ -6,12 +6,15 @@ use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
-use crate::right_panel::RightPanel;
+use crate::right_panel::{RightPanel, DRAW_PRIORITY as RIGHT_PANEL_PRIORITY};
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
 use crate::status_bar::status_bar;
 use crate::theme;
 use crate::title_bar::{logo_img, title_bar};
+
+#[cfg(test)]
+mod tests;
 
 pub struct RivusApp {
     /// 三条边的透明让位块,下标 = [`Edge::index`]。
@@ -25,7 +28,7 @@ pub struct RivusApp {
     /// **三页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
     /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
-    /// 右侧独立面板,默认收起;与左侧一样跨页保留开合状态。
+    /// 主内容区内的右面板,默认收起;与左侧一样跨页保留开合状态。
     right_panel: Entity<RightPanel>,
     /// AI 输入卡。**自己管着编辑状态、聚焦契约与项目托盘**——根视图既不创建
     /// `TextareaState`、也不接 Enter/Focus 事件、也不替它算「有没有内容」。
@@ -91,10 +94,15 @@ impl RivusApp {
             top: spacer_occupied(Edge::Top),
             bottom: spacer_occupied(Edge::Bottom),
         };
+        let held = EdgeSet {
+            top: self.right_panel.read(cx).holds_top_edge_at(ev.position),
+            ..Default::default()
+        };
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,
             EdgeLifecycle::new(target_open, occupied),
+            held,
         );
         for edge in Edge::ALL {
             let spacer = &self.spacers[edge.index()];
@@ -122,12 +130,38 @@ impl Render for RivusApp {
             Page::Chat => Some(self.ai_input.clone()),
             Page::Workbench | Page::Library => None,
         };
-        div()
+        // 全窗手势不依赖根 div 的 hitbox,否则会被右面板等 occlude 浮层挡住。
+        // 捕获阶段只接收窗口内的移动,不改变面板对下层点击的遮挡。
+        let on_edge_mouse_move = cx.listener(Self::handle_mouse_move);
+        let edge_mouse_events = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && bounds.contains(&event.position) {
+                        on_edge_mouse_move(event, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let right_panel = self.right_panel.clone();
+        // 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
+        let content_bounds = canvas(
+            move |bounds, _, cx| {
+                right_panel.update(cx, |panel, cx| {
+                    panel.set_content_width(f32::from(bounds.size.width), cx);
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let surface = div()
             .size_full()
             .relative()
             .bg(rgb(theme::APP_BG))
-            // 全窗口统一的边缘展开/收回策略
-            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .child(edge_mouse_events)
             // 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标
             // 钉死在这张底上:左上角唯一一枚 Logo、顶条(拖拽区+头像+窗控钮)、
             // 左柱导航、底条左右两组。纸(图层2)盖在上面,三缘垫片推开纸时,
@@ -181,7 +215,7 @@ impl Render for RivusApp {
                             .child(status_bar(&self.sidebar_panel, &self.right_panel, cx)),
                     ),
             )
-            // 中间纸是一张连续的底,主内容白纸在其上。边缘让位后才露出层间阴影。
+            // 左侧与主内容共用中间纸;输入卡和右面板都排在主内容内部。
             .child(
                 v_flex()
                     .size_full()
@@ -191,34 +225,58 @@ impl Render for RivusApp {
                             .flex_1()
                             .child(self.spacers[Edge::Left.index()].clone())
                             .child(
-                                elevated_surface(
-                                    h_flex().id("middle-paper"),
-                                    SurfaceLevel::MiddlePaper,
-                                )
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .bg(rgb(theme::PANEL_SIDE_BG))
-                                .child(self.sidebar_panel.clone())
-                                // 两侧只让出中间纸的可见区域,不各画一张浮层。
-                                .child(deferred(
-                                    elevated_surface(
-                                        div().id("content"),
-                                        SurfaceLevel::ContentPaper,
-                                    )
+                                h_flex()
+                                    .id("workspace")
+                                    .relative()
                                     .flex_1()
                                     .min_w_0()
                                     .h_full()
-                                    .bg(rgb(theme::CONTENT_BG))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .children(paper),
-                                ))
-                                .child(self.right_panel.clone()),
+                                    .child(
+                                        elevated_surface(
+                                            h_flex().id("middle-paper"),
+                                            SurfaceLevel::MiddlePaper,
+                                        )
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .bg(rgb(theme::PANEL_SIDE_BG))
+                                        .child(self.sidebar_panel.clone())
+                                        .child(deferred(
+                                            elevated_surface(
+                                                div()
+                                                    .id("content")
+                                                    .debug_selector(|| "content".into()),
+                                                SurfaceLevel::ContentPaper,
+                                            )
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .bg(rgb(theme::CONTENT_BG))
+                                            .flex()
+                                            .child(content_bounds)
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .h_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .children(paper),
+                                            )
+                                            .child(
+                                                deferred(self.right_panel.clone())
+                                                    .with_priority(RIGHT_PANEL_PRIORITY),
+                                            ),
+                                        )),
+                                    ),
                             ),
                     )
                     .child(self.spacers[Edge::Bottom.index()].clone()),
-            )
+            );
+        // 面板卸载后仍保留本轮拖拽,两侧的载荷类型与尺寸规则由各自模块封装。
+        let surface = SidebarPanel::track_resize(&self.sidebar_panel, surface);
+        RightPanel::track_resize(&self.right_panel, surface)
     }
 }

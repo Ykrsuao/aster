@@ -1,8 +1,11 @@
 use std::path::PathBuf;
 
+use futures::future::LocalBoxFuture;
 use gpui::*;
 
 use crate::folder_picker::{pick_folder, PickOutcome};
+
+type FolderPicker = fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>;
 
 /// 当前工作文件夹:点输入卡下的项目托盘直接弹系统目录选择框,选定后路径
 /// 回显在托盘上;托盘图标此时变 ×,点它清空回默认引导语。
@@ -10,6 +13,8 @@ use crate::folder_picker::{pick_folder, PickOutcome};
 pub struct Project {
     folder: Option<PathBuf>,
     picking: bool,
+    /// 内部依赖:生产走系统选择器,测试替换结局来源,仍执行同一条 pick 流程。
+    picker: FolderPicker,
 }
 
 impl Project {
@@ -17,6 +22,7 @@ impl Project {
         Self {
             folder: None,
             picking: false,
+            picker: pick_folder,
         }
     }
 
@@ -35,7 +41,7 @@ impl Project {
             return;
         }
 
-        let picking = pick_folder(window, self.folder.clone(), cx);
+        let picking = (self.picker)(window, self.folder.clone(), cx);
         cx.spawn(async move |this, cx| {
             let outcome = picking.await;
             this.update(cx, |project, cx| {
@@ -98,98 +104,4 @@ impl Project {
 }
 
 #[cfg(test)]
-mod tests {
-    // 只导纯逻辑项:本文件顶部是 `use gpui::*`,测试里再 `use super::*` 会把 gpui
-    // 的巨型泛型类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
-    use super::{PickOutcome, Project};
-    use std::path::PathBuf;
-
-    fn work_dir() -> PathBuf {
-        PathBuf::from("/tmp/work")
-    }
-
-    fn picking_project() -> Project {
-        let mut project = Project::new();
-        assert!(project.begin_pick());
-        project
-    }
-
-    #[test]
-    fn only_one_folder_picker_can_be_in_flight() {
-        let mut project = Project::new();
-
-        assert!(project.begin_pick());
-        assert!(!project.begin_pick());
-
-        project.finish_pick();
-        assert!(project.begin_pick());
-    }
-
-    #[test]
-    fn choosing_a_folder_replaces_it_and_asks_for_a_redraw() {
-        let mut project = picking_project();
-        assert!(project.apply_outcome(PickOutcome::Chosen(work_dir())));
-        assert_eq!(project.folder, Some(work_dir()));
-    }
-
-    /// 取消保持原文件夹,且**不重绘**——什么都没变。
-    #[test]
-    fn cancelling_keeps_the_previous_folder_without_redrawing() {
-        let mut project = picking_project();
-        project.apply_outcome(PickOutcome::Chosen(work_dir()));
-
-        assert!(project.begin_pick());
-        assert!(
-            !project.apply_outcome(PickOutcome::Cancelled),
-            "取消不该重绘"
-        );
-        assert_eq!(project.folder, Some(work_dir()), "取消不该动文件夹");
-    }
-
-    /// 出错与取消对状态的影响相同:保持原样、不重绘。区别只在多一行 stderr。
-    #[test]
-    fn a_failure_keeps_the_previous_folder_without_redrawing() {
-        let mut project = picking_project();
-        project.apply_outcome(PickOutcome::Chosen(work_dir()));
-
-        assert!(project.begin_pick());
-        assert!(!project.apply_outcome(PickOutcome::Failed("炸了".into())));
-        assert_eq!(project.folder, Some(work_dir()));
-    }
-
-    /// **每一种结局都必须解锁重入标志。** 漏一种,那之后托盘就永久点不动——
-    /// 而且不会有任何报错,只是点了没反应。以前这条只靠「finish_pick 写在 match
-    /// 之前」这个位置约定守着,没有测试。
-    #[test]
-    fn every_outcome_releases_the_in_flight_flag() {
-        for outcome in [
-            PickOutcome::Chosen(work_dir()),
-            PickOutcome::Cancelled,
-            PickOutcome::Failed("炸了".into()),
-        ] {
-            let mut project = picking_project();
-            assert!(!project.begin_pick(), "进行中应挡住重复点击");
-
-            project.apply_outcome(outcome);
-
-            assert!(
-                project.begin_pick(),
-                "结局处理完之后必须能再次选择,否则托盘永久失灵"
-            );
-        }
-    }
-
-    /// 选择进行中不响应清空:对话框还开着时清掉文件夹,选完回来又被写回去,
-    /// 用户看到的是「清空没生效」。
-    #[test]
-    fn clearing_is_ignored_while_a_pick_is_in_flight() {
-        let mut project = Project::new();
-        project.apply_outcome(PickOutcome::Chosen(work_dir()));
-        assert!(project.begin_pick());
-
-        // clear 要 Context,测不了;这里钉住它读的那个判据
-        assert!(project.picking, "进行中标志应为真,clear 据此早退");
-        project.finish_pick();
-        assert!(!project.picking);
-    }
-}
+mod workflow_tests;

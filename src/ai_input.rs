@@ -4,7 +4,7 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{card_icon, card_shadow, IconSurface, BAR_SIZE, ICON_SIZE};
+use crate::chrome::{card_icon, elevated_surface, IconSurface, SurfaceLevel, BAR_SIZE, ICON_SIZE};
 use crate::project::Project;
 use crate::theme;
 
@@ -13,6 +13,8 @@ const CARD_MAX_W: f32 = 760.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 main.rs)。
 const CARD_MARGIN: f32 = 48.;
+/// 裁切盒只给上方与两侧阴影留空间,负边距抵消留白,不改变卡片占位。
+const CARD_SHADOW_ROOM: f32 = 16.;
 
 /// AI 输入卡:**自带状态的组件**,不是纯函数。
 ///
@@ -56,14 +58,9 @@ impl AiInput {
         // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&state, window, |_, state, ev: &InputEvent, window, cx| {
-            match ev {
-                // Enter 发送:与发送钮同一条规则、同一个实现(见 submit_draft)
-                InputEvent::PressEnter { shift: false, .. } => {
-                    submit_draft(state, window, cx);
-                }
-                // 聚焦/失焦重绘(卡片描边聚焦态)
-                InputEvent::Focus | InputEvent::Blur => cx.notify(),
-                _ => {}
+            // Enter 发送:与发送钮同一条规则、同一个实现(见 submit_draft)。
+            if let InputEvent::PressEnter { shift: false, .. } = ev {
+                submit_draft(state, window, cx);
             }
         })
         .detach();
@@ -77,10 +74,9 @@ impl AiInput {
 impl Render for AiInput {
     /// 卡 + 卡底托盘整体对纸居中、随纸伸缩。
     ///
-    /// 两个视觉态输入在本模块算,不再由根视图算好下传:「有内容」与发送动作用
+    /// 「有内容」在本模块计算,不再由根视图算好下传,与发送动作用
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.state.focus_handle(cx).is_focused(window);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_text = is_sendable(&self.state.read(cx).value());
         let project_label = self.project.read(cx).label();
         v_flex()
@@ -91,14 +87,27 @@ impl Render for AiInput {
             .flex_1()
             .max_w(px(CARD_MAX_W))
             .mx(px(CARD_MARGIN))
-            // 点卡外任意处失焦(光标消失、聚焦描边还原)。用 on_mouse_down_out:
+            // 点卡外任意处失焦(光标消失,卡片外观不变)。用 on_mouse_down_out:
             // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
             //
             // **已知行为,本次刻意不动**:「卡外」对图层1 那些栏图标同样成立——点一下
             // 底栏搜索钮,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
             // 是行为变更而不是搬家,不在本次范围内。
             .on_mouse_down_out(|_, window, _| window.blur())
-            .child(input_card(&self.state, focused, has_text))
+            // 裁切盒的底边与卡底重合,不让阴影落到托盘;上方与两侧留足绘制空间。
+            // 整体仍在独立层(1),提示保持在最上层(2),不会被这层裁切。
+            .child(
+                deferred(
+                    div()
+                        .mt(px(-CARD_SHADOW_ROOM))
+                        .mx(px(-CARD_SHADOW_ROOM))
+                        .pt(px(CARD_SHADOW_ROOM))
+                        .px(px(CARD_SHADOW_ROOM))
+                        .overflow_hidden()
+                        .child(input_card(&self.state, has_text)),
+                )
+                .with_priority(1),
+            )
             .child(project_tray(&self.project, project_label))
     }
 }
@@ -206,7 +215,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
 }
 
 /// 卡底托盘条:视觉上从输入卡底下探出的第二层纸——左右比卡各收 8px、
-/// 顶边平(被卡压住)、只留底部圆角,浅灰底 + 发丝边与卡分层。
+/// 顶边平(被卡压住)、只留底部圆角,浅灰底 + 发丝边与卡分层,托盘本身不加阴影。
 /// 条本身不可点;可点区只有里面的「图标+文字」组(悬停加深 + 手型,点击直接
 /// 弹系统文件夹选择框)。图标与文字着色路径不同,悬停联动用 group + 子元素带 id。
 fn project_tray(
@@ -323,20 +332,14 @@ fn project_tray(
 }
 
 /// 输入卡本体(卡面、描边、阴影、文本区与底部图标行)。宽度由外层约束。
-fn input_card(input: &Entity<TextareaState>, focused: bool, has_text: bool) -> impl IntoElement {
-    v_flex()
+fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
+    elevated_surface(v_flex(), SurfaceLevel::InputCard)
         .w_full()
         .rounded(px(12.))
         .bg(rgb(theme::INPUT_BG))
         .border_1()
-        // 聚焦:同族墨线深一档"点亮";默认:发丝线定形,浮起感交给阴影
-        .border_color(if focused {
-            rgba(theme::CARD_BORDER_FOCUS)
-        } else {
-            rgba(theme::CARD_BORDER)
-        })
-        // 两层软阴影把卡从纸面"浮"起(与悬停提示同族,见 chrome::card_shadow)
-        .shadow(card_shadow())
+        // 聚焦只显示光标,不加深卡片边框。
+        .border_color(rgba(theme::CARD_BORDER))
         .px(px(14.))
         .pb(px(10.))
         // 文本输入区:appearance(false) 走生输入框(vendor 补丁保证引擎内边距为零,

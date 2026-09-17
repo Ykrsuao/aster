@@ -5,11 +5,13 @@
 //! 内联在 `SidebarPanel::render` 里,三条想清楚了但没记下来的决定一条都验不了:
 //! 首个事件只记锚、clamp 作用在绝对宽度上(不棘轮)、锚点在拖拽**开始**时清。
 
-/// 左右面板共用的拖拽宽度上下限。
-pub const MIN_W: f32 = 200.;
+use std::ops::RangeInclusive;
+
+/// 默认(左侧)拖拽范围;其他面板可配置独立区间。
+pub const MIN_W: f32 = 240.;
 pub const MAX_W: f32 = 480.;
-/// 小于正常最小宽度的收起阈值,给调整窄面板留出缓冲区。
-const COLLAPSE_W: f32 = MIN_W / 2.;
+/// 保留原来的收起触发位置,不随两侧显示下限一起变化。
+const COLLAPSE_W: f32 = 100.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
@@ -17,6 +19,7 @@ pub enum ResizeAction {
     None,
     Resize,
     Collapse,
+    Expand,
 }
 
 /// 被拖动的边缘。右侧面板拖左缘,左侧面板拖右缘。
@@ -36,13 +39,17 @@ enum Anchor {
     Arming,
     /// 已记锚:鼠标当时的窗口绝对 x,与那一刻的宽度。
     Set { x: f32, width: f32 },
-    /// 本轮已请求收起,剩余移动事件忽略,下一轮 begin 才重新记锚。
-    Collapsed,
+    /// 拖到收起后仍保留原锚点,未松手时可反向拉开。
+    Collapsed { x: f32, width: f32 },
+    /// 本轮拖拽已结束,剩余移动事件忽略,下一轮 begin 才重新记锚。
+    Stopped,
 }
 
 /// 面板宽度 + 本轮拖拽的锚点。宽度归它管,调用方通过 [`ResizeDrag::width`] 读。
 pub struct ResizeDrag {
     width: f32,
+    min_width: f32,
+    max_width: f32,
     anchor: Anchor,
     edge: ResizeEdge,
 }
@@ -50,8 +57,17 @@ pub struct ResizeDrag {
 impl ResizeDrag {
     /// 初始宽度会被夹进 `[MIN_W, MAX_W]`——省得初值与上下限各改一处后静默越界。
     pub fn new(width: f32, edge: ResizeEdge) -> Self {
+        Self::with_bounds(width, edge, MIN_W..=MAX_W)
+    }
+
+    /// 独立区间同时约束初值、拖拽和重开,不会连带改变其它面板。
+    pub fn with_bounds(width: f32, edge: ResizeEdge, bounds: RangeInclusive<f32>) -> Self {
+        let (min_width, max_width) = bounds.into_inner();
+        assert!(min_width > COLLAPSE_W, "最小宽度必须高于收起阈值");
         Self {
-            width: width.clamp(MIN_W, MAX_W),
+            width: width.clamp(min_width, max_width),
+            min_width,
+            max_width,
             anchor: Anchor::Arming,
             edge,
         }
@@ -61,17 +77,58 @@ impl ResizeDrag {
         self.width
     }
 
+    /// 窗口缩小时收窄到新上限,不把布局变化当成用户的越界拖拽。
+    pub fn set_max_width(&mut self, max_width: f32) {
+        let clamped = self.width > max_width;
+        self.set_max_width_preserving_drag(max_width);
+        if clamped {
+            self.stop();
+        }
+    }
+
+    /// 布局变化只调整上限,保留原锚点;已结束的拖拽不会被重新开启。
+    pub fn set_max_width_preserving_drag(&mut self, max_width: f32) {
+        assert!(max_width >= self.min_width, "最大宽度不能小于最小宽度");
+        self.max_width = max_width;
+        if self.width > max_width {
+            self.width = max_width;
+        }
+    }
+
+    /// 采用调用方选定的重开宽度;关闭原因与宽度记忆由面板自身决定。
+    pub fn reset_for_reopen(&mut self, width: f32) {
+        self.width = width.clamp(self.min_width, self.max_width);
+        self.stop();
+    }
+
+    pub fn stop(&mut self) {
+        self.anchor = Anchor::Stopped;
+    }
+
+    /// 未裁切的投影宽度:锚点宽度加本轮净位移。
+    fn projected_width(&self, x: f32) -> Option<f32> {
+        let (ox, width) = match self.anchor {
+            Anchor::Set { x, width } | Anchor::Collapsed { x, width } => (x, width),
+            Anchor::Arming | Anchor::Stopped => return None,
+        };
+        let delta = match self.edge {
+            ResizeEdge::Left => ox - x,
+            ResizeEdge::Right => x - ox,
+        };
+        Some(width + delta)
+    }
+
     /// 新一轮拖拽开始:丢掉上一轮的锚点。
     ///
     /// **每轮拖拽开始时必须调用。** 不调的后果是本轮沿用上一轮的锚点,宽度会跳一下。
-    /// 刻意不在拖拽**结束**时清锚:gpui 这边没有可靠的结束事件,清锚只能挂在开始上。
-    /// 因此两轮拖拽之间锚点是陈旧的,靠的就是下一轮开头这一下。
+    /// 不能只依赖结束事件:视图卸载或丢失鼠标捕获时可能收不到松手。
+    /// 调用方也可在松手时 `stop`,这里仍保证新一轮不会继承旧锚点。
     pub fn begin(&mut self) {
         self.anchor = Anchor::Arming;
     }
 
-    /// 鼠标移到窗口绝对 x 处。返回无动作、宽度更新或收起请求;
-    /// 调用方把收起请求交给原有显隐生命周期,不把保存的宽度设成零。
+    /// 鼠标移到窗口绝对 x 处。返回无动作、宽度更新或收起/拉开请求;
+    /// 调用方把开合请求交给原有显隐生命周期,不把保存的宽度设成零。
     ///
     /// 本轮首个事件只记锚、不改宽度:`on_drag` 给的 offset 是相对拖拽柄原点的坐标,
     /// 与这里的窗口绝对坐标不同源、不能相减,所以锚点只能由第一个 move 事件用绝对
@@ -79,7 +136,7 @@ impl ResizeDrag {
     /// 偏移会被烙进本轮且不再校正。手上感觉不出来,但别指望它精确到像素。
     pub fn move_to(&mut self, x: f32) -> ResizeAction {
         match self.anchor {
-            Anchor::Collapsed => ResizeAction::None,
+            Anchor::Stopped => ResizeAction::None,
             Anchor::Arming => {
                 self.anchor = Anchor::Set {
                     x,
@@ -87,21 +144,26 @@ impl ResizeDrag {
                 };
                 ResizeAction::None
             }
-            // clamp 作用在**绝对**宽度上(ow 是本轮固定的锚点宽度),所以拖过上限再
+            // clamp 作用在**绝对**宽度上(锚点宽度在本轮固定),所以拖过上限再
             // 拖回来不会棘轮。朴素的增量写法(每帧 width += dx 后 clamp)会在越界处
             // 把多出来的位移丢掉,往回拖时立刻就跟手——手感是边界附近粘一下。
-            Anchor::Set { x: ox, width: ow } => {
-                let delta = match self.edge {
-                    ResizeEdge::Left => ox - x,
-                    ResizeEdge::Right => x - ox,
-                };
-                let projected = ow + delta;
+            Anchor::Set { x: ox, width } | Anchor::Collapsed { x: ox, width } => {
+                let collapsed = matches!(self.anchor, Anchor::Collapsed { .. });
+                let projected = self.projected_width(x).expect("本轮已记锚");
                 if projected <= COLLAPSE_W {
-                    self.anchor = Anchor::Collapsed;
+                    if collapsed {
+                        return ResizeAction::None;
+                    }
+                    self.anchor = Anchor::Collapsed { x: ox, width };
                     // 保留当前可见宽度:动画从这里收起,重开也仍有正常宽度。
                     return ResizeAction::Collapse;
                 }
-                let next = projected.clamp(MIN_W, MAX_W);
+                let next = projected.clamp(self.min_width, self.max_width);
+                if collapsed {
+                    self.anchor = Anchor::Set { x: ox, width };
+                    self.width = next;
+                    return ResizeAction::Expand;
+                }
                 if next == self.width {
                     return ResizeAction::None;
                 }
@@ -170,8 +232,8 @@ mod tests {
         // 投影宽度 120:低于最小宽度,但尚未触发收起。
         assert_eq!(d.move_to(840.), ResizeAction::Resize);
         assert_eq!(d.width(), MIN_W);
-        assert_eq!(d.move_to(950.), ResizeAction::Resize);
-        assert_eq!(d.width(), 230., "越界的位移不该被丢掉(棘轮)");
+        assert_eq!(d.move_to(970.), ResizeAction::Resize);
+        assert_eq!(d.width(), 250., "越界的位移不该被丢掉(棘轮)");
     }
 
     #[test]
@@ -223,8 +285,8 @@ mod tests {
         assert_eq!(d.move_to(1480.), ResizeAction::Resize);
         assert_eq!(d.width(), MIN_W);
         assert_eq!(d.move_to(1490.), ResizeAction::None);
-        assert_eq!(d.move_to(1370.), ResizeAction::Resize);
-        assert_eq!(d.width(), 230.);
+        assert_eq!(d.move_to(1350.), ResizeAction::Resize);
+        assert_eq!(d.width(), 250.);
     }
 
     #[test]
@@ -268,8 +330,8 @@ mod tests {
     #[test]
     fn a_panel_already_at_minimum_width_can_still_collapse() {
         for (edge, before, at) in [
-            (ResizeEdge::Right, 901., 900.),
-            (ResizeEdge::Left, 1099., 1100.),
+            (ResizeEdge::Right, 861., 860.),
+            (ResizeEdge::Left, 1139., 1140.),
         ] {
             let mut d = armed_at_edge(MIN_W, 1000., edge);
             assert_eq!(d.move_to(before), ResizeAction::None);
@@ -279,10 +341,33 @@ mod tests {
     }
 
     #[test]
-    fn collapsing_consumes_the_rest_of_the_drag() {
+    fn a_collapsed_drag_can_reverse_repeatedly_without_reanchoring() {
+        for (edge, collapse_x, threshold_x, reopen_x, wider_x) in [
+            (ResizeEdge::Right, 600., 820., 821., 1120.),
+            (ResizeEdge::Left, 1400., 1180., 1179., 880.),
+        ] {
+            let mut d = armed_at_edge(280., 1000., edge);
+            for _ in 0..2 {
+                let visible_width = d.width();
+                assert_eq!(d.move_to(collapse_x), ResizeAction::Collapse);
+                for x in [collapse_x, threshold_x] {
+                    assert_eq!(d.move_to(x), ResizeAction::None);
+                    assert_eq!(d.width(), visible_width, "收起动画保留最后的可见宽度");
+                }
+                assert_eq!(d.move_to(reopen_x), ResizeAction::Expand);
+                assert_eq!(d.width(), MIN_W);
+                assert_eq!(d.move_to(wider_x), ResizeAction::Resize);
+                assert_eq!(d.width(), 400., "反向拉开后仍沿用这一轮最初的锚点");
+            }
+        }
+    }
+
+    #[test]
+    fn ending_a_collapsed_drag_ignores_remaining_moves() {
         for (edge, collapse_x) in [(ResizeEdge::Right, 600.), (ResizeEdge::Left, 1400.)] {
             let mut d = armed_at_edge(280., 1000., edge);
             assert_eq!(d.move_to(collapse_x), ResizeAction::Collapse);
+            d.stop();
             for x in [collapse_x, 0., 1000., 2000.] {
                 assert_eq!(d.move_to(x), ResizeAction::None);
                 assert_eq!(d.width(), 280., "收起后的残余事件不能覆盖展开宽度");
@@ -326,6 +411,171 @@ mod tests {
             assert_eq!(ResizeDrag::new(10., edge).width(), MIN_W);
             assert_eq!(ResizeDrag::new(280., edge).width(), 280.);
         }
+    }
+
+    #[test]
+    fn left_panel_minimum_applies_to_dragging_and_reopening() {
+        let mut drag = ResizeDrag::new(280., ResizeEdge::Right);
+        drag.begin();
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        assert_eq!(drag.move_to(920.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 240.);
+        drag.reset_for_reopen(10.);
+        assert_eq!(drag.width(), 240.);
+    }
+
+    #[test]
+    fn custom_minimum_applies_to_dragging_and_reopening() {
+        let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
+        drag.begin();
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        assert_eq!(drag.move_to(1400.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 300.);
+        drag.reset_for_reopen(10.);
+        assert_eq!(drag.width(), 300.);
+    }
+
+    #[test]
+    fn custom_bounds_clamp_initial_width_without_changing_the_default() {
+        for (initial, expected) in [(900., 900.), (1000., 900.), (280., 300.), (10., 300.)] {
+            let drag = ResizeDrag::with_bounds(initial, ResizeEdge::Left, 300.0..=900.0);
+            assert_eq!(drag.width(), expected);
+        }
+        assert_eq!(ResizeDrag::new(10., ResizeEdge::Right).width(), 240.);
+        assert_eq!(ResizeDrag::new(1000., ResizeEdge::Right).width(), 480.);
+        assert_eq!(ResizeDrag::new(280., ResizeEdge::Right).width(), 280.);
+    }
+
+    #[test]
+    fn custom_bounds_are_preserved_when_dragging() {
+        let mut drag = ResizeDrag::with_bounds(900., ResizeEdge::Left, 300.0..=900.0);
+        drag.begin();
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        assert_eq!(drag.width(), 900.);
+        assert_eq!(drag.move_to(999.), ResizeAction::None);
+        assert_eq!(drag.width(), 900., "开始拖拽后不能回跳到默认上限");
+        assert_eq!(drag.move_to(1010.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 890.);
+        assert_eq!(drag.move_to(970.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 900.);
+        assert_eq!(drag.move_to(1020.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 880., "越界后仍保留完整位移");
+        assert_eq!(drag.move_to(1650.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 300.);
+        assert_eq!(drag.move_to(1660.), ResizeAction::None);
+        assert_eq!(drag.width(), 300.);
+        assert_eq!(drag.move_to(1590.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 310., "越过独立下限后仍保留完整位移");
+    }
+
+    fn collapsed_custom_panel() -> ResizeDrag {
+        let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        assert_eq!(drag.move_to(1400.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 300.);
+        assert_eq!(drag.move_to(1510.), ResizeAction::Collapse);
+        assert_eq!(drag.width(), 300., "收起动画仍从最后的可见宽度开始");
+        drag
+    }
+
+    #[test]
+    fn reopening_uses_the_callers_width_within_the_current_bounds() {
+        for (chosen, expected) in [(0., 300.), (300., 300.), (600., 600.), (1000., 900.)] {
+            let mut drag = collapsed_custom_panel();
+            drag.reset_for_reopen(chosen);
+            assert_eq!(drag.width(), expected);
+        }
+    }
+
+    #[test]
+    fn reopening_can_preserve_the_last_width() {
+        let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
+        drag.begin();
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        assert_eq!(drag.move_to(1120.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 480.);
+        drag.reset_for_reopen(drag.width());
+        assert_eq!(drag.width(), 480.);
+    }
+
+    #[test]
+    fn resetting_for_reopen_ignores_late_moves_until_a_new_drag() {
+        let mut drag = collapsed_custom_panel();
+        drag.reset_for_reopen(600.);
+        for x in [0., 2000., 1000.] {
+            assert_eq!(drag.move_to(x), ResizeAction::None);
+            assert_eq!(drag.width(), 600.);
+        }
+        drag.begin();
+        assert_eq!(drag.move_to(500.), ResizeAction::None);
+        assert_eq!(drag.move_to(600.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 500.);
+        drag.reset_for_reopen(300.);
+        assert_eq!(drag.width(), 300.);
+        assert_eq!(drag.move_to(700.), ResizeAction::None);
+        assert_eq!(drag.width(), 300.);
+    }
+
+    #[test]
+    fn projections_use_the_same_unclamped_travel_as_resizing() {
+        for (edge, grow, shrink) in [
+            (ResizeEdge::Right, 1500., 500.),
+            (ResizeEdge::Left, 500., 1500.),
+        ] {
+            let mut drag = ResizeDrag::new(280., edge);
+            assert_eq!(drag.projected_width(grow), None);
+            assert_eq!(drag.move_to(1000.), ResizeAction::None);
+            assert_eq!(drag.projected_width(grow), Some(780.));
+            assert_eq!(drag.projected_width(shrink), Some(-220.));
+            assert_eq!(drag.width(), 280., "读取投影不改变宽度");
+            assert_eq!(drag.move_to(grow), ResizeAction::Resize);
+            assert_eq!(drag.width(), MAX_W);
+            drag.stop();
+            assert_eq!(drag.projected_width(grow), None);
+            assert_eq!(drag.move_to(shrink), ResizeAction::None);
+        }
+    }
+
+    #[test]
+    fn lowering_the_limit_clamps_width_and_invalidates_the_old_anchor() {
+        let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        drag.set_max_width(480.);
+        assert_eq!(drag.move_to(900.), ResizeAction::None);
+        assert_eq!(drag.projected_width(900.), None);
+        drag.reset_for_reopen(900.);
+        assert_eq!(drag.width(), 480.);
+    }
+
+    #[test]
+    fn a_limit_adjustment_can_preserve_the_drag_without_restarting_a_stopped_one() {
+        let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
+        drag.begin();
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        drag.set_max_width_preserving_drag(480.);
+        assert_eq!(drag.width(), 480.);
+        assert_eq!(drag.projected_width(1150.), Some(450.));
+        assert_eq!(drag.move_to(1150.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 450.);
+
+        drag.stop();
+        drag.set_max_width_preserving_drag(360.);
+        assert_eq!(drag.width(), 360.);
+        assert_eq!(drag.projected_width(0.), None);
+        assert_eq!(drag.move_to(0.), ResizeAction::None);
+    }
+
+    #[test]
+    fn a_limit_change_that_still_fits_preserves_the_active_drag() {
+        let mut drag = ResizeDrag::with_bounds(400., ResizeEdge::Left, 300.0..=600.0);
+        assert_eq!(drag.move_to(1000.), ResizeAction::None);
+        drag.set_max_width(900.);
+        assert_eq!(drag.width(), 400.);
+        assert_eq!(drag.move_to(800.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 600.);
+        drag.set_max_width(720.);
+        assert_eq!(drag.move_to(750.), ResizeAction::Resize);
+        assert_eq!(drag.width(), 650.);
     }
 
     #[test]

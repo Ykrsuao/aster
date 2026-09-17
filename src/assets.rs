@@ -97,6 +97,9 @@ pub mod icons {
         WINDOW_RESTORE = "window-restore";
         WINDOW_CLOSE = "window-close";
 
+        // ── 右面板:同一枚图标切换进入/退出全屏 ──
+        MAXIMIZE = "maximize";
+
         // ── 输入卡(ai_input.rs) ──
         ARROW_UP = "arrow-up";
         PAPERCLIP = "paperclip";

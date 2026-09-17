@@ -15,11 +15,9 @@ pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
 /// 与 BORDER_STRONG 同值不同角色:这条是结构分隔线,后者是控件描边,允许日后分开调。
 pub const BORDER: u32 = 0xD0D5DD;
 pub const BORDER_STRONG: u32 = 0xD0D5DD;
-/// 输入卡聚焦态描边:与默认发丝线同族的墨线,深一档(7% → 19%)。
-/// 旧实线 gray-400 是配实线灰框体系定的,在发丝线体系下聚焦一跳过重
-/// (2026-07-11 用户反馈"描边有点太突出")。
-pub const CARD_BORDER_FOCUS: u32 = 0x10182830;
-/// 输入卡默认描边:发丝线(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba)。
+/// 主内容内部的面板分隔线,比外围结构边线轻一档,不使用浮层阴影。
+pub const PANEL_DIVIDER: u32 = 0xE4E7EC;
+/// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
 /// 实线灰边是"工具感"来源,浮起感交给阴影,边只留一根极淡的定形线。
 pub const CARD_BORDER: u32 = 0x10182812;
 /// 卡片阴影(#101828 低透明度,0xRRGGBBAA,用 gpui::rgba):
@@ -29,6 +27,9 @@ pub const CARD_SHADOW_FAR: u32 = 0x1018280F;
 /// 大面积浮起表面的贴触与环境阴影,与输入卡共用墨色族。
 pub const SURFACE_SHADOW_NEAR: u32 = 0x10182818;
 pub const SURFACE_SHADOW_FAR: u32 = 0x10182810;
+/// 输入卡保留同族阴影,透明度减半;不连带改变纸面与提示框。
+pub const INPUT_SHADOW_NEAR: u32 = 0x1018280C;
+pub const INPUT_SHADOW_FAR: u32 = 0x10182808;
 /// 发送按钮底色与悬停底色(gray-900 / gray-800)。
 pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
@@ -63,7 +64,7 @@ pub const TEXT_MUTED: u32 = 0x667085;
 /// 面板空态是需要读出的状态,在灰底上另用 PANEL_EMPTY_TEXT,不沿用这档弱提示。
 /// `main.rs` 的 `muted_foreground` 覆盖也引用本常量。
 pub const TEXT_PLACEHOLDER: u32 = 0xB4BCC8;
-/// 输入卡与主内容同为纯白,通过原有边框和阴影区分。
+/// 输入卡与主内容同为纯白,通过发丝边框和统一的纸面阴影区分。
 pub const INPUT_BG: u32 = 0xFFFFFF;
 /// 输入光标 gray-600:#344054 看着近黑、品牌蓝太跳,取中间档。
 /// 由 `main.rs` 覆盖进 gpui-component 全局主题(与 TEXT_PLACEHOLDER 同为三槽之一,
@@ -157,6 +158,12 @@ mod tests {
             let alpha = color & 0xFF;
             assert!(alpha > 0 && alpha <= 0x20);
         }
+    }
+
+    #[test]
+    fn internal_panel_divider_is_lighter_than_outer_borders() {
+        assert!(luminance(PANEL_DIVIDER) > luminance(BORDER));
+        assert!(luminance(PANEL_DIVIDER) < luminance(CONTENT_BG));
     }
 
     #[test]

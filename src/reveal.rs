@@ -286,7 +286,11 @@ pub(crate) fn set_target<T: RevealHost>(
         // 挂在 true 上,三条边被同屏排他全锁死。存回去之后新一轮收回覆盖旧句柄
         // (旧 task 随之取消),一轮收回恰好对应一个在飞的释放。
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HIDE_DELAY).await;
+            // 晚调度只补等到原到期时刻,不能从任务启动再等完整的 160ms。
+            let remaining = ticket
+                .due_at
+                .saturating_duration_since(cx.background_executor().now());
+            cx.background_executor().timer(remaining).await;
             this.update(cx, |host, cx| {
                 if release_at(host, ticket, cx.background_executor().now()) {
                     cx.notify();
@@ -338,6 +342,9 @@ fn release_at<T: RevealHost>(host: &mut T, ticket: ReleaseTicket, now: Instant) 
 }
 
 #[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -369,69 +376,9 @@ mod tests {
         }
     }
 
+    // 内部冗余护栏:真实定时器路径不会主动提交早到或重复票据。
     #[test]
-    fn initial_target_derives_the_matching_occupancy() {
-        let now = Instant::now();
-        let closed = TestHost::new(TargetState::Closed, now);
-        let open = TestHost::new(TargetState::Open, now);
-
-        assert_eq!(target(&closed), TargetState::Closed);
-        assert!(!is_occupied(&closed, now));
-        assert_eq!(target(&open), TargetState::Open);
-        assert!(is_occupied(&open, now));
-    }
-
-    #[test]
-    fn opening_acquires_occupancy_as_soon_as_the_target_changes() {
-        let now = Instant::now();
-        let mut host = TestHost::new(TargetState::Closed, now);
-
-        let change = transition_at(&mut host, TargetState::Open, now);
-
-        assert!(change.changed);
-        assert!(change.release_ticket.is_none());
-        assert_eq!(target(&host), TargetState::Open);
-        assert!(is_occupied(&host, now));
-    }
-
-    #[test]
-    fn independent_panels_keep_their_own_targets_and_release_tickets() {
-        let now = Instant::now();
-        let mut left = TestHost::new(TargetState::Open, now);
-        let mut right = TestHost::new(TargetState::Closed, now);
-
-        transition_at(&mut right, TargetState::Open, now);
-        let left_ticket = transition_at(
-            &mut left,
-            TargetState::Closed,
-            now + Duration::from_millis(20),
-        )
-        .release_ticket
-        .unwrap();
-        let right_ticket = transition_at(
-            &mut right,
-            TargetState::Closed,
-            now + Duration::from_millis(40),
-        )
-        .release_ticket
-        .unwrap();
-        transition_at(
-            &mut right,
-            TargetState::Open,
-            now + Duration::from_millis(60),
-        );
-
-        let settled = now + Duration::from_millis(200);
-        assert!(release_at(&mut left, left_ticket, settled));
-        assert!(!release_at(&mut right, right_ticket, settled));
-        assert_eq!(target(&left), TargetState::Closed);
-        assert!(!is_occupied(&left, settled));
-        assert_eq!(target(&right), TargetState::Open);
-        assert!(is_occupied(&right, settled));
-    }
-
-    #[test]
-    fn closing_changes_target_now_but_releases_only_when_the_ticket_is_due() {
+    fn release_tickets_cannot_commit_before_due_or_twice() {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Open, now);
         let ticket = transition_at(&mut host, TargetState::Closed, now)
@@ -440,8 +387,6 @@ mod tests {
 
         let almost = now + HIDE_DELAY - Duration::from_millis(1);
         assert_eq!(ticket.due_at, now + Duration::from_millis(160));
-        assert_eq!(target(&host), TargetState::Closed);
-        assert!(is_occupied(&host, now));
         assert!(!release_at(&mut host, ticket, almost));
         assert!(is_occupied(&host, almost));
         assert!(release_at(&mut host, ticket, now + HIDE_DELAY));

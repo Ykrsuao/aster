@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, Icon};
 
 use crate::assets::{icons, LOGO};
-use crate::chrome::{BAR_SIZE, ICON_INSET, ICON_SIZE};
+use crate::chrome::{BAR_SIZE, ICON_INSET, ICON_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -37,8 +37,9 @@ fn control_button(
     };
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .flex()
-        .w(px(34.))
+        .w(px(WINDOW_CONTROL_WIDTH))
         .h_full()
         .flex_shrink_0()
         .items_center()

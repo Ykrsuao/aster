@@ -1,0 +1,280 @@
+use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc};
+
+use futures::{channel::oneshot, future::LocalBoxFuture, FutureExt as _, StreamExt as _};
+use gpui::{
+    div, px, size, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
+    Render, TestAppContext, VisualTestContext, Window,
+};
+
+use super::Project;
+use crate::folder_picker::PickOutcome;
+
+struct PendingPick {
+    initial_folder: Option<PathBuf>,
+    complete: oneshot::Sender<PickOutcome>,
+}
+
+impl PendingPick {
+    fn finish(self, outcome: PickOutcome) {
+        self.complete.send(outcome).expect("选择流程应仍在等待结局");
+    }
+}
+
+#[derive(Clone, Default)]
+struct ControlledPicker {
+    requests: Rc<RefCell<VecDeque<PendingPick>>>,
+}
+
+impl Global for ControlledPicker {}
+
+impl ControlledPicker {
+    fn pick(
+        _: &Window,
+        initial_folder: Option<PathBuf>,
+        cx: &App,
+    ) -> LocalBoxFuture<'static, PickOutcome> {
+        let (complete, result) = oneshot::channel();
+        cx.global::<Self>()
+            .requests
+            .borrow_mut()
+            .push_back(PendingPick {
+                initial_folder,
+                complete,
+            });
+        Box::pin(async move {
+            result
+                .await
+                .unwrap_or_else(|_| PickOutcome::Failed("测试选择器已中断".into()))
+        })
+    }
+
+    fn next_request(&self) -> PendingPick {
+        self.requests
+            .borrow_mut()
+            .pop_front()
+            .expect("应调用目录选择器")
+    }
+
+    fn has_request(&self) -> bool {
+        !self.requests.borrow().is_empty()
+    }
+}
+
+fn setup(cx: &mut TestAppContext) -> (Entity<Project>, VisualTestContext, ControlledPicker) {
+    let picker = ControlledPicker::default();
+    cx.set_global(picker.clone());
+    let project = cx.new(|_| Project {
+        picker: ControlledPicker::pick,
+        ..Project::new()
+    });
+    let visual = cx.add_empty_window().clone();
+    (project, visual, picker)
+}
+
+fn pick(project: &Entity<Project>, visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        project.update(cx, |project, cx| project.pick(window, cx));
+    });
+}
+
+fn label(project: &Entity<Project>, cx: &TestAppContext) -> Option<String> {
+    project.read_with(cx, |project, _| {
+        project.label().map(|label| label.to_string())
+    })
+}
+
+fn folder(name: &str) -> PathBuf {
+    std::env::temp_dir().join(name)
+}
+
+struct FolderView {
+    project: Entity<Project>,
+    rendered: Rc<RefCell<Vec<Option<String>>>>,
+}
+
+impl Render for FolderView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 像输入卡一样只 read Project;重绘必须由选择流程自己的 notify 驱动。
+        let label = self.project.read(cx).label();
+        self.rendered
+            .borrow_mut()
+            .push(label.as_ref().map(|label| label.to_string()));
+        div().children(label)
+    }
+}
+
+#[gpui::test]
+fn clearing_is_ignored_until_the_pending_pick_finishes(cx: &mut TestAppContext) {
+    let (project, mut visual, picker) = setup(cx);
+    let mut notifications = cx.notifications(&project);
+    let previous = folder("rivus-previous-workspace");
+
+    pick(&project, &mut visual);
+    let first = picker.next_request();
+    assert_eq!(first.initial_folder, None);
+    first.finish(PickOutcome::Chosen(previous.clone()));
+    cx.run_until_parked();
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    assert_eq!(pending.initial_folder, Some(previous.clone()));
+    cx.run_until_parked();
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(label(&project, cx), Some(previous.display().to_string()));
+    assert_eq!(notifications.next().now_or_never(), None);
+    assert!(!picker.has_request());
+
+    pending.finish(PickOutcome::Cancelled);
+    cx.run_until_parked();
+    assert_eq!(label(&project, cx), Some(previous.display().to_string()));
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(label(&project, cx), None);
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+}
+
+#[gpui::test]
+fn a_pending_selection_blocks_repeated_pick_calls(cx: &mut TestAppContext) {
+    let (project, mut visual, picker) = setup(cx);
+    let mut notifications = cx.notifications(&project);
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    assert_eq!(pending.initial_folder, None);
+
+    for _ in 0..3 {
+        pick(&project, &mut visual);
+        assert!(!picker.has_request(), "选择未结束时不能再弹一个选择器");
+    }
+    cx.run_until_parked();
+    pick(&project, &mut visual);
+    assert!(!picker.has_request());
+    assert_eq!(label(&project, cx), None);
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    pending.finish(PickOutcome::Cancelled);
+    cx.run_until_parked();
+    assert_eq!(notifications.next().now_or_never(), None);
+}
+
+#[gpui::test]
+fn choosing_and_clearing_refresh_the_rendered_folder_label(cx: &mut TestAppContext) {
+    let (project, mut visual, picker) = setup(cx);
+    let rendered = Rc::new(RefCell::new(Vec::new()));
+    let _window = cx.open_window(size(px(800.), px(100.)), {
+        let project = project.clone();
+        let rendered = rendered.clone();
+        move |_, _| FolderView { project, rendered }
+    });
+    cx.run_until_parked();
+    let mut notifications = cx.notifications(&project);
+    assert_eq!(rendered.borrow().last(), Some(&None));
+    let empty_renders = rendered.borrow().len();
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(notifications.next().now_or_never(), None);
+    assert_eq!(rendered.borrow().len(), empty_renders);
+
+    let mut previous = None;
+    for name in ["rivus-workspace-one", "rivus workspace two"] {
+        let before = rendered.borrow().len();
+        pick(&project, &mut visual);
+        let pending = picker.next_request();
+        assert_eq!(pending.initial_folder, previous);
+        cx.run_until_parked();
+        assert_eq!(notifications.next().now_or_never(), None);
+        assert_eq!(rendered.borrow().len(), before);
+
+        let chosen = folder(name);
+        pending.finish(PickOutcome::Chosen(chosen.clone()));
+        cx.run_until_parked();
+        let expected = Some(chosen.display().to_string());
+        assert_eq!(label(&project, cx), expected);
+        assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+        assert!(rendered.borrow().len() > before);
+        assert_eq!(rendered.borrow().last(), Some(&expected));
+        previous = Some(chosen);
+    }
+
+    let before = rendered.borrow().len();
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(label(&project, cx), None);
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    assert!(rendered.borrow().len() > before);
+    assert_eq!(rendered.borrow().last(), Some(&None));
+
+    let cleared_renders = rendered.borrow().len();
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(notifications.next().now_or_never(), None);
+    assert_eq!(rendered.borrow().len(), cleared_renders);
+
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    assert_eq!(pending.initial_folder, None, "清空后不能再复用旧的起始目录");
+    pending.finish(PickOutcome::Cancelled);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestAppContext) {
+    for previous in [None, Some(folder("rivus-retained-workspace"))] {
+        for ready_immediately in [false, true] {
+            for outcome in [
+                PickOutcome::Cancelled,
+                PickOutcome::Failed("测试选择器失败".into()),
+            ] {
+                let (project, mut visual, picker) = setup(cx);
+                let mut notifications = cx.notifications(&project);
+                if let Some(path) = previous.as_ref() {
+                    pick(&project, &mut visual);
+                    picker
+                        .next_request()
+                        .finish(PickOutcome::Chosen(path.clone()));
+                    cx.run_until_parked();
+                    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+                }
+                let expected = previous.as_ref().map(|path| path.display().to_string());
+
+                pick(&project, &mut visual);
+                let pending = picker.next_request();
+                assert_eq!(pending.initial_folder, previous);
+                if !ready_immediately {
+                    cx.run_until_parked();
+                }
+                assert_eq!(label(&project, cx), expected);
+                assert_eq!(notifications.next().now_or_never(), None);
+                pending.finish(outcome);
+                cx.run_until_parked();
+                assert_eq!(label(&project, cx), expected);
+                assert_eq!(notifications.next().now_or_never(), None);
+
+                pick(&project, &mut visual);
+                let retry = picker.next_request();
+                assert_eq!(retry.initial_folder, previous);
+                retry.finish(PickOutcome::Cancelled);
+                cx.run_until_parked();
+                assert_eq!(label(&project, cx), expected);
+                assert_eq!(notifications.next().now_or_never(), None);
+                assert!(!picker.has_request());
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_late_result_does_not_keep_a_dropped_project_alive(cx: &mut TestAppContext) {
+    let (project, mut visual, picker) = setup(cx);
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    cx.run_until_parked();
+
+    let weak = project.downgrade();
+    drop(project);
+    cx.update(|_| {});
+    assert!(weak.upgrade().is_none(), "等待选择结局不能强持有 Project");
+
+    pending.finish(PickOutcome::Chosen(folder("rivus-late-workspace")));
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none());
+    assert!(!picker.has_request());
+}

@@ -66,7 +66,7 @@ impl Edge {
     }
 }
 
-/// 一组边的布尔标记。具体是目标态还是占用态，由 [`EdgeLifecycle`] 的字段决定。
+/// 一组边的布尔标记。调用方用参数与字段名区分目标态、占用态和手势保持。
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct EdgeSet {
     pub left: bool,
@@ -156,11 +156,13 @@ impl EdgeGesture {
     ///   纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
     /// - **收回**:越过距边 [`RELEASE`] 的收回线才收,轻微移出不抖。
     /// - **同屏最多一条栏**:其它边尚占用时不累计；本事件最多展开累计净位移最大的一边,相同则左边优先。
+    /// - **按钮优先**:`held` 中的边保持目标态并清空累计,仍记录位置和处理其它边。
     pub fn on_move(
         &mut self,
         pos: Point<Pixels>,
         viewport_h: Pixels,
         lifecycle: EdgeLifecycle,
+        held: EdgeSet,
     ) -> EdgeDecision {
         let pos = point(f32::from(pos.x), f32::from(pos.y));
         let viewport_h = f32::from(viewport_h);
@@ -175,6 +177,10 @@ impl EdgeGesture {
         let mut expansion: Option<Edge> = None;
 
         for edge in Edge::ALL {
+            if held.get(edge) {
+                self.travel[edge.index()] = 0.;
+                continue;
+            }
             let distance = edge.distance(pos, viewport_h);
 
             // 目标仍展开的边只判收回；目标已关闭但尚占用的同一条边可重新攒动量反向。
@@ -238,9 +244,18 @@ mod tests {
         lifecycle: EdgeLifecycle,
         path: &[(f32, f32)],
     ) -> EdgeDecision {
+        walk_with_held(gesture, lifecycle, EdgeSet::default(), path)
+    }
+
+    fn walk_with_held(
+        gesture: &mut EdgeGesture,
+        lifecycle: EdgeLifecycle,
+        held: EdgeSet,
+        path: &[(f32, f32)],
+    ) -> EdgeDecision {
         let mut decision = EdgeDecision::default();
         for &(x, y) in path {
-            decision = gesture.on_move(point(px(x), px(y)), px(VH), lifecycle);
+            decision = gesture.on_move(point(px(x), px(y)), px(VH), lifecycle, held);
         }
         decision
     }
@@ -473,7 +488,12 @@ mod tests {
     #[test]
     fn first_event_only_records_position() {
         let mut gesture = EdgeGesture::new();
-        let decision = gesture.on_move(point(px(2.), px(400.)), px(VH), EdgeLifecycle::default());
+        let decision = gesture.on_move(
+            point(px(2.), px(400.)),
+            px(VH),
+            EdgeLifecycle::default(),
+            EdgeSet::default(),
+        );
         assert_eq!(decision, EdgeDecision::default());
     }
 
@@ -578,12 +598,109 @@ mod tests {
         assert_eq!(blocked, EdgeDecision::default());
 
         let released = EdgeLifecycle::default();
-        let stopped = gesture.on_move(point(px(0.), px(80.)), px(VH), released);
+        let stopped = gesture.on_move(point(px(0.), px(80.)), px(VH), released, EdgeSet::default());
         assert_eq!(stopped, EdgeDecision::default(), "占用释放不兑现旧的推动");
-        let moved_away = gesture.on_move(point(px(20.), px(80.)), px(VH), released);
+        let moved_away = gesture.on_move(
+            point(px(20.), px(80.)),
+            px(VH),
+            released,
+            EdgeSet::default(),
+        );
         assert_eq!(moved_away, EdgeDecision::default());
-        let pushed_again = gesture.on_move(point(px(10.), px(80.)), px(VH), released);
+        let pushed_again = gesture.on_move(
+            point(px(10.), px(80.)),
+            px(VH),
+            released,
+            EdgeSet::default(),
+        );
         assert_only_expands(pushed_again, Edge::Left);
+    }
+
+    #[test]
+    fn a_held_top_edge_neither_expands_nor_collapses() {
+        let top = EdgeSet {
+            top: true,
+            ..Default::default()
+        };
+        for (lifecycle, path) in [
+            (EdgeLifecycle::default(), [(400., 30.), (400., 10.)]),
+            (EdgeLifecycle::new(top, top), [(400., 10.), (400., 80.)]),
+        ] {
+            let mut gesture = EdgeGesture::new();
+            let decision = walk_with_held(&mut gesture, lifecycle, top, &path);
+            assert_eq!(decision, EdgeDecision::default());
+        }
+    }
+
+    #[test]
+    fn a_held_top_edge_still_allows_the_bottom_bar_to_collapse() {
+        let bottom = EdgeSet {
+            bottom: true,
+            ..Default::default()
+        };
+        let mut gesture = EdgeGesture::new();
+        let decision = walk_with_held(
+            &mut gesture,
+            EdgeLifecycle::new(bottom, bottom),
+            EdgeSet {
+                top: true,
+                ..Default::default()
+            },
+            &[(400., VH - 15.), (400., 20.)],
+        );
+        assert_eq!(decision.get(Edge::Top), EdgeAction::Leave);
+        assert_eq!(decision.get(Edge::Bottom), EdgeAction::Collapse);
+    }
+
+    #[test]
+    fn a_held_edge_clears_travel_instead_of_queuing_it() {
+        let mut gesture = EdgeGesture::new();
+        let closed = EdgeLifecycle::default();
+        let free = EdgeSet::default();
+        let top = EdgeSet {
+            top: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            walk_with_held(&mut gesture, closed, free, &[(400., 30.), (400., 24.)]),
+            EdgeDecision::default()
+        );
+        assert_eq!(
+            gesture.on_move(point(px(400.), px(20.)), px(VH), closed, top),
+            EdgeDecision::default()
+        );
+        for position in [(380., 20.), (380., 16.)] {
+            assert_eq!(
+                gesture.on_move(point(px(position.0), px(position.1)), px(VH), closed, free,),
+                EdgeDecision::default()
+            );
+        }
+        assert_only_expands(
+            gesture.on_move(point(px(380.), px(10.)), px(VH), closed, free),
+            Edge::Top,
+        );
+    }
+
+    #[test]
+    fn held_moves_still_update_the_mouse_position() {
+        let mut gesture = EdgeGesture::new();
+        let closed = EdgeLifecycle::default();
+        let free = EdgeSet::default();
+        gesture.on_move(point(px(400.), px(200.)), px(VH), closed, free);
+        gesture.on_move(
+            point(px(400.), px(20.)),
+            px(VH),
+            closed,
+            EdgeSet {
+                top: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            gesture.on_move(point(px(380.), px(20.)), px(VH), closed, free),
+            EdgeDecision::default(),
+            "leaving sideways must not count the movement that happened inside the held region"
+        );
     }
 
     #[test]
