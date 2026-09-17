@@ -381,7 +381,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn fullscreen_is_not_reachable_by_drag_at_any_point_of_it() {
         let mut panel = panel_at_width(720., 1600.);
@@ -437,7 +436,6 @@ mod tests {
         assert_eq!(panel.drag_to(1010.), ResizeAction::Resize);
         assert_eq!(panel.width(), 890.);
     }
-
 
     #[test]
     fn icon_reopen_remembers_fullscreen_without_losing_normal_width() {

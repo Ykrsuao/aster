@@ -406,7 +406,11 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
     cx.simulate_mouse_up(wider_point, MouseButton::Left, Modifiers::none());
     let settled = bounds(&mut cx, "right-panel");
     cx.simulate_mouse_move(overshoot_point, None, Modifiers::none());
-    assert_eq!(bounds(&mut cx, "right-panel"), settled, "松手后单纯移动不改宽度");
+    assert_eq!(
+        bounds(&mut cx, "right-panel"),
+        settled,
+        "松手后单纯移动不改宽度"
+    );
 }
 
 #[gpui::test]
@@ -440,10 +444,7 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
         .floor()
         .clamp(360., 900.);
     let current = f32::from(bounds(&mut cx, "right-panel").size.width);
-    assert!(
-        current <= normal_limit,
-        "边栏让位不能结束仍按住的拖拽"
-    );
+    assert!(current <= normal_limit, "边栏让位不能结束仍按住的拖拽");
     cx.simulate_mouse_up(returned, MouseButton::Left, Modifiers::none());
 }
 
@@ -480,7 +481,6 @@ fn drag_events_after_button_fullscreen_are_ignored_until_release(cx: &mut TestAp
     assert!(cx.debug_bounds("right-panel-resize-handle").is_some());
     assert_eq!(bounds(&mut cx, "content"), content);
 }
-
 
 #[gpui::test]
 fn right_panel_resize_limit_uses_main_content_width(cx: &mut TestAppContext) {
