@@ -3,6 +3,7 @@ use gpui_component::{h_flex, v_flex};
 
 use crate::ai_input::AiInput;
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
+use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
@@ -78,26 +79,20 @@ impl RivusApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spacer_target_open = |edge: Edge| self.spacers[edge.index()].read(cx).is_target_open();
-        let target_open = EdgeSet {
-            left: spacer_target_open(Edge::Left),
-            top: spacer_target_open(Edge::Top),
-            bottom: spacer_target_open(Edge::Bottom),
-        };
+        // 三组边事实都由 `Edge::ALL` 派生(`EdgeSet::gather`):以前是三段手写的
+        // `left/top/bottom:` 字面量,对调两行编译照过。
+        let target_open =
+            EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_target_open());
         // Closing 的 160ms 内仍占布局；其它边的排他必须读占用态。
         // 时钟从 executor 取(与 reveal 内部同源),占用到期即算释放——不押在定时器
         // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
         let now = cx.background_executor().now();
-        let spacer_occupied = |edge: Edge| self.spacers[edge.index()].read(cx).is_occupied(now);
-        let occupied = EdgeSet {
-            left: spacer_occupied(Edge::Left),
-            top: spacer_occupied(Edge::Top),
-            bottom: spacer_occupied(Edge::Bottom),
-        };
-        let held = EdgeSet {
-            top: self.right_panel.read(cx).holds_top_edge_at(ev.position),
-            ..Default::default()
-        };
+        let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
+        // 「哪个控件护住哪条边」的决定在这里:当前只有右面板的全屏按钮,且只护顶边
+        // (它贴着顶缘,不护住的话鼠标去点它就会把顶栏唤出来、按钮当场移位)。
+        let held = EdgeSet::gather(|edge| {
+            edge == Edge::Top && self.right_panel.read(cx).holds_top_edge_at(ev.position)
+        });
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,
@@ -294,8 +289,9 @@ impl Render for RivusApp {
                     )
                     .child(self.spacers[Edge::Bottom.index()].clone()),
             );
-        // 面板卸载后仍保留本轮拖拽,两侧的载荷类型与尺寸规则由各自模块封装。
-        let surface = SidebarPanel::track_resize(&self.sidebar_panel, surface);
-        RightPanel::track_resize(&self.right_panel, surface)
+        // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
+        // `drag_session`(两侧必须是两个载荷类型,理由见该模块头注释)。
+        let surface = drag_session::track_resize(&self.sidebar_panel, surface);
+        drag_session::track_resize(&self.right_panel, surface)
     }
 }

@@ -331,10 +331,11 @@ fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
     advance(cx, 200);
     let settled = renders.get();
 
-    // 换端点(生产里是全屏标志翻转),再重定。
+    // 换端点(生产里是全屏标志翻转),再重定。端点由参数给;`width` 是渲染那一侧读的
+    // spec,一起改才与生产同形。
     width.set(200.);
     let mut notifications = cx.notifications(&host);
-    assert!(host.update(cx, retarget_extent));
+    assert!(host.update(cx, |host, cx| retarget_extent(host, 200., cx)));
     assert_eq!(
         notifications.next().now_or_never(),
         Some(Some(())),

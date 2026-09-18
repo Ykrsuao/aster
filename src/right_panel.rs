@@ -8,14 +8,13 @@ use layout::PanelLayout;
 
 use crate::assets::icons;
 use crate::chrome::{panel_toggle, BAR_SIZE, ICON_SIZE, WINDOW_CONTROL_WIDTH};
-use crate::resize_drag::ResizeAction;
+use crate::drag_session::{self, ResizeHost, DIVIDER_W};
+use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
 use crate::theme;
 
-const HANDLE_W: f32 = 8.;
-const DIVIDER_W: f32 = 1.;
 const CONTROL_GESTURE_MARGIN: f32 = 4.;
 /// 快捷入口列与面板左右缘之间的**最小**留白。
 ///
@@ -51,15 +50,6 @@ fn entry_column_cap(fullscreen: bool) -> f32 {
 // 与输入卡同为 1,在主内容内后注册、后绘制;低于 tooltip 的 2。
 // 嵌套 deferred 晚注册,若也用 2 就会反过来盖住 Root 的提示。
 pub const DRAW_PRIORITY: usize = 1;
-
-// 独立载荷避免 GPUI 的全局 drag-move 广播同时改变左右面板。
-struct RightPanelResizeDrag;
-
-impl Render for RightPanelResizeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        Empty
-    }
-}
 
 /// 主内容区内的独立纸面;尺寸偏好跨页保留,全屏也不越出主内容区。
 pub struct RightPanel {
@@ -128,42 +118,6 @@ impl RightPanel {
         }
     }
 
-    /// 由持久宿主承接事件,面板完全收起后同一次拖拽仍可反向拉开。
-    pub fn track_resize(entity: &Entity<Self>, surface: Div) -> Div {
-        let resize = entity.clone();
-        let release = entity.clone();
-        let release_out = entity.clone();
-        surface
-            .on_drag_move::<RightPanelResizeDrag>(move |event, _, cx| {
-                resize.update(cx, |panel, cx| {
-                    if event.event.pressed_button != Some(MouseButton::Left) {
-                        panel.layout.end_resize();
-                        return;
-                    }
-                    // 拖拽只改宽度不切全屏,这里没有需要抢焦点的时刻。
-                    match panel.layout.drag_to(f32::from(event.event.position.x)) {
-                        ResizeAction::None => {}
-                        ResizeAction::Expand => {
-                            reveal::set_target(panel, TargetState::Open, cx);
-                            cx.notify();
-                        }
-                        ResizeAction::Resize => cx.notify(),
-                        ResizeAction::Collapse => {
-                            reveal::set_target(panel, TargetState::Closed, cx);
-                        }
-                    }
-                });
-            })
-            .capture_any_mouse_up(move |event, _, cx| {
-                if event.button == MouseButton::Left {
-                    release.update(cx, |panel, _| panel.layout.end_resize());
-                }
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                release_out.update(cx, |panel, _| panel.layout.end_resize());
-            })
-    }
-
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_target_open() {
             return;
@@ -172,8 +126,9 @@ impl RightPanel {
             self.exit_fullscreen(cx);
         } else if self.layout.enter_fullscreen() {
             self.focus_handle.focus(window, cx);
-            // 进与出**都要动画**,理由与 `exit_fullscreen` 里那处相同。
-            reveal::retarget_extent(self, cx);
+            // 进与出**都要动画**,理由与 `exit_fullscreen` 里那处相同。目标宽度取自
+            // `width_in`(只与要进的那个模式有关),所以它读在翻标志前后都一样。
+            reveal::retarget_extent(self, self.layout.width_in(true), cx);
             cx.notify();
         }
     }
@@ -187,7 +142,7 @@ impl RightPanel {
     /// 里那句「退出要从满屏宽度开始收」抓出来)。拖拽调宽刻意不走这里:跟手不能有缓动。
     fn exit_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_target_open() && self.layout.exit_fullscreen() {
-            reveal::retarget_extent(self, cx);
+            reveal::retarget_extent(self, self.layout.width_in(false), cx);
             cx.notify();
             return true;
         }
@@ -212,6 +167,31 @@ impl RevealHost for RightPanel {
             RevealDimension::Width,
             Timing::Panel,
         )
+    }
+}
+
+/// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
+/// 「动作怎么落到本面板的状态上」。
+impl ResizeHost for RightPanel {
+    /// 右面板拖的是左缘。
+    type Drag = drag_session::RightPanelResizeDrag;
+
+    fn drag_to(&mut self, x: f32) -> ResizeAction {
+        // 走 `PanelLayout` 而不是裸的 `ResizeDrag`:拖拽收起要顺带登记「下次按钮重开
+        // 为最小宽度」那条策略(规则在 right_panel/layout.rs),绕过去就会丢掉它。
+        self.layout.drag_to(x)
+    }
+
+    fn stop_drag(&mut self) {
+        self.layout.end_resize();
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        reveal::set_target(self, TargetState::Open, cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        reveal::set_target(self, TargetState::Closed, cx);
     }
 }
 
@@ -243,7 +223,6 @@ impl Render for RightPanel {
         let entity = cx.entity();
         let now = cx.background_executor().now();
         reveal::render(self, now, |panel| {
-            let begin = entity.clone();
             let escape = entity.clone();
             let fullscreen = panel.layout.is_fullscreen();
             panel_surface(fullscreen)
@@ -277,23 +256,13 @@ impl Render for RightPanel {
                         ),
                 )
                 .when(!fullscreen, |surface| {
-                    surface.child(
-                        div()
-                            .id("right-panel-resize-handle")
-                            .debug_selector(|| "right-panel-resize-handle".into())
-                            .absolute()
-                            // 绝对定位从内边缘起算,向左补回描边,让细线本身也可拖。
-                            .left(px(-DIVIDER_W))
-                            .top_0()
-                            .h_full()
-                            .w(px(HANDLE_W))
-                            .cursor_col_resize()
-                            .occlude()
-                            .on_drag(RightPanelResizeDrag, move |_, _, _, cx| {
-                                begin.update(cx, |panel, _| panel.layout.begin_resize());
-                                cx.new(|_| RightPanelResizeDrag)
-                            }),
-                    )
+                    surface.child(drag_session::resize_handle(
+                        "right-panel-resize-handle",
+                        ResizeEdge::Left,
+                        &entity,
+                        // 全屏下进不来(拖拽柄整块不渲染),`begin_resize` 自己也会拒。
+                        |panel, _| panel.layout.begin_resize(),
+                    ))
                 })
         })
     }

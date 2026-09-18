@@ -66,21 +66,34 @@ impl Edge {
     }
 }
 
-/// 一组边的布尔标记。调用方用参数与字段名区分目标态、占用态和手势保持。
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct EdgeSet {
-    pub left: bool,
-    pub top: bool,
-    pub bottom: bool,
+/// 一组边的布尔标记。调用方用参数名区分目标态、占用态和手势保持(三者同为 `EdgeSet`)。
+///
+/// **内部是 `[bool; Edge::COUNT]`、按 [`Edge::index`] 寻址**,不是三个具名字段。具名字段
+/// 要求每个构造点自己把「哪条边读出了哪个值」抄一遍,而 `left:` / `top:` 对调**编译照过、
+/// 单测也照绿**——这个模块在别处对这个坑很认真(`all_is_ordered_by_index`、
+/// `EdgeSpacer::new(edge)`),字段字面量却把同一个洞留着。现在构造只有 [`Self::gather`]
+/// 一个入口,它由 [`Edge::ALL`] 派生,「字段↔边」的对应在本模块里只存在一次。
+///
+/// `EdgeDecision` 早就是这个形状了,`EdgeSet` 是最后跟上的那一个。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EdgeSet([bool; Edge::COUNT]);
+
+impl Default for EdgeSet {
+    fn default() -> Self {
+        // 手写而不 `derive`:「空集合」的语义比「数组的默认值」更说明问题。
+        Self([false; Edge::COUNT])
+    }
 }
 
 impl EdgeSet {
+    /// 对每条边问一次。**唯一的构造入口**——调用方写的是「这条边成立吗」,三条边与三个
+    /// 值的对位不再经过人手。
+    pub fn gather(f: impl FnMut(Edge) -> bool) -> Self {
+        Self(Edge::ALL.map(f))
+    }
+
     pub fn get(self, edge: Edge) -> bool {
-        match edge {
-            Edge::Left => self.left,
-            Edge::Top => self.top,
-            Edge::Bottom => self.bottom,
-        }
+        self.0[edge.index()]
     }
 }
 
@@ -279,6 +292,15 @@ mod tests {
         }
     }
 
+    /// 边集合的测试构造:给一串边,其余为假。
+    ///
+    /// `EdgeSet` 唯一的构造入口是 `gather`,这里让用例读起来仍是「哪几条边」而不是三个
+    /// bool——顺带把「哪条边对应哪个字段」那种转置从用例里也拿掉了(原先三处用例写的正是
+    /// `left: e == Edge::Left, top: e == Edge::Top, …`)。
+    fn edges(list: &[Edge]) -> EdgeSet {
+        EdgeSet::gather(|edge| list.contains(&edge))
+    }
+
     /// `Edge::ALL` 的顺序必须与 `index()` 一致。`RivusApp::spacers` 由
     /// `Edge::ALL.map(...)` 生成、再按 `index()` 取用,两者不一致的话手势会驱动
     /// 错的垫片(顶边手势推底边垫片),而那处构造要 `Window`、测不了。
@@ -360,10 +382,7 @@ mod tests {
     /// 同时落在左缘触发区里,推进量足够——只有领地屏蔽能挡住它。
     #[test]
     fn open_bottom_bar_shadows_the_left_edge() {
-        let open = EdgeSet {
-            bottom: true,
-            ..Default::default()
-        };
+        let open = edges(&[Edge::Bottom]);
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, open, &[(20., VH - 30.), (8., VH - 30.)]);
         assert!(!expands(decision, Edge::Left), "底栏领地内不该唤出侧栏");
@@ -389,13 +408,7 @@ mod tests {
     /// 收回途中目标态已 Closed,同一条边应能重新累计并反向展开；占用态不能把自己挡住。
     #[test]
     fn a_closing_edge_can_reverse_while_it_is_still_occupied() {
-        let lifecycle = EdgeLifecycle::new(
-            EdgeSet::default(),
-            EdgeSet {
-                left: true,
-                ..Default::default()
-            },
-        );
+        let lifecycle = EdgeLifecycle::new(EdgeSet::default(), edges(&[Edge::Left]));
         let mut gesture = EdgeGesture::new();
         let decision = walk_lifecycle(&mut gesture, lifecycle, &[(20., 400.), (10., 400.)]);
 
@@ -405,13 +418,7 @@ mod tests {
     /// 另一条边正在收回时,即使鼠标已经离开它的领地,占用释放前也不能唤出新边。
     #[test]
     fn a_closing_edge_blocks_other_edges_until_occupancy_is_released() {
-        let lifecycle = EdgeLifecycle::new(
-            EdgeSet::default(),
-            EdgeSet {
-                bottom: true,
-                ..Default::default()
-            },
-        );
+        let lifecycle = EdgeLifecycle::new(EdgeSet::default(), edges(&[Edge::Bottom]));
         let mut gesture = EdgeGesture::new();
         let decision = walk_lifecycle(&mut gesture, lifecycle, &[(20., 400.), (10., 400.)]);
 
@@ -437,10 +444,7 @@ mod tests {
     /// 瞬移事件仍要按位置做收回检查——否则鼠标从栏上直接跳到远处,栏会一直挂着。
     #[test]
     fn teleport_still_collapses_by_position() {
-        let open = EdgeSet {
-            left: true,
-            ..Default::default()
-        };
+        let open = edges(&[Edge::Left]);
         let mut gesture = EdgeGesture::new();
         let decision = walk(&mut gesture, open, &[(5., 400.), (800., 400.)]);
         assert!(collapses(decision, Edge::Left));
@@ -450,10 +454,7 @@ mod tests {
     /// 轻微移出栏体不抖。
     #[test]
     fn collapse_only_past_the_release_line() {
-        let open = EdgeSet {
-            left: true,
-            ..Default::default()
-        };
+        let open = edges(&[Edge::Left]);
 
         let mut gesture = EdgeGesture::new();
         let held = walk(&mut gesture, open, &[(5., 400.), (35., 400.)]);
@@ -548,11 +549,7 @@ mod tests {
             (Edge::Left, [(10., 30.), (50., 20.)]),
             (Edge::Left, [(10., VH - 30.), (50., VH - 20.)]),
         ] {
-            let occupied = EdgeSet {
-                left: occupied_edge == Edge::Left,
-                top: occupied_edge == Edge::Top,
-                bottom: occupied_edge == Edge::Bottom,
-            };
+            let occupied = edges(&[occupied_edge]);
             let mut gesture = EdgeGesture::new();
             let decision = walk(&mut gesture, occupied, &path);
             for edge in Edge::ALL {
@@ -573,11 +570,7 @@ mod tests {
             (Edge::Bottom, [(30., VH - 10.), (20., VH - RELEASE)]),
             (Edge::Left, [(10., 30.), (RELEASE, 20.)]),
         ] {
-            let occupied = EdgeSet {
-                left: occupied_edge == Edge::Left,
-                top: occupied_edge == Edge::Top,
-                bottom: occupied_edge == Edge::Bottom,
-            };
+            let occupied = edges(&[occupied_edge]);
             let mut gesture = EdgeGesture::new();
             let decision = walk(&mut gesture, occupied, &path);
             assert_eq!(decision, EdgeDecision::default(), "收回线上仍独占空间");
@@ -586,13 +579,7 @@ mod tests {
 
     #[test]
     fn a_blocked_push_requires_fresh_movement_after_release() {
-        let closing = EdgeLifecycle::new(
-            EdgeSet::default(),
-            EdgeSet {
-                top: true,
-                ..Default::default()
-            },
-        );
+        let closing = EdgeLifecycle::new(EdgeSet::default(), edges(&[Edge::Top]));
         let mut gesture = EdgeGesture::new();
         let blocked = walk_lifecycle(&mut gesture, closing, &[(20., 80.), (0., 80.)]);
         assert_eq!(blocked, EdgeDecision::default());
@@ -618,10 +605,7 @@ mod tests {
 
     #[test]
     fn a_held_top_edge_neither_expands_nor_collapses() {
-        let top = EdgeSet {
-            top: true,
-            ..Default::default()
-        };
+        let top = edges(&[Edge::Top]);
         for (lifecycle, path) in [
             (EdgeLifecycle::default(), [(400., 30.), (400., 10.)]),
             (EdgeLifecycle::new(top, top), [(400., 10.), (400., 80.)]),
@@ -634,18 +618,12 @@ mod tests {
 
     #[test]
     fn a_held_top_edge_still_allows_the_bottom_bar_to_collapse() {
-        let bottom = EdgeSet {
-            bottom: true,
-            ..Default::default()
-        };
+        let bottom = edges(&[Edge::Bottom]);
         let mut gesture = EdgeGesture::new();
         let decision = walk_with_held(
             &mut gesture,
             EdgeLifecycle::new(bottom, bottom),
-            EdgeSet {
-                top: true,
-                ..Default::default()
-            },
+            edges(&[Edge::Top]),
             &[(400., VH - 15.), (400., 20.)],
         );
         assert_eq!(decision.get(Edge::Top), EdgeAction::Leave);
@@ -657,10 +635,7 @@ mod tests {
         let mut gesture = EdgeGesture::new();
         let closed = EdgeLifecycle::default();
         let free = EdgeSet::default();
-        let top = EdgeSet {
-            top: true,
-            ..Default::default()
-        };
+        let top = edges(&[Edge::Top]);
         assert_eq!(
             walk_with_held(&mut gesture, closed, free, &[(400., 30.), (400., 24.)]),
             EdgeDecision::default()
@@ -691,10 +666,7 @@ mod tests {
             point(px(400.), px(20.)),
             px(VH),
             closed,
-            EdgeSet {
-                top: true,
-                ..Default::default()
-            },
+            edges(&[Edge::Top]),
         );
         assert_eq!(
             gesture.on_move(point(px(380.), px(20.)), px(VH), closed, free),
@@ -707,11 +679,7 @@ mod tests {
     fn each_event_preserves_exclusive_occupancy() {
         let mut lifecycles = vec![EdgeLifecycle::default()];
         for occupied_edge in Edge::ALL {
-            let occupied = EdgeSet {
-                left: occupied_edge == Edge::Left,
-                top: occupied_edge == Edge::Top,
-                bottom: occupied_edge == Edge::Bottom,
-            };
+            let occupied = edges(&[occupied_edge]);
             lifecycles.extend([
                 EdgeLifecycle::new(occupied, occupied),
                 EdgeLifecycle::new(EdgeSet::default(), occupied),

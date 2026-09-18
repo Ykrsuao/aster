@@ -8,6 +8,7 @@ use mode_switch::{Mode, ModeSwitch, ModeView};
 
 use crate::assets::icons;
 use crate::chrome::{DEFAULT_PANEL_WIDTH, ICON_SIZE};
+use crate::drag_session::{self, ResizeHost};
 use crate::page::{Page, Router};
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 use crate::reveal::{
@@ -17,19 +18,8 @@ use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
 const REVEAL_KEY: &str = "sidepanel-reveal";
-/// 右缘拖拽柄热区宽度(透明,只改光标、不画线——面板与纸靠色差分界)。
-const HANDLE_W: f32 = 8.;
 const PANEL_GUTTER: f32 = 12.;
 const PANEL_CONTENT_INSET: f32 = 20.;
-
-/// 右缘拖拽的拖拽值标记:渲染为 Empty(无拖影),只在 drag session 里做类型匹配。
-struct PanelResizeDrag;
-
-impl Render for PanelResizeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        Empty
-    }
-}
 
 /// 面板入口行标识:同组单选,同一时间至多一行选中。
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -78,7 +68,7 @@ impl PanelEntry {
     }
 
     /// 本入口在给定模式下是否出现:Code 模式不带项目管理与调度入口。
-    /// 兼作切模式时选中态是否需要回落的判据(见 [`entry_after_mode_change`])。
+    /// 兼作切模式时选中态是否需要回落的判据(回落规则在 [`ModeSwitch::set_mode`])。
     ///
     /// **这是「哪几行出现」的唯一判据**——渲染侧 [`entry_rows`] 直接拿它过滤。
     /// 曾经渲染那边另写了一遍 `match mode`,于是有测试守着的谓词并不是决定屏上
@@ -183,6 +173,29 @@ impl RevealHost for SidebarPanel {
     }
 }
 
+/// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
+/// 「动作怎么落到本面板的状态上」。
+impl ResizeHost for SidebarPanel {
+    /// 会话面板拖的是右缘。
+    type Drag = drag_session::PanelResizeDrag;
+
+    fn drag_to(&mut self, x: f32) -> ResizeAction {
+        self.resize.move_to(x)
+    }
+
+    fn stop_drag(&mut self) {
+        self.resize.stop();
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        self.expand(cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.collapse(cx);
+    }
+}
+
 impl SidebarPanel {
     pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
         Self {
@@ -208,42 +221,15 @@ impl SidebarPanel {
         }
     }
 
-    /// 与右面板一样由持久宿主承接事件,不依赖会随收起卸载的拖拽柄。
-    pub fn track_resize(entity: &Entity<Self>, surface: Div) -> Div {
-        let resize = entity.clone();
-        let release = entity.clone();
-        let release_out = entity.clone();
-        surface
-            .on_drag_move::<PanelResizeDrag>(move |event, _, cx| {
-                resize.update(cx, |panel, cx| {
-                    if event.event.pressed_button != Some(MouseButton::Left) {
-                        panel.resize.stop();
-                        return;
-                    }
-                    match panel.resize.move_to(f32::from(event.event.position.x)) {
-                        ResizeAction::None => {}
-                        ResizeAction::Resize => cx.notify(),
-                        ResizeAction::Collapse => panel.collapse(cx),
-                        ResizeAction::Expand => panel.expand(cx),
-                    }
-                });
-            })
-            .capture_any_mouse_up(move |event, _, cx| {
-                if event.button == MouseButton::Left {
-                    release.update(cx, |panel, _| panel.resize.stop());
-                }
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                release_out.update(cx, |panel, _| panel.resize.stop());
-            })
-    }
-
+    /// 展开。**按钮开合与拖拽共用这一条**——两条入口都要收束模式滑块的起点,
+    /// 分两份写迟早只改一处。
     fn expand(&mut self, cx: &mut Context<Self>) {
         if reveal::set_target(self, TargetState::Open, cx) {
             self.mode_switch.on_panel_expand();
         }
     }
 
+    /// 收回。
     fn collapse(&mut self, cx: &mut Context<Self>) {
         reveal::set_target(self, TargetState::Closed, cx);
     }
@@ -594,27 +580,6 @@ impl Render for SidebarPanel {
         let page = self.router.read(cx).current();
         let now = cx.background_executor().now();
         reveal::render(self, now, |panel| {
-            // 拖拽柄只负责开始;后续移动与松手交给持久宿主上的 track_resize。
-            let make_handle = || {
-                let p1 = entity.clone();
-                div()
-                    .id("sidepanel-resize-handle")
-                    .debug_selector(|| "sidepanel-resize-handle".into())
-                    .absolute()
-                    .right_0()
-                    .top_0()
-                    .h_full()
-                    .w(px(HANDLE_W))
-                    .cursor_col_resize()
-                    .occlude()
-                    .on_drag(PanelResizeDrag, move |_v, _offset, _window, cx| {
-                        // 新一轮拖拽:清锚。为什么锚点只能由首个 drag_move 自己记、
-                        // 以及为什么不能只依赖松手清锚,见 ResizeDrag::begin / move_to。
-                        p1.update(cx, |p, _| p.resize.begin());
-                        cx.new(|_| PanelResizeDrag)
-                    })
-            };
-
             // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
             div()
                 .debug_selector(|| "sidepanel".into())
@@ -622,7 +587,14 @@ impl Render for SidebarPanel {
                 .flex_none()
                 .overflow_hidden()
                 .child(panel_body(panel.view(page), &entity))
-                .child(make_handle())
+                // 拖拽柄只负责开始一轮;余下的移动与松手交给挂在持久宿主上的
+                // `drag_session::track_resize`(柄会随面板收起卸载,挂自己身上就收不到松手)。
+                .child(drag_session::resize_handle(
+                    "sidepanel-resize-handle",
+                    ResizeEdge::Right,
+                    &entity,
+                    |panel, _| panel.resize.begin(),
+                ))
         })
     }
 }

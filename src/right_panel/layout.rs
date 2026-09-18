@@ -41,7 +41,15 @@ impl PanelLayout {
     }
 
     pub(super) fn width(&self) -> f32 {
-        if self.fullscreen {
+        self.width_in(self.fullscreen)
+    }
+
+    /// **某一模式**下的宽度。与「当前是什么模式」无关,所以进出全屏时可以先把要去的那个
+    /// 模式的宽度算出来、再翻标志、再交给 `reveal::retarget_extent`——**顺序怎么写都不影响
+    /// 结果**(见该函数的文档:端点回读曾让写反顺序变成静默不动的动画)。目标宽度与
+    /// `RevealSpec::extent`(渲染那一侧读的)同源于这里一处,不会漂。
+    pub(super) fn width_in(&self, fullscreen: bool) -> f32 {
+        if fullscreen {
             self.content_width
         } else {
             self.normal_width()
@@ -425,6 +433,26 @@ mod tests {
              卡片就地被揭开,既不外戳也不右移"
         );
         assert_eq!(panel.reserved_width(720.), 720.);
+    }
+
+    /// **目标宽度只取决于「要进哪个模式」,与当前模式无关。**
+    ///
+    /// 这条是端点重定能随便排序的前提:调用方先算后翻还是先翻后算都必须拿到同一个数,
+    /// 否则就回到了「读早了拿到旧宽度 → 动画静默不动」那个洞(见 `reveal::retarget_extent`).
+    #[test]
+    fn the_target_width_does_not_depend_on_the_current_mode() {
+        let mut panel = panel_at_width(720., 1600.);
+        assert_eq!(panel.width_in(true), 1600., "全屏那一档是整块主内容");
+        assert_eq!(panel.width_in(false), 720., "普通那一档是用户拖出的宽度");
+
+        assert!(panel.enter_fullscreen());
+        assert_eq!(panel.width_in(true), 1600.);
+        assert_eq!(
+            panel.width_in(false),
+            720.,
+            "翻过标志之后同一个查询必须给同一个答案"
+        );
+        assert_eq!(panel.width(), 1600., "当前宽度照旧按当前模式取");
     }
 
     #[test]

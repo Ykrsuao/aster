@@ -428,12 +428,27 @@ pub(crate) fn set_target<T: RevealHost>(
     true
 }
 
-/// 宽度端点变了(进出全屏这类),让动画从当前画面重新走到 [`RevealSpec::extent`]。
+/// 宽度端点变了(进出全屏这类),让动画从当前画面重新走到 `extent`。
+///
+/// **端点由调用方交进来,不由本模块回读 host 的 `RevealSpec`。** 回读的话「什么时候读」
+/// 就成了 interface 的一部分:调用方必须先翻自己的布局标志,写反了就读到旧宽度、起点等于
+/// 终点——**动画静默不动,而 `epoch` 照旧递增、还发了 notify**(见
+/// [`RevealController::retarget_at`])。写成参数之后,只要这个值本身与「当前是什么模式」
+/// 无关(右侧面板的 `PanelLayout::width_in` 就是),先算后翻还是先翻后算都不影响结果;
+/// 传错的症状也从「什么都不动」变成「动画走到错的宽度」——**看得见的失败好过静默的**。
+///
+/// 传进来的值必须等于你接下来 `reveal_spec()` 会报的宽度:渲染那一侧读的是实时
+/// `RevealSpec::extent`,本模块只拿这个参数当**采样起点**的端点。两者在右侧面板里同源于
+/// `PanelLayout::width_in` 一处,不会漂。
 ///
 /// 只在**仍占着布局**且目标态仍是展开时生效;返回是否真的开了新一轮动画。
 /// 调用方:面板的全屏切换。**拖拽调宽不许调这里**——跟手的宽度不能有缓动。
-pub(crate) fn retarget_extent<T: RevealHost>(host: &mut T, cx: &mut Context<T>) -> bool {
-    let changed = retarget_at(host, cx.background_executor().now());
+pub(crate) fn retarget_extent<T: RevealHost>(
+    host: &mut T,
+    extent: f32,
+    cx: &mut Context<T>,
+) -> bool {
+    let changed = retarget_at(host, extent, cx.background_executor().now());
     if changed {
         cx.notify();
     }
@@ -485,10 +500,11 @@ fn transition_at<T: RevealHost>(host: &mut T, target: TargetState, now: Instant)
         .set_target_at(target, spec.extent, spec.timing, now)
 }
 
-fn retarget_at<T: RevealHost>(host: &mut T, now: Instant) -> bool {
-    let spec = host.reveal_spec();
+fn retarget_at<T: RevealHost>(host: &mut T, extent: f32, now: Instant) -> bool {
+    // 时长与缓动仍按 host 那一档取(那是 host 的属性);端点由调用方给。
+    let timing = host.reveal_spec().timing;
     host.reveal_controller_mut()
-        .retarget_at(spec.extent, spec.timing, now)
+        .retarget_at(extent, timing, now)
 }
 
 fn release_at<T: RevealHost>(host: &mut T, ticket: ReleaseTicket, now: Instant) -> bool {
@@ -628,8 +644,13 @@ mod tests {
         let settled = now + ANIMATION_DURATION;
         assert_eq!(host.reveal_controller().size_now(host.extent, settled), 31.);
 
+        // 换端点(生产里是全屏标志翻转),再重定。**端点由参数给**;`host.extent` 是渲染
+        // 那一侧读的 spec,一起改才与生产同形。
         host.extent = 200.;
-        assert!(retarget_at(&mut host, settled), "展开态下端点重定应当生效");
+        assert!(
+            retarget_at(&mut host, 200., settled),
+            "展开态下端点重定应当生效"
+        );
 
         let animation = host.reveal_controller().animation_at(settled).unwrap();
         assert!(
@@ -644,7 +665,7 @@ mod tests {
 
         // **退出全屏那一半**:新端点更小,同一套式子必须是从大往小扫,而不是反向跳。
         host.extent = 31.;
-        assert!(retarget_at(&mut host, settled + ANIMATION_DURATION));
+        assert!(retarget_at(&mut host, 31., settled + ANIMATION_DURATION));
         let shrinking = host
             .reveal_controller()
             .animation_at(settled + ANIMATION_DURATION)
@@ -657,6 +678,27 @@ mod tests {
         assert!((shrinking.size_at(0.5, 31.) - 200.).abs() > 1.);
     }
 
+    /// **端点以参数为准,不以 host 的 `RevealSpec` 为准。**
+    ///
+    /// 这是「接口不再要求调用方按顺序写」的落点:传进来的值记进 `animation_target`,
+    /// 下一轮重定的采样起点由它算。若本模块回头去读 host 的 spec(旧写法),下面这条会
+    /// 记成 31(host 仍是旧宽度)——**那正是「先算后翻」变成静默空动画的机制**。
+    #[test]
+    fn retargeting_takes_its_endpoint_from_the_argument() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Closed, now);
+        transition_at(&mut host, TargetState::Open, now);
+        let settled = now + ANIMATION_DURATION;
+
+        // 故意**不改** `host.extent`:端点只从参数来。
+        assert!(retarget_at(&mut host, 200., settled));
+        assert_eq!(
+            host.reveal_controller().animation_target,
+            Some(200.),
+            "端点必须取自参数,而不是 host 报出来的 spec.extent"
+        );
+    }
+
     /// 端点重定**不动目标态、不动占用态**,只换动画端点。
     #[test]
     fn retargeting_leaves_the_target_and_occupancy_alone() {
@@ -665,7 +707,7 @@ mod tests {
         transition_at(&mut host, TargetState::Open, now);
         let before = host.reveal_controller().animation_at(now).unwrap();
         host.extent = 500.;
-        assert!(retarget_at(&mut host, now + ANIMATION_DURATION));
+        assert!(retarget_at(&mut host, 500., now + ANIMATION_DURATION));
 
         assert_eq!(target(&host), TargetState::Open, "重定不该改目标态");
         assert!(
@@ -688,7 +730,7 @@ mod tests {
 
         // 已释放(初始就是收起态):没有画面可动。
         let mut released = TestHost::new(TargetState::Closed, now);
-        assert!(!retarget_at(&mut released, now));
+        assert!(!retarget_at(&mut released, TEST_EXTENT, now));
 
         // 收起途中:目标态已是 Closed,占用还剩 160ms。
         let mut closing = TestHost::new(TargetState::Closed, now);
@@ -696,7 +738,7 @@ mod tests {
         transition_at(&mut closing, TargetState::Closed, now);
         let closing_animation = closing.reveal_controller().animation_at(now).unwrap();
         assert!(
-            !retarget_at(&mut closing, now + Duration::from_millis(10)),
+            !retarget_at(&mut closing, TEST_EXTENT, now + Duration::from_millis(10)),
             "收起途中不许重定"
         );
         assert_eq!(
@@ -717,7 +759,7 @@ mod tests {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Open, now);
         host.extent = 400.;
-        assert!(!retarget_at(&mut host, now + ANIMATION_DURATION));
+        assert!(!retarget_at(&mut host, 400., now + ANIMATION_DURATION));
     }
 
     #[test]
