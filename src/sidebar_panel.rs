@@ -10,7 +10,9 @@ use crate::assets::icons;
 use crate::chrome::{DEFAULT_PANEL_WIDTH, ICON_SIZE};
 use crate::page::{Page, Router};
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
-use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
+use crate::reveal::{
+    self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
+};
 use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
 use crate::theme;
 
@@ -171,7 +173,13 @@ impl RevealHost for SidebarPanel {
     }
 
     fn reveal_spec(&self) -> RevealSpec {
-        RevealSpec::new(REVEAL_KEY, self.resize.width(), RevealDimension::Width)
+        // 面板是几百像素级的位移,走慢那一档(与右侧面板同一档)。
+        RevealSpec::new(
+            REVEAL_KEY,
+            self.resize.width(),
+            RevealDimension::Width,
+            Timing::Panel,
+        )
     }
 }
 

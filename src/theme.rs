@@ -77,6 +77,13 @@ pub const PANEL_LABEL: u32 = 0x535862;
 /// 灰纸上的空态:比标题安静,与 PANEL_SIDE_BG 的文字对比度仍达到 4.5:1。
 pub const PANEL_EMPTY_TEXT: u32 = 0x69707A;
 
+// ── 右面板快捷入口 ─────────────────────────────────────────────────────
+/// 入口行的主文字(gray-900)。与 ICON_CURRENT 同值不同角色:那边是左柱
+/// 「当前所在页」的图标档,这边是白纸上的行主文字,允许日后分开调
+/// (同 BORDER / BORDER_STRONG 的先例)。图标与快捷键胶囊取次级的 TEXT_MUTED,
+/// 「主文字必须比次级灰深」由本文件末尾的测试守。
+pub const PANEL_ACTION_TEXT: u32 = 0x101828;
+
 // 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
 // 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
 // 悬停与纸面同为中性灰,选中/按下仅留轻微冷调;不再沿用旧暖纸面的米色反馈。
@@ -262,6 +269,25 @@ mod tests {
     fn panel_empty_text_stays_quieter_than_its_heading() {
         assert!(luminance(PANEL_EMPTY_TEXT) > luminance(PANEL_LABEL));
         assert!(luminance(PANEL_EMPTY_TEXT) < luminance(TEXT_PLACEHOLDER));
+    }
+
+    #[test]
+    fn quick_entry_label_outranks_its_secondary_greys() {
+        // 快捷入口行的分工:主文字最深,图标与快捷键胶囊共用次级的 TEXT_MUTED。
+        // 主文字褪到次级那档的话,行里就没有视觉重心了。
+        assert!(
+            g(PANEL_ACTION_TEXT) < g(TEXT_MUTED),
+            "入口主文字(PANEL_ACTION_TEXT G={})必须比次级灰(TEXT_MUTED G={})深",
+            g(PANEL_ACTION_TEXT),
+            g(TEXT_MUTED),
+        );
+        // 与 ICON_CURRENT 同值不同角色,因此同属蓝灰族;有人把它改成纯黑或
+        // 中性灰,与面板文字那族的色温分工就断了。
+        assert!(
+            b(PANEL_ACTION_TEXT) - r(PANEL_ACTION_TEXT) >= 6,
+            "PANEL_ACTION_TEXT 褪出蓝灰族了:B-R={}",
+            b(PANEL_ACTION_TEXT) - r(PANEL_ACTION_TEXT),
+        );
     }
 
     #[test]

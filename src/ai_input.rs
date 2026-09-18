@@ -81,6 +81,10 @@ impl Render for AiInput {
         let project_label = self.project.read(cx).label();
         v_flex()
             .id("input-card")
+            // 与 `id` 同值:测试要量「卡片有没有被挤出主内容区」(见
+            // `app/tests.rs::exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`),
+            // 而 `debug_bounds` 只认 `debug_selector`。
+            .debug_selector(|| "input-card".into())
             // 响应式宽度:上限 760,纸更窄时收窄、与纸边恒保 48 边距——小窗不显霸屏,
             // 面板拖宽挤压时卡收窄而非被裁。以前这三行在 content.rs 的包装 div 上,
             // 本体另有一层 `v_flex().w_full()`;两层只因分居两个文件而存在,现已并成一层。

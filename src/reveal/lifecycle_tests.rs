@@ -7,13 +7,15 @@ use gpui::{
 };
 
 use super::{
-    is_occupied, render, set_target, target, RevealController, RevealDimension, RevealHost,
-    RevealSpec, TargetState,
+    is_occupied, render, retarget_extent, set_target, target, RevealController, RevealDimension,
+    RevealHost, RevealSpec, TargetState, Timing,
 };
 
 struct Host {
     reveal: RevealController,
     renders: Rc<Cell<usize>>,
+    /// 端点可变:全屏进出换的就是它(生产里由 `PanelLayout` 决定)。
+    extent: Rc<Cell<f32>>,
 }
 
 impl RevealHost for Host {
@@ -26,7 +28,13 @@ impl RevealHost for Host {
     }
 
     fn reveal_spec(&self) -> RevealSpec {
-        RevealSpec::new("lifecycle-test", 31., RevealDimension::Width)
+        // 让位块那一档:159/160ms 边界那些调度测试量的就是它。
+        RevealSpec::new(
+            "lifecycle-test",
+            self.extent.get(),
+            RevealDimension::Width,
+            Timing::Spacer,
+        )
     }
 }
 
@@ -50,12 +58,32 @@ fn mounted(
     initial: TargetState,
     cx: &mut TestAppContext,
 ) -> (Entity<Host>, VisualTestContext, Rc<Cell<usize>>) {
+    let (host, visual, renders, _) = mounted_with_extent(initial, 31., cx);
+    (host, visual, renders)
+}
+
+/// `mounted_with_extent` 的返回:宿主实体、可视上下文、重绘计数、可变端点。
+type MountedWithExtent = (
+    Entity<Host>,
+    VisualTestContext,
+    Rc<Cell<usize>>,
+    Rc<Cell<f32>>,
+);
+
+fn mounted_with_extent(
+    initial: TargetState,
+    extent: f32,
+    cx: &mut TestAppContext,
+) -> MountedWithExtent {
     let renders = Rc::new(Cell::new(0));
+    let width = Rc::new(Cell::new(extent));
     let window = cx.open_window(size(px(100.), px(100.)), {
         let renders = renders.clone();
+        let width = width.clone();
         move |_, cx| Host {
             reveal: RevealController::new(initial, cx),
             renders,
+            extent: width,
         }
     });
     let host = window.root(cx).unwrap();
@@ -64,6 +92,7 @@ fn mounted(
         host,
         VisualTestContext::from_window(window.into(), cx),
         renders,
+        width,
     )
 }
 
@@ -287,6 +316,45 @@ fn close_open_close_releases_only_at_the_latest_deadline(cx: &mut TestAppContext
         host,
         cx.background_executor().now()
     )));
+}
+
+/// **端点重定**(面板进出全屏)后,面板必须仍在布局里、仍会重绘。
+///
+/// 这条**不断言中途宽度**:动画进度由真实渲染帧驱动,测试窗口不产帧,`delta` 恒为 0
+/// (量出来每一刻都是起点宽度),所以尺寸数字归 `reveal.rs` 的单元测试守,中途画面归
+/// 真机验收。这里守的是另一半——重定不会把面板弄丢、也不会白重绘。
+#[gpui::test]
+fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
+    let (host, mut visual, renders, width) = mounted_with_extent(TargetState::Closed, 31., cx);
+    // 与生产同路:先真的展开(右面板初始收起,能点全屏时必然已经展开过)。
+    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    advance(cx, 200);
+    let settled = renders.get();
+
+    // 换端点(生产里是全屏标志翻转),再重定。
+    width.set(200.);
+    let mut notifications = cx.notifications(&host);
+    assert!(host.update(cx, retarget_extent));
+    assert_eq!(
+        notifications.next().now_or_never(),
+        Some(Some(())),
+        "重定必须要求重绘,否则新端点永远不会上屏"
+    );
+    assert!(renders.get() > settled);
+
+    advance(cx, 300);
+    assert!(
+        visual.debug_bounds("revealed").is_some(),
+        "重定不该把面板移出布局"
+    );
+    assert!(host.read_with(cx, |host, cx| is_occupied(
+        host,
+        cx.background_executor().now()
+    )));
+    assert_eq!(
+        host.read_with(cx, |host, _| target(host)),
+        TargetState::Open
+    );
 }
 
 #[gpui::test]

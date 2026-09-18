@@ -6,6 +6,14 @@ use gpui::{
 use gpui_component::Root;
 use std::time::Duration;
 
+/// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。
+///
+/// 来自 `reveal::Timing::Panel` 那一档:400ms 动画 + 10ms 释放余量,这里留 10ms 富余。
+/// **不能再写 200ms**——那是让位块那一档(150+10)的数;面板那一档变长之后,按 200ms 等
+/// 会在面板还没播完时就断言「已完全隐藏」。两边的字面契约由
+/// `reveal.rs::tests::each_tempo_outlasts_its_own_animation` 钉着。
+const PANEL_CLOSE_MS: u64 = 420;
+
 fn app_with_right_panel(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -82,7 +90,7 @@ fn either_panel_can_reverse_a_held_collapse_before_or_after_unmount(cx: &mut Tes
         ("sidepanel", "sidepanel-resize-handle", "right-panel", 1.),
         ("right-panel", "right-panel-resize-handle", "sidepanel", -1.),
     ] {
-        for delay_ms in [0, 200] {
+        for delay_ms in [0, PANEL_CLOSE_MS] {
             let (app, mut cx) = app_with_right_panel(cx);
             let initial_width = bounds(&mut cx, panel).size.width;
             let other_width = bounds(&mut cx, other_panel).size.width;
@@ -148,7 +156,9 @@ fn releasing_either_collapsed_panel_commits_the_close(cx: &mut TestAppContext) {
             -1.,
         ),
     ] {
-        for (delay_ms, sends_mouse_up) in [(0, true), (200, true), (200, false)] {
+        for (delay_ms, sends_mouse_up) in
+            [(0, true), (PANEL_CLOSE_MS, true), (PANEL_CLOSE_MS, false)]
+        {
             let (_, mut cx) = app_with_right_panel(cx);
             let initial_width = bounds(&mut cx, panel).size.width;
             let start = begin_panel_drag(&mut cx, handle, growth);
@@ -169,7 +179,8 @@ fn releasing_either_collapsed_panel_commits_the_close(cx: &mut TestAppContext) {
             }
             cx.simulate_mouse_move(reopened, None, Modifiers::none());
             cx.simulate_mouse_move(reopened, MouseButton::Left, Modifiers::none());
-            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.executor()
+                .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert!(
@@ -218,7 +229,8 @@ fn button_closing_either_panel_ends_its_active_drag(cx: &mut TestAppContext) {
         for position in [closed, reopened] {
             cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
         }
-        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.executor()
+            .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
@@ -344,6 +356,142 @@ fn right_panel_toggle_preserves_main_content_bounds(cx: &mut TestAppContext) {
     assert_eq!(bounds(&mut cx, "content"), open);
     toggle_right_panel(&app, &mut cx);
     assert_eq!(bounds(&mut cx, "content"), open);
+}
+
+/// **进出全屏不许动输入卡**(2026-09-18 用户报的两次:退出时卡片被挤出主内容区、
+/// 进全屏时卡片向右跳)。
+///
+/// 这条测试必须让动画**真的按时间走**,所以有三个不显然的讲究:
+/// - **一开始就关掉 `reduce_motion`**:开着的时候 oneshot 动画的 `delta` 直接取 1,
+///   面板一帧就落在终点宽度,根本没有「过渡途中」这个状态;而在中途关掉也不行——
+///   那会让动画从头重放(`from` 还是开合那次的 0),面板宽度一直停在几十像素,
+///   同样到不了满屏宽度。
+/// - **每步之后 `settle`**:动画进度按真实时钟算,测试的虚拟时钟推不动它。
+/// - **用 Escape 退出,并在退出后立刻量**:Escape 是退出全屏的另一条正式入口,也绕开了
+///   「再点一次按钮」——面板按钮的提示向下弹、优先级更高,鼠标已经停在按钮上时那一下
+///   点击会落在提示上。退出后不 sleep,量的正是收回动画的头几帧。
+///
+/// 守的是**卡片的位置与是否落在主内容区内**,不是「让位块多宽」——面板怎么让位是实现细节。
+#[gpui::test]
+fn fullscreen_never_moves_the_input_card(cx: &mut TestAppContext) {
+    let (_app, mut cx) = app_with_right_panel(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+
+    let inside = |card: Bounds<Pixels>, content: Bounds<Pixels>| {
+        card.origin.x >= content.origin.x
+            && card.origin.x + card.size.width <= content.origin.x + content.size.width
+    };
+    let card_inside_content = |cx: &mut VisualTestContext, when: &str| {
+        let content = bounds(cx, "content");
+        let card = bounds(cx, "input-card");
+        assert!(card.size.width > px(0.), "{when}:卡片被挤成 0 宽了");
+        assert!(
+            inside(card, content),
+            "{when}:卡片跑出主内容区了:card={card:?} content={content:?}"
+        );
+        card.origin.x
+    };
+
+    // 让此刻在飞的动画(开合、左垫片)全部落地,面板才是稳定的普通态宽度。
+    settle(&mut cx);
+    let resting = card_inside_content(&mut cx, "普通态");
+
+    // **进全屏**:面板从右往左盖上来。卡片下面要被盖住,但它自己**不该挪窝**——
+    // 全屏多出来的那部分盖在内容上、不占行。只让 `settle` 在最后跑,所以下面这条
+    // 量的就是过渡途中那一帧(用户看到「向右移动」的正是它)。
+    click_control(&mut cx, "right-panel-fullscreen");
+    let entering = card_inside_content(&mut cx, "进全屏的途中");
+    assert!(
+        entering <= resting + px(1.),
+        "进全屏不许把卡片往右推:普通态在 {resting:?},进全屏途中跑到 {entering:?}"
+    );
+
+    settle(&mut cx);
+    assert_eq!(
+        bounds(&mut cx, "right-panel"),
+        bounds(&mut cx, "content"),
+        "面板应当已经停在满屏宽度上,否则退出这一段没被测到"
+    );
+    assert_eq!(
+        card_inside_content(&mut cx, "全屏态"),
+        resting,
+        "全屏态卡片要停在原处(被面板盖住),不跟着面板挪"
+    );
+
+    // **退出全屏**:面板从满屏宽度往回收,收回途中它仍远大于普通宽度。
+    cx.simulate_keystrokes("escape");
+    let content = bounds(&mut cx, "content");
+    let panel = bounds(&mut cx, "right-panel");
+    assert!(
+        panel.size.width > content.size.width * 0.9,
+        "Escape 退出也必须从满屏宽度开始收(实测面板 {:?},主内容 {:?})——\
+         一帧跳回普通宽度就是「退出没有动画」",
+        panel.size.width,
+        content.size.width
+    );
+    assert_eq!(
+        card_inside_content(&mut cx, "退出全屏的途中"),
+        resting,
+        "退出全屏也不许动卡片:它就地被揭开,既不外戳也不右移"
+    );
+    settle(&mut cx);
+    assert_eq!(card_inside_content(&mut cx, "退出并停稳后"), resting);
+}
+
+/// 等一档动画走完,再把这一帧画出来。
+fn settle(cx: &mut VisualTestContext) {
+    wait(cx, 500);
+}
+
+/// 推进 `milliseconds` 毫秒,再把这一帧画出来。
+///
+/// **两个时钟都要推**:gpui 的动画进度按真实时间算(只能 `sleep`),而 `reveal` 的占用
+/// 释放与「现在画面多宽」那次采样用的是 `cx.background_executor().now()`——在测试里那是
+/// 冻结的虚拟时钟(不推的话它以为动画刚起步,而且释放永远不会到期)。真实机器上这两个
+/// 是同一个钟,只有测试里会分叉。
+fn wait(cx: &mut VisualTestContext, milliseconds: u64) {
+    std::thread::sleep(Duration::from_millis(milliseconds));
+    cx.dispatcher
+        .scheduler()
+        .clock()
+        .advance(Duration::from_millis(milliseconds));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+}
+
+/// **左侧面板的开合也要看得见**(2026-09-18 用户要求「左面板也需要动画」)。
+///
+/// 它此前与让位块共用 150ms `ease_out_quint`:按 25fps 只有三四帧、七成距离压在前两帧,
+/// 真机读成「没有动画」。现在与右侧面板同一档(400ms 缓入缓出)。
+///
+/// **关掉 `reduce_motion`** 才能量时长:开着的时候 oneshot 的 `delta` 直接取 1,一帧就到
+/// 位。量法是在收回途中取一帧——那时它必须还在屏上,而且比两端都窄。
+#[gpui::test]
+fn the_left_panel_takes_its_time_to_close(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    settle(&mut cx);
+    let open = bounds(&mut cx, "sidepanel").size.width;
+    assert!(open > px(0.), "左面板默认是开的");
+
+    app.update(&mut cx, |app, cx| {
+        app.sidebar_panel.update(cx, |panel, cx| panel.toggle(cx));
+    });
+    // 收回途中(200ms,还不到面板那一档的 400ms):必须还在屏上、还在动。
+    wait(&mut cx, 200);
+    let midway = cx.debug_bounds("sidepanel").map(|bounds| bounds.size.width);
+    assert!(
+        midway.is_some_and(|width| width > px(0.) && width < open),
+        "左面板收回途中应当还看得见、且比两端都窄(实测 {midway:?},展开态 {open:?})——\
+         200ms 就没影了说明它还在用让位块那一档(150ms)"
+    );
+
+    // 面板那一档的收回完整结束后(410ms + 余量)才该消失。
+    wait(&mut cx, 250);
+    assert!(
+        cx.debug_bounds("sidepanel").is_none(),
+        "左面板收回结束后应当已经退出布局"
+    );
 }
 
 #[gpui::test]
@@ -698,7 +846,8 @@ fn closing_the_panel_removes_its_top_edge_protection(cx: &mut TestAppContext) {
     let x = button.origin.x + button.size.width / 2.;
     click_right_panel_toggle(&mut cx);
     cx.simulate_mouse_move(point(x, px(80.)), None, Modifiers::none());
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.executor()
+        .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 

@@ -1,7 +1,12 @@
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 
-const MIN_WIDTH: f32 = 360.;
-const MAX_WIDTH: f32 = 900.;
+/// 右侧面板的默认宽度,也是它的拖拽下限。快捷入口列的宽度上限从 [`MAX_WIDTH`] 派生
+/// (`right_panel.rs::ENTRY_COLUMN_W`),那边不许另抄一个数。
+pub(super) const MIN_WIDTH: f32 = 360.;
+/// 普通模式的拖拽上限。**它同时是「入口列在普通模式里能长到多宽」的来源**:
+/// 上限取它的内宽,于是就比普通模式的任何宽度都大——列在普通模式下永远撞不到上限,
+/// 随面板拉伸而变宽;只有全屏(能到上千像素)才撞得上。
+pub(super) const MAX_WIDTH: f32 = 900.;
 const MAX_CONTENT_FRACTION: f32 = 0.6;
 
 pub(super) struct PanelLayout {
@@ -39,12 +44,33 @@ impl PanelLayout {
         if self.fullscreen {
             self.content_width
         } else {
-            self.resize.width().min(self.content_width)
+            self.normal_width()
         }
+    }
+
+    /// 普通模式的宽度:用户拖出来的值,受主内容宽度与上限约束。
+    ///
+    /// 全屏时 [`Self::width`] 返回的是整块主内容的宽度,**不是**这一档——行内让位要的是
+    /// 这一档(见 [`Self::reserved_width`])。
+    fn normal_width(&self) -> f32 {
+        self.resize.width().min(self.content_width)
     }
 
     pub(super) fn is_fullscreen(&self) -> bool {
         self.fullscreen
+    }
+
+    /// 行内给面板**让位**的宽度:面板此刻真的占着行的那部分。
+    ///
+    /// 取 `min(现在画面多宽, 普通宽度)`,**不是目标宽度**,也不是实时端点:
+    /// - 用**现在画面多宽**,卡片才是被面板**推着**走的,开合与拖拽都不跳;
+    /// - 用目标宽度会让卡片在开合、进出全屏的**那一帧**瞬间跳位——2026-09-18 用户报的
+    ///   「进全屏让输入卡向右移动」就是这个:全屏的目标宽度是 0,卡片当场跳到全屏位置,
+    ///   而那一帧面板还没盖到它;
+    /// - 全屏时画面宽度会涨到整块主内容(上千像素),那部分**盖在内容上、不占行**,
+    ///   所以用普通宽度封顶;退出全屏时让位因此一直是普通宽度,卡片全程不动、就地被揭开。
+    pub(super) fn reserved_width(&self, current_size: f32) -> f32 {
+        current_size.min(self.normal_width())
     }
 
     pub(super) fn enter_fullscreen(&mut self) -> bool {
@@ -363,6 +389,42 @@ mod tests {
         let _ = panel.drag_to(1000.);
         assert_eq!(panel.drag_to(900.), ResizeAction::Resize);
         assert_eq!(panel.width(), MIN_WIDTH + 100.);
+    }
+
+    /// **让位宽度跟着「现在画面多宽」走,并用普通宽度封顶**——这条同时守住三件事,
+    /// 各自都是一次真机反馈换来的:
+    /// - 开合与拖拽:让位 = 当前宽度,卡片被推着走(不跳);
+    /// - **进全屏**:从 360 一路涨到满屏,但让位封顶在 360,卡片**原地不动**、由面板盖上去
+    ///   (取目标宽度会让卡片当场跳到全屏位置——用户报的「进全屏输入卡向右移动」);
+    /// - **退出全屏**:画面宽度从满屏往回收,让位从头到尾都是 360,卡片就地被揭开。
+    #[test]
+    fn the_reserved_row_width_follows_the_current_size_and_caps_at_normal() {
+        let mut panel = panel_at_width(720., 1600.);
+        assert_eq!(panel.reserved_width(720.), 720., "普通模式:让位 = 画面宽度");
+        assert_eq!(panel.reserved_width(360.), 360., "并随拖拽/开合的宽度走");
+
+        assert!(panel.enter_fullscreen());
+        // 进全屏途中:画面宽度从普通宽度一路涨到满屏。
+        assert_eq!(panel.reserved_width(720.), 720.);
+        assert_eq!(
+            panel.reserved_width(900.),
+            720.,
+            "超过普通宽度的那部分盖在内容上,不占行——否则卡片会被推向左边"
+        );
+        assert_eq!(
+            panel.reserved_width(1600.),
+            720.,
+            "满屏也一样:让位永远不超过普通宽度,卡片原地不动"
+        );
+
+        assert!(panel.exit_fullscreen());
+        assert_eq!(
+            panel.reserved_width(1600.),
+            720.,
+            "退出全屏的第一帧画面宽度还是满屏,让位仍封顶在普通宽度——\
+             卡片就地被揭开,既不外戳也不右移"
+        );
+        assert_eq!(panel.reserved_width(720.), 720.);
     }
 
     #[test]

@@ -97,8 +97,13 @@ pub mod icons {
         WINDOW_RESTORE = "window-restore";
         WINDOW_CLOSE = "window-close";
 
-        // ── 右面板:同一枚图标切换进入/退出全屏 ──
+        // ── 右面板:全屏按钮按状态换枚(maximize 进 / minimize 还原) ──
         MAXIMIZE = "maximize";
+        MINIMIZE = "minimize";
+
+        // ── 右面板快捷入口(right_panel.rs) ──
+        // 「文件」那行用的是共用的 `FOLDER`(见「多处共用」一节),没有专属图枚。
+        GLOBE = "globe";
 
         // ── 输入卡(ai_input.rs) ──
         ARROW_UP = "arrow-up";

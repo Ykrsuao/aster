@@ -4,7 +4,9 @@ use gpui::*;
 
 use crate::chrome::BAR_SIZE;
 use crate::edge_gesture::Edge;
-use crate::reveal::{self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState};
+use crate::reveal::{
+    self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
+};
 
 /// 垫片让位的方向:决定动画改的是宽还是高。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,7 +71,8 @@ impl RevealHost for EdgeSpacer {
             SpacerAxis::Width => RevealDimension::Width,
             SpacerAxis::Height => RevealDimension::Height,
         };
-        RevealSpec::new(self.key, BAR_SIZE, dimension)
+        // 让位块只有 31px,走快那一档。
+        RevealSpec::new(self.key, BAR_SIZE, dimension, Timing::Spacer)
     }
 }
 
