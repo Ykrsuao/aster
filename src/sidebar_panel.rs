@@ -171,6 +171,14 @@ impl RevealHost for SidebarPanel {
             Timing::Panel,
         )
     }
+
+    /// 展开。**按钮开合与拖拽共用这一条**——两条入口都要收束模式滑块的起点,
+    /// 分两份写迟早只改一处。`close` 用默认实现(`set_target(Closed)`)。
+    fn open(&mut self, cx: &mut Context<Self>) {
+        if self.set_target(TargetState::Open, cx) {
+            self.mode_switch.on_panel_expand();
+        }
+    }
 }
 
 /// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
@@ -186,14 +194,6 @@ impl ResizeHost for SidebarPanel {
     fn stop_drag(&mut self) {
         self.resize.stop();
     }
-
-    fn open(&mut self, cx: &mut Context<Self>) {
-        self.expand(cx);
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.collapse(cx);
-    }
 }
 
 impl SidebarPanel {
@@ -207,35 +207,27 @@ impl SidebarPanel {
         }
     }
 
-    /// 底栏按钮反映用户意图，所以收回指令接受后立即熄灭，不等动画卸载。
-    pub fn is_target_open(&self) -> bool {
-        reveal::target(self) == TargetState::Open
-    }
-
     /// 点击开关:开则收、收则开(从当前屏上尺寸续走,不闪跳)。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         self.resize.stop();
-        match reveal::target(self) {
-            TargetState::Open => self.collapse(cx),
-            TargetState::Closed => self.expand(cx),
+        match self.target() {
+            TargetState::Open => self.close(cx),
+            TargetState::Closed => self.open(cx),
         }
-    }
-
-    /// 展开。**按钮开合与拖拽共用这一条**——两条入口都要收束模式滑块的起点,
-    /// 分两份写迟早只改一处。
-    fn expand(&mut self, cx: &mut Context<Self>) {
-        if reveal::set_target(self, TargetState::Open, cx) {
-            self.mode_switch.on_panel_expand();
-        }
-    }
-
-    /// 收回。
-    fn collapse(&mut self, cx: &mut Context<Self>) {
-        reveal::set_target(self, TargetState::Closed, cx);
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode_switch.set_mode(mode) {
+            cx.notify();
+        }
+    }
+
+    /// 选中一项入口。与 [`Self::set_mode`] 同一个形状:转移在 `ModeSwitch` 里,「要不要
+    /// 重绘」的判据在这里。原先渲染侧的点击回调直接改 `p.mode_switch` + 自己 notify,
+    /// 于是同一条规矩(改了才重绘)在界面一侧又写了一遍——`ModeSwitch` 的字段不该从
+    /// 界面一侧拆开写。
+    fn select_entry(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
+        if self.mode_switch.select_entry(Some(entry)) {
             cx.notify();
         }
     }
@@ -451,31 +443,25 @@ fn panel_entry_row(
             e2.update(cx, |p, cx| p.play_row_motion(entry, cx));
         }
     });
-    row.on_click(move |_, _, cx| {
-        e.update(cx, |p, cx| {
-            if p.mode_switch.select_entry(Some(entry)) {
-                cx.notify();
-            }
-        })
-    })
-    // 图标 13px 与左柱同规格;下移 1px 光学补正——与输入卡项目托盘同款:
-    // 图标盒/文字行盒各自几何居中后中文字形偏上,压 1px 才与文字视觉同线
-    .child(div().relative().top(px(1.)).flex_none().child(row_icon(
-        entry.key(),
-        icon,
-        v.row_motion[entry.idx()],
-    )))
-    .child(
-        div()
-            .text_size(px(13.))
-            .line_height(px(19.))
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .child(entry.label(v.mode.current)),
-    )
+    row.on_click(move |_, _, cx| e.update(cx, |p, cx| p.select_entry(entry, cx)))
+        // 图标 13px 与左柱同规格;下移 1px 光学补正——与输入卡项目托盘同款:
+        // 图标盒/文字行盒各自几何居中后中文字形偏上,压 1px 才与文字视觉同线
+        .child(div().relative().top(px(1.)).flex_none().child(row_icon(
+            entry.key(),
+            icon,
+            v.row_motion[entry.idx()],
+        )))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(19.))
+                .font_weight(if selected {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .child(entry.label(v.mode.current)),
+        )
 }
 
 /// 列表区的一个分组:小号实字标题 + 可读的次级空态。

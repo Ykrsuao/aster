@@ -35,6 +35,14 @@ pub const LOGO: &str = "titlebar-logo.png";
 /// 内嵌的思源黑体可变字体:`main.rs` 启动时注册,缺文件启动即 panic。
 pub const FONT_NOTO_SANS_SC: &str = "fonts/NotoSansSC-VF.ttf";
 
+/// 字体族名,填进 gpui-component 的全局主题(`main.rs`)。
+///
+/// **必须等于 [`FONT_NOTO_SANS_SC`] 那个文件内部声明的 family**:写错的话字体注册成功、
+/// 而文本渲染静默回退到系统字体——正是内嵌字体要消灭的「Segoe UI + 雅黑混排」。这对关系
+/// 由 [`tests::the_font_family_is_the_one_inside_the_embedded_file`] 直接查字体文件守住,
+/// 换字体时不改这里就会红。
+pub const FONT_FAMILY: &str = "Noto Sans SC";
+
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
 /// 路径原先是散在六个文件里的内联字面量,两个后果:
@@ -154,7 +162,28 @@ pub mod icons {
 
 #[cfg(test)]
 mod tests {
-    use super::{icons, Embedded, FONT_NOTO_SANS_SC, LOGO};
+    use super::{icons, Embedded, FONT_FAMILY, FONT_NOTO_SANS_SC, LOGO};
+
+    /// **字体族名必须与内嵌字体文件里的 family 一致。**
+    ///
+    /// 写错的话字体照样注册成功,而渲染静默回退到系统字体——屏上还是能看,只是换回了
+    /// 内嵌字体要消灭的那套混排,没有任何测试与警告会响。所以直接读文件里的 name 表:
+    /// Windows 平台的字体名按约定存 UTF-16BE,这里就按 UTF-16BE 去找。
+    #[test]
+    fn the_font_family_is_the_one_inside_the_embedded_file() {
+        let font = Embedded::get(FONT_NOTO_SANS_SC).expect("内嵌字体读不到");
+        let needle: Vec<u8> = FONT_FAMILY
+            .encode_utf16()
+            .flat_map(|unit| unit.to_be_bytes())
+            .collect();
+        assert!(
+            font.data
+                .windows(needle.len())
+                .any(|window| window == needle),
+            "字体族名 `{FONT_FAMILY}` 在 {FONT_NOTO_SANS_SC} 的 name 表里找不到:\
+             换字体或改名时忘了同步这个常量,文本会静默回退到系统字体"
+        );
+    }
 
     /// 打包了但当前没人渲染的图标。
     ///

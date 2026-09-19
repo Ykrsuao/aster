@@ -44,9 +44,10 @@ fn main() {
         global.muted_foreground = rgb(theme::TEXT_PLACEHOLDER).into();
         // 输入光标 gray-600(取值理由见 theme::CARET)
         global.caret = rgb(theme::CARET).into();
-        // 整窗字体 Noto Sans SC(思源黑体,系统已装):中英文同族一致,
-        // 替代 .SystemUIFont(Windows 下 Segoe UI + 雅黑混排的"出厂感"来源)
-        global.font_family = "Noto Sans SC".into();
+        // 整窗字体(内嵌思源黑体):中英文同族一致,替代 .SystemUIFont
+        // (Windows 下 Segoe UI + 雅黑混排的「出厂感」来源)。族名是 `assets::FONT_FAMILY`
+        // 而不是裸字面量——它必须等于上面那个字体文件里的 family,有测试直接查文件守。
+        global.font_family = assets::FONT_FAMILY.into();
 
         let window_options = WindowOptions {
             titlebar: Some(TitleBar::title_bar_options()),

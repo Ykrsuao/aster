@@ -81,8 +81,14 @@ impl ResizeDrag {
         self.width
     }
 
-    /// 窗口缩小时收窄到新上限,不把布局变化当成用户的越界拖拽。
-    pub fn set_max_width(&mut self, max_width: f32) {
+    /// 窗口缩小时收窄到新上限,**并且不把布局变化当成用户的越界拖拽继续算**:这次真的
+    /// 夹到了宽度就结束本轮拖拽。
+    ///
+    /// 与 [`Self::set_max_width_preserving_drag`] 的区别只有这一点,两句话的差别却是
+    /// 「杀掉一轮进行中的拖拽」与「让布局变化劫持拖拽」两个 bug。名字把差别写在明面上:
+    /// 一个**保住**拖拽,一个**结束**它——原先叫 `set_max_width`,与另一句只差后缀,
+    /// 选错时没有任何东西会响。
+    pub fn set_max_width_stopping_a_clamped_drag(&mut self, max_width: f32) {
         let clamped = self.width > max_width;
         self.set_max_width_preserving_drag(max_width);
         if clamped {
@@ -544,7 +550,7 @@ mod tests {
     fn lowering_the_limit_clamps_width_and_invalidates_the_old_anchor() {
         let mut drag = ResizeDrag::with_bounds(600., ResizeEdge::Left, 300.0..=900.0);
         assert_eq!(drag.move_to(1000.), ResizeAction::None);
-        drag.set_max_width(480.);
+        drag.set_max_width_stopping_a_clamped_drag(480.);
         assert_eq!(drag.move_to(900.), ResizeAction::None);
         assert_eq!(drag.projected_width(900.), None);
         drag.reset_for_reopen(900.);
@@ -573,11 +579,11 @@ mod tests {
     fn a_limit_change_that_still_fits_preserves_the_active_drag() {
         let mut drag = ResizeDrag::with_bounds(400., ResizeEdge::Left, 300.0..=600.0);
         assert_eq!(drag.move_to(1000.), ResizeAction::None);
-        drag.set_max_width(900.);
+        drag.set_max_width_stopping_a_clamped_drag(900.);
         assert_eq!(drag.width(), 400.);
         assert_eq!(drag.move_to(800.), ResizeAction::Resize);
         assert_eq!(drag.width(), 600.);
-        drag.set_max_width(720.);
+        drag.set_max_width_stopping_a_clamped_drag(720.);
         assert_eq!(drag.move_to(750.), ResizeAction::Resize);
         assert_eq!(drag.width(), 650.);
     }

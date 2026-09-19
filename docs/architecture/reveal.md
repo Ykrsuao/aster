@@ -5,12 +5,17 @@
 
 ## Reveal 状态模块
 
-`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **3 个 adapter / 5 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel` + `RightPanel`)。外部 seam 只有 `set_target(host, target, cx)` / `target(host)` / `is_occupied(host, now)` / `retarget_extent(host, cx)` / `render(host, now, element)` **五项**；`RevealHost` adapter 只提供控制器存放处和 `RevealSpec { key, extent, dimension, timing }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
+`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **3 个 adapter / 5 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel` + `RightPanel`)。seam 是 `RevealHost` 上的**方法**,八项全部有默认实现——`set_target` / `target` / `is_target_open` / `is_occupied` / `current_size` / `retarget_extent` / `open` / `close`;此外的渲染交接仍是自由函数 `render(host, now, element)`。要实现的只有三样:**控制器存放处**(`reveal_controller` / `reveal_controller_mut`)与 `RevealSpec { key, extent, dimension, timing }`。调用方不再接触阶段、`epoch`、动画参数、票据或 `&mut RevealState`。
+
+**八项操作收成默认方法**(2026-09-18),而不是散在模块里的自由函数 + 每个 host 自己再抄一遍:原先「打开这块区域」在三个 adapter 上各有一个名字(`EdgeSpacer::{expand, collapse}`、`SidebarPanel` 一份私有的 `expand`/`collapse`、`RightPanel` 借 `drag_session` 的 `open`/`close`),而 `is_target_open` 那句 `target() == Open` 在三处**逐字相同**。现在三个 host 对同一件事用同一个词,只有需要额外记账的 host 才覆盖(`SidebarPanel` 覆盖 `open`:开合要顺带收束模式滑块起点)。连带效果:`EdgeSpacer` 那四个一行转发整段消失,`drag_session::ResizeHost` 瘦成「载荷类型 + `drag_to` + `stop_drag`」,`lifecycle_tests` 与生产穿过的是同一批方法。
 
 - **端点重定与目标态转移是两件事**(2026-09-18):`set_target` 改的是显隐意图,`retarget_extent` **只换宽度端点**、目标态与占用态都不动,用于「面板进出全屏」——那时面板一直在屏上,变的只是宽度。少了它动画的 `delta` 早已是 1,新宽度一帧到位,真机上就是「全屏是硬跳」。**拖拽调宽不许调它**:跟手的宽度必须逐像素贴着鼠标,不能有缓动。
 - **转场时长按「位移量级」分两档**(`Timing`,挂在 `RevealSpec::timing` 上,2026-09-18):让位块是 31px 级(`Timing::Spacer` = 150ms `ease_out_quint`),**两个面板**是几百像素级(`Timing::Panel` = **400ms `ease_in_out`**,缓入缓出)。**开合与端点重定读同一个值**,所以同一块区域不会有两种手感。分档的由来:面板此前与让位块共用 150ms + quint,按 25fps 只有三四帧、而 quint 把七成距离压在前两帧,**动画其实一直在跑,只是快到人眼读不出来**——先在全屏进出上被反馈(「都是一下就全屏一下就退出」),后在左侧面板开合上被反馈(「左面板也需要动画」);中间还试过 300ms + 三次减速,仍被反馈「还是有点快」。两条真机证据:150ms 时第一次采样就已到位;改档后能量到 7 个中间宽度。两档缓动都直接用 gpui 自己的函数(都是普通 `fn`,渲染管线与采样共用),所以只有 quint 那份**手抄**式需要逐点比对(`hand_copy_matches_gpui_ease_out_quint`),`ease_in_out` 不存在漂移的可能。**释放余量也按档算**(`Timing::hide_delay()` = 本档时长 + 10ms):面板那档若沿用让位块的 160ms,收回动画播到一半面板就被移出布局,画面直接断掉;顺带,面板收回期间别的边继续被同屏排他挡住——它还在屏幕上。
 - **`size_now` 采样「现在画面多宽」必须用当前动画那一档**(`animation_timing`),否则大位移那次续走会拿小位移的进度去算;面板的让位块也从同一个读口取数(`reveal::current_size`)。
-- 端点重定的起点必须用**当前动画自己的端点**采样,不能用实时 `spec.extent`:调用它时布局标志已经翻过、`spec.extent` 已是新值,拿它采样会把新宽度当成当前画面,起点等于终点——动画静默失效。控制器为此保留 `animation_target: Option<f32>`(渲染仍读实时端点,所以这一份只服务于那次采样)。`None` = **从未跑过动画**(构造时就是展开态的 host),那种 host 的画面一直等于实时端点、「原宽度」不可知,重定因此被拒;收起途中与已释放同样拒绝——否则会把正在收窄的画面重新撑开。
+- **端点重定的起点由调用点现采,顺序也由本模块管**(2026-09-18 改过一次,因为老写法是个真机 bug):`retarget_extent(host, change, cx)` 里 ① 先采「现在画面多宽」(实时 `spec.extent`)→ ② 执行 `change`(翻全屏标志,此后 `spec.extent` 才是新值)→ ③ 从 ① 走到新端点。
+  - **老写法**:控制器存了一份「动画自己的端点」(`animation_target`)当采样替身。它躲过了「翻完标志再采样等于起点=终点」那个坑,却栽在**拖拽上**:拖拽调宽是**绕过动画**直接改 `resize.width()` 的,动画端点还停在开合时的旧值——于是从旧宽度起跳,**面板先缩回去再铺开**。真机症状是「进全屏时面板先往右走了一下」(用户报的),而它**只在拖过之后**出现,只看结束态的测试抓不住。这条记述当初还把这个错设计论证成了「必须如此」,现在反过来:**起点只有实时端点是对的,替身一定陈旧**。
+  - 连带:_`animation_target` 字段与「从未跑过动画就拒绝重定」一起删除_——实时端点始终可知,那个拒绝条件不再有意义(开机就展开的 host 现在也能重定)。收起途中与已释放仍然拒绝,否则会把正在收窄的画面重新撑开。
+  - 回归:`app/tests.rs::entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first`(先拖到上限再点全屏,量卡片那一帧不许被推右)、`reveal.rs::retargeting_starts_from_the_size_it_was_given`(起点原样采用传进来的值)、`lifecycle_tests.rs` 里那条同时断言「采样发生在翻转之前」。
 
 - **目标态与占用态是两个领域概念**(2026-08-30):目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开开始立即取得,收回完整结束并退出布局后才释放。收回动画播完前因此是 `Closed + Occupied`(让位块那一档是 160ms,面板那一档是 410ms),不是一个含混的「不再 open」。**说这两件事时就用这两个词**,不要漂到「打开状态」/「当前状态」/「已展开」——那几个说法恰好把两个概念混成一个,而它们分开正是本模块存在的理由。
 - `SidebarPanel` 的底栏按钮读**目标态**,所以点击收回后立即熄灭；`RivusApp::handle_mouse_move` 同时读取目标态与占用态:同边按目标态决定能否反向,其它边按占用态做排他。**两个读口按名字分开**(`target` / `is_occupied`),不再是一个 `status()` 返回的两字段快照——占用要时钟、目标不要,而没有一个调用方同时读两半;合成一个壳就得让读目标态的地方也捧一个 `now` 进来。

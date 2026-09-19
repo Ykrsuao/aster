@@ -3,6 +3,8 @@ use gpui_component::{h_flex, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
+// `as _`:只为把 `RevealHost` 的默认方法(目标态那几个读口)带进作用域。
+use crate::reveal::RevealHost as _;
 use crate::right_panel::RightPanel;
 use crate::sidebar_panel::SidebarPanel;
 use crate::theme;

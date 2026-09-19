@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use gpui::*;
 
 use crate::chrome::BAR_SIZE;
@@ -8,22 +6,15 @@ use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
 
-/// 垫片让位的方向:决定动画改的是宽还是高。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SpacerAxis {
-    /// 左缘垫片:改宽,把纸的左缘往右推。
-    Width,
-    /// 上/下缘垫片:改高,把纸的上/下缘推开。
-    Height,
-}
-
-impl SpacerAxis {
-    /// 本边的垫片改哪一维。由 [`Edge`] 派生,构造点没有传错的机会。
-    fn of(edge: Edge) -> Self {
-        match edge {
-            Edge::Left => Self::Width,
-            Edge::Top | Edge::Bottom => Self::Height,
-        }
+/// 本边垫片推哪一维。由 [`Edge`] 派生,构造点没有传错的机会。
+///
+/// 原先这里是一个与 [`RevealDimension`] **同构**的两变体枚举 `SpacerAxis`,再在
+/// `reveal_spec` 里转换一次——两个类型同形、转换无损,等于同一个决定写了两遍。
+/// 直接用 `reveal` 那一维,「这条边推宽还是推高」在本模块里只剩这一处。
+fn dimension_of(edge: Edge) -> RevealDimension {
+    match edge {
+        Edge::Left => RevealDimension::Width,
+        Edge::Top | Edge::Bottom => RevealDimension::Height,
     }
 }
 
@@ -52,7 +43,8 @@ fn anim_key(edge: Edge) -> &'static str {
 /// 有内容,只是同样复用 `reveal` 模块的显隐生命周期。
 pub struct EdgeSpacer {
     reveal: RevealController,
-    axis: SpacerAxis,
+    /// 本边推的是哪一维(左缘推宽、上下缘推高),由 [`dimension_of`] 按边给出。
+    dimension: RevealDimension,
     /// 动画 id 前缀,由 [`anim_key`] 按边给出(三条边互不相同)。
     key: &'static str,
 }
@@ -67,47 +59,23 @@ impl RevealHost for EdgeSpacer {
     }
 
     fn reveal_spec(&self) -> RevealSpec {
-        let dimension = match self.axis {
-            SpacerAxis::Width => RevealDimension::Width,
-            SpacerAxis::Height => RevealDimension::Height,
-        };
         // 让位块只有 31px,走快那一档。
-        RevealSpec::new(self.key, BAR_SIZE, dimension, Timing::Spacer)
+        RevealSpec::new(self.key, BAR_SIZE, self.dimension, Timing::Spacer)
     }
 }
 
 impl EdgeSpacer {
     /// 初始一律隐藏(纸铺满,三条边都收着)。
     ///
-    /// **只收一个 `Edge`**:轴与动画 key 都是它的函数,由本模块派生。以前是
+    /// **只收一个 `Edge`**:推哪一维与动画 key 都是它的函数,由本模块派生。以前是
     /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
     /// 而 `RivusApp::new` 里三行中有两行类型完全相同、调换编译照过。
     pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
         Self {
             reveal: RevealController::new(TargetState::Closed, cx),
-            axis: SpacerAxis::of(edge),
+            dimension: dimension_of(edge),
             key: anim_key(edge),
         }
-    }
-
-    /// 收回动画仍在布局里时继续算占用，供边缘手势执行同屏排他。
-    ///
-    /// **要 `now`**:占用到期即算释放,不押在定时器上(见 `reveal::status`)。
-    pub fn is_occupied(&self, now: Instant) -> bool {
-        reveal::is_occupied(self, now)
-    }
-
-    /// 手势用目标态判断同一条边是否可在收回途中反向展开。
-    pub fn is_target_open(&self) -> bool {
-        reveal::target(self) == TargetState::Open
-    }
-
-    pub fn expand(&mut self, cx: &mut Context<Self>) {
-        reveal::set_target(self, TargetState::Open, cx);
-    }
-
-    pub fn collapse(&mut self, cx: &mut Context<Self>) {
-        reveal::set_target(self, TargetState::Closed, cx);
     }
 }
 
@@ -116,9 +84,9 @@ impl Render for EdgeSpacer {
         let now = cx.background_executor().now();
         reveal::render(self, now, |host| {
             // 让位那一维之外的另一维撑满,交给 flex 容器定位。
-            match host.axis {
-                SpacerAxis::Width => div().h_full(),
-                SpacerAxis::Height => div().w_full(),
+            match host.dimension {
+                RevealDimension::Width => div().h_full(),
+                RevealDimension::Height => div().w_full(),
             }
             .flex_none()
         })
@@ -129,16 +97,17 @@ impl Render for EdgeSpacer {
 mod tests {
     // 只导要测的项:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的
     // 巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
-    use super::{anim_key, SpacerAxis};
+    use super::{anim_key, dimension_of};
     use crate::edge_gesture::Edge;
+    use crate::reveal::RevealDimension;
 
     /// 左缘推宽、上下缘推高。这是「纸伸缩、栏不动」在每条边上的具体落法,
-    /// 传错轴的结果是那条边的纸往错误方向缩。以前这是构造点手传的参数。
+    /// 传错维的结果是那条边的纸往错误方向缩。以前这是构造点手传的参数。
     #[test]
-    fn each_edge_pushes_along_the_right_axis() {
-        assert_eq!(SpacerAxis::of(Edge::Left), SpacerAxis::Width);
-        assert_eq!(SpacerAxis::of(Edge::Top), SpacerAxis::Height);
-        assert_eq!(SpacerAxis::of(Edge::Bottom), SpacerAxis::Height);
+    fn each_edge_pushes_along_the_right_dimension() {
+        assert_eq!(dimension_of(Edge::Left), RevealDimension::Width);
+        assert_eq!(dimension_of(Edge::Top), RevealDimension::Height);
+        assert_eq!(dimension_of(Edge::Bottom), RevealDimension::Height);
     }
 
     /// 三条边的动画 id 前缀必须互不相同,否则 gpui 按 id 存的动画进度串台

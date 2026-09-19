@@ -35,7 +35,7 @@ impl PanelLayout {
         if self.fullscreen || self.reopen_at_minimum {
             self.resize.set_max_width_preserving_drag(max_width);
         } else {
-            self.resize.set_max_width(max_width);
+            self.resize.set_max_width_stopping_a_clamped_drag(max_width);
         }
         true
     }
@@ -137,7 +137,12 @@ impl PanelLayout {
     }
 }
 
-fn normal_max_width(content_width: f32) -> f32 {
+/// 普通模式的宽度上限:主内容宽度的 `MAX_CONTENT_FRACTION`,向下取整并夹在两个常量之间。
+///
+/// **`pub(crate)` 是刻意的**:集成测试要量「拖到多宽就钉死」,原先够不着这条规则,只好把
+/// 算式在 `app/tests.rs` 里抄了四遍(`(w*0.6).floor().clamp(360,900)`)——那条式子漂了的话
+/// 报错指向算术而指不出决定。测试穿过的 seam 与生产走的是同一个。
+pub(crate) fn normal_max_width(content_width: f32) -> f32 {
     (content_width * MAX_CONTENT_FRACTION)
         .floor()
         .clamp(MIN_WIDTH, MAX_WIDTH)

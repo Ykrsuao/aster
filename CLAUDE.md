@@ -24,8 +24,10 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
 - **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
+- **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找 `#E4E7EC` 竖线的 x → 反推右面板宽度(1600−x),再与 `right_panel::layout::normal_max_width` 对一遍。
+- **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\rivus.exe`),不是命令写错:先关掉 rivus 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests.rs`、`reveal/lifecycle_tests.rs`、`project/workflow_tests.rs` 三处。
-- 当前 224 个测试(222 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的轴与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与路径常量命名(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 232 个测试(230 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与字体族↔内嵌字体(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -56,7 +58,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 |---|---|---|
 | 三层纸面与悬浮层级 | [`docs/architecture/layers.md`](docs/architecture/layers.md) | chrome 整底永远不动、纸伸缩把垫片推开;右面板是绝对定位覆盖层,行内空间由让位块按「现在画面多宽」预留 |
 | 图层1 三条栏与边缘手势 | [`docs/architecture/chrome-and-gesture.md`](docs/architecture/chrome-and-gesture.md) | `chrome.rs` 是栏宽/图标/提示/阴影的唯一来源;三条边的展开阈值、同事件仲裁与同屏排他全在 `EdgeGesture::on_move` |
-| 显隐生命周期 | [`docs/architecture/reveal.md`](docs/architecture/reveal.md) | 目标态与占用态是两个概念;5 个实例共用一套五项 seam;开合与端点重定是两个转场,时长按位移量级分两档 |
+| 显隐生命周期 | [`docs/architecture/reveal.md`](docs/architecture/reveal.md) | 目标态与占用态是两个概念;5 个实例共用一套 seam(八项操作是 `RevealHost` 的默认方法);开合与端点重定是两个转场,时长按位移量级分两档 |
 | 两侧面板与拖拽 | [`docs/architecture/panels.md`](docs/architecture/panels.md) | 会话面板与右面板各自的尺寸策略,以及一轮拖拽的三段接线(`drag_session.rs`) |
 | 入口行与页面路由 | [`docs/architecture/entry-and-pages.md`](docs/architecture/entry-and-pages.md) | `PanelEntry` / `Page` 自带外观与谓词、渲染侧只遍历;图标动效状态在 `row_icon.rs` |
 | 状态组件、主题与资源 | [`docs/architecture/state-and-assets.md`](docs/architecture/state-and-assets.md) | 哪七个 `Entity` 有状态、`Project`/`folder_picker` 的缝在哪、配色令牌与图标常量怎么守 |

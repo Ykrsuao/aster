@@ -7,6 +7,8 @@ use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
+// `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
+use crate::reveal::RevealHost as _;
 use crate::right_panel::{RightPanel, DRAW_PRIORITY as RIGHT_PANEL_PRIORITY};
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
@@ -105,8 +107,8 @@ impl RivusApp {
             // 原先是两个独立的 if(expand / collapse 各一个 EdgeSet),同一条边同时
             // 进两个集合类型上合法,真发生就是一帧里连着两次开合。
             match decision.get(edge) {
-                EdgeAction::Expand => spacer.update(cx, |spacer, cx| spacer.expand(cx)),
-                EdgeAction::Collapse => spacer.update(cx, |spacer, cx| spacer.collapse(cx)),
+                EdgeAction::Expand => spacer.update(cx, |spacer, cx| spacer.open(cx)),
+                EdgeAction::Collapse => spacer.update(cx, |spacer, cx| spacer.close(cx)),
                 EdgeAction::Leave => {}
             }
         }
@@ -200,7 +202,7 @@ impl Render for RivusApp {
                             .top_0()
                             .bottom_0()
                             .w(px(BAR_SIZE))
-                            .child(sidebar_rail(&self.router, page)),
+                            .child(sidebar_rail(&self.router, cx)),
                     )
                     // 底条:下缘 31px(左右两组图标)
                     .child(

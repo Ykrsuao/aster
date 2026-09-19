@@ -84,8 +84,12 @@ pub(crate) const DIVIDER_W: f32 = 1.;
 
 /// 一次拖拽会话的宿主:规则给出动作,会话把它落到显隐生命周期上。
 ///
-/// `Sized` 是明写的:`Context<Self>` 需要它(会话要借 `cx` 要求重绘、改目标态)。
-pub(crate) trait ResizeHost: RevealHost + Sized {
+/// 只有两件事与拖拽有关——**开合的动词 (`open` / `close`) 不在这里**:它们是
+/// [`RevealHost`] 那五个操作的一部分,两侧面板共用同一套默认实现(会话面板覆盖 `open`
+/// 以收束模式滑块起点),所以本 trait 不再各写一份。
+///
+/// `Sized` 从 [`RevealHost`] 继承而来。
+pub(crate) trait ResizeHost: RevealHost {
     /// 本宿主的拖拽载荷类型,见模块头注释「载荷类型为什么要两个」。
     type Drag: Render + Default + 'static;
 
@@ -95,13 +99,6 @@ pub(crate) trait ResizeHost: RevealHost + Sized {
 
     /// 结束本轮拖拽:保留最后宽度,余下的移动一概忽略(下一轮开始才重新记锚)。
     fn stop_drag(&mut self);
-
-    /// 拖拽把它拉回展开态。**与按钮开合共用同一个实现**:会话面板靠它收束模式滑块,
-    /// 而滑块的开合起点按「用户拖出的宽度」走,两条入口都要算,不能各写一份。
-    fn open(&mut self, cx: &mut Context<Self>);
-
-    /// 拖拽把它拖到收起。
-    fn close(&mut self, cx: &mut Context<Self>);
 }
 
 /// 会话面板(拖右缘)的拖拽载荷。**零大小、只在类型层面存在**——它的全部作用就是给

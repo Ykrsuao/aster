@@ -336,6 +336,16 @@ pub fn panel_toggle(
     .on_click(move |_, window, cx| on_click(window, cx))
 }
 
+/// 图层2 卡底那一行的**悬停终点**。
+///
+/// 与 [`icon_shell`] 里 Idle 档的 hovered 是同一个值——卡底有三个着色点(附件图标走
+/// [`card_icon`],模型选择器与卡底托盘自己设悬停色),各写一份 `theme::ICON_STRONG` 就是
+/// 同一个决定三处编码:改悬停终点时会漏掉两处,而 `hovering_never_lightens_an_icon`
+/// 只走枚举、看不见那三份拷贝。悬停**终点不随表面变**,所以这里只出一个值、不给选择。
+pub(crate) fn card_hover_ink() -> u32 {
+    IconEmphasis::Idle.hovered()
+}
+
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
 /// 对外保持不透明元素。
 ///
@@ -366,8 +376,8 @@ mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
     use super::{
-        elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W, ICON_GAP,
-        ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
+        card_hover_ink, elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE,
+        DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
     };
 
     #[test]
@@ -448,6 +458,24 @@ mod tests {
                     g(emphasis.hovered()),
                 );
             }
+        }
+    }
+
+    /// **卡底那一行的悬停终点必须比两档静置色都深。**
+    ///
+    /// 卡底有三个着色点走 [`card_hover_ink`](附件图标、模型选择器、卡底托盘)。它们是
+    /// 手写悬停色的那三处,`hovering_never_lightens_an_icon` 走枚举、看不见它们——这条
+    /// 盯的就是那个值本身:它一浅,卡底悬停就变成「悬停变浅」。
+    #[test]
+    fn the_card_row_hover_ink_deepens_past_both_idle_greys() {
+        let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
+        for surface in [IconSurface::Bar, IconSurface::Card] {
+            assert!(
+                g(card_hover_ink()) < g(surface.idle()),
+                "卡底悬停终点没有比静置更深:静置 G={} → 悬停 G={}",
+                g(surface.idle()),
+                g(card_hover_ink()),
+            );
         }
     }
 
