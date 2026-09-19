@@ -1,4 +1,5 @@
-mod layout;
+// `pub(crate)`:集成测试要问 `normal_max_width`(见它的文档),不再自己抄算式。
+pub(crate) mod layout;
 
 use std::time::Instant;
 
@@ -35,17 +36,18 @@ const NORMAL_ENTRY_COLUMN_W: f32 = layout::MAX_WIDTH - ENTRY_INSET * 2.;
 /// 因此它是一档**独立于面板宽度**的舒适宽度,不参与 `NORMAL_ENTRY_COLUMN_W` 的派生。
 const FULLSCREEN_ENTRY_COLUMN_W: f32 = 480.;
 
-/// 入口列的宽度上限:**两种模式各一档**,不合成一个数。
+/// 入口列的宽度:**按「全屏进度」在两档之间插值**,不是按模式一步切换。
 ///
-/// 普通模式跟着面板走(上限永不生效),全屏是固定的一块。合成一个上限必然牺牲一头:
-/// 按普通模式那档 => 全屏铺满一大片;按全屏那档 => 普通模式拉宽时列不肯变宽。
-/// 取哪个由调用方按模式传,判据只有 `is_fullscreen()` 一处。
-fn entry_column_cap(fullscreen: bool) -> f32 {
-    if fullscreen {
-        FULLSCREEN_ENTRY_COLUMN_W
-    } else {
-        NORMAL_ENTRY_COLUMN_W
-    }
+/// 两个端点各有用意(普通模式跟着面板走,全屏是固定的一块),但**换档必须是连续的**:
+/// 列是**居中**的,若在翻标志那一帧直接从面板内宽突缩到 480,列宽少了的那部分会**从左右
+/// 两侧等量内收**——左缘因此一下**往右跳**(被裁掉的正是图标),随后面板长大再把它滑回
+/// 左边。屏上读出来就是「图标先向右闪一下、然后再向左」(2026-09-18 用户报的)。
+///
+/// 按进度插值之后,`p` 与面板宽度同步推进:列的**左缘全程只往左走**,那一跳没有了。
+/// 两端相等时(窗口极窄,两档本来就一样)按 0 处理。
+fn entry_column_width(inner: f32, fullscreen_progress: f32) -> f32 {
+    let normal = inner.min(NORMAL_ENTRY_COLUMN_W);
+    normal + (FULLSCREEN_ENTRY_COLUMN_W - normal) * fullscreen_progress.clamp(0., 1.)
 }
 // 与输入卡同为 1,在主内容内后注册、后绘制;低于 tooltip 的 2。
 // 嵌套 deferred 晚注册,若也用 2 就会反过来盖住 Root 的提示。
@@ -70,16 +72,25 @@ impl RightPanel {
         }
     }
 
-    pub fn is_target_open(&self) -> bool {
-        reveal::target(self) == TargetState::Open
-    }
-
     /// 主内容那一行要给面板**让位**的宽度:面板此刻真的占着行的那部分。
     ///
-    /// 取**现在画面多宽**(`reveal::current_size`,与渲染同一帧的采样),不是目标宽度——
+    /// 取**现在画面多宽**(`RevealHost::current_size`,与渲染同一帧的采样),不是目标宽度——
     /// 规则与理由在 [`PanelLayout::reserved_width`]。
     pub(crate) fn reserved_width(&self, now: Instant) -> f32 {
-        self.layout.reserved_width(reveal::current_size(self, now))
+        self.layout.reserved_width(self.current_size(now))
+    }
+
+    /// 面板此刻处在「普通宽度 ↔ 满屏」的哪一段:0 = 普通宽度,1 = 满屏。
+    ///
+    /// **用画面上的宽度算,不用布局标志**:端点重定期间标志早就翻过了,只有宽度在动——
+    /// 按标志算就会在翻标志那一帧把入口列直接换档(见 [`entry_column_width`])。
+    fn fullscreen_progress(&self, now: Instant) -> f32 {
+        let normal = self.layout.width_in(false);
+        let span = self.layout.width_in(true) - normal;
+        if span.abs() < 1. {
+            return 0.;
+        }
+        ((self.current_size(now) - normal) / span).clamp(0., 1.)
     }
 
     pub fn holds_top_edge_at(&self, position: Point<Pixels>) -> bool {
@@ -93,7 +104,7 @@ impl RightPanel {
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.fullscreen_button_bounds = None;
-        let target = match reveal::target(self) {
+        let target = match self.target() {
             TargetState::Open => {
                 self.layout.close();
                 if self.focus_handle.contains_focused(window, cx) {
@@ -109,7 +120,7 @@ impl RightPanel {
                 TargetState::Open
             }
         };
-        reveal::set_target(self, target, cx);
+        self.set_target(target, cx);
     }
 
     pub fn set_content_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -124,11 +135,10 @@ impl RightPanel {
         }
         if self.layout.is_fullscreen() {
             self.exit_fullscreen(cx);
-        } else if self.layout.enter_fullscreen() {
+        } else if self.retarget_extent(|panel| panel.layout.enter_fullscreen(), cx) {
+            // 进与出**都要动画**,理由与 `exit_fullscreen` 里那处相同。翻标志与「现在多宽」的
+            // 采样都归 `retarget_extent` 管(顺序写错会让面板先缩回去再铺开)。
             self.focus_handle.focus(window, cx);
-            // 进与出**都要动画**,理由与 `exit_fullscreen` 里那处相同。目标宽度取自
-            // `width_in`(只与要进的那个模式有关),所以它读在翻标志前后都一样。
-            reveal::retarget_extent(self, self.layout.width_in(true), cx);
             cx.notify();
         }
     }
@@ -141,12 +151,16 @@ impl RightPanel {
     /// 入口,Escape 退出仍是硬跳——由 `exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`
     /// 里那句「退出要从满屏宽度开始收」抓出来)。拖拽调宽刻意不走这里:跟手不能有缓动。
     fn exit_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.is_target_open() && self.layout.exit_fullscreen() {
-            reveal::retarget_extent(self, self.layout.width_in(false), cx);
-            cx.notify();
-            return true;
+        if !self.is_target_open() {
+            return false;
         }
-        false
+        let was_fullscreen = self.layout.is_fullscreen();
+        self.retarget_extent(|panel| panel.layout.exit_fullscreen(), cx);
+        let exited = was_fullscreen && !self.layout.is_fullscreen();
+        if exited {
+            cx.notify();
+        }
+        exited
     }
 }
 
@@ -171,7 +185,8 @@ impl RevealHost for RightPanel {
 }
 
 /// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
-/// 「动作怎么落到本面板的状态上」。
+/// 「动作怎么落到本面板的状态上」。`open` / `close` 不必写——[`RevealHost`] 的默认实现
+/// 就是 `set_target`,本面板没有别的账要记。
 impl ResizeHost for RightPanel {
     /// 右面板拖的是左缘。
     type Drag = drag_session::RightPanelResizeDrag;
@@ -184,14 +199,6 @@ impl ResizeHost for RightPanel {
 
     fn stop_drag(&mut self) {
         self.layout.end_resize();
-    }
-
-    fn open(&mut self, cx: &mut Context<Self>) {
-        reveal::set_target(self, TargetState::Open, cx);
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        reveal::set_target(self, TargetState::Closed, cx);
     }
 }
 
@@ -242,8 +249,9 @@ impl Render for RightPanel {
                         .child(panel_controls(&entity, fullscreen))
                         .child(
                             // 控制条以下的剩余空间里**十字居中**:纵向 `justify_center`,
-                            // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按模式取
-                            // (见 `entry_column_cap`):普通模式跟着面板一起变宽,全屏收成固定的一块。
+                            // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按**全屏进度**
+                            // 在两档之间插值(见 `entry_column_width`)——按模式一步切换的话,
+                            // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
                             // `px(ENTRY_INSET)` 是**最小留白**:主内容被窗口压到比列还窄时,
                             // 兜住两侧不至于贴边。
                             v_flex()
@@ -252,7 +260,10 @@ impl Render for RightPanel {
                                 .justify_center()
                                 .items_center()
                                 .px(px(ENTRY_INSET))
-                                .child(quick_entries(entry_column_cap(fullscreen))),
+                                .child(quick_entries(entry_column_width(
+                                    panel.current_size(now) - ENTRY_INSET * 2.,
+                                    panel.fullscreen_progress(now),
+                                ))),
                         ),
                 )
                 .when(!fullscreen, |surface| {
@@ -367,7 +378,7 @@ const QUICK_ENTRIES: [QuickEntry; 3] = [
 ];
 
 /// 居中的快捷入口列表:遍历 [`QUICK_ENTRIES`],三行之间留 16px。
-/// `w_full` 让列跟着面板变宽,`max_w` 收在上限里(上限按模式给,见 [`entry_column_cap`])。
+/// `w_full` 让列跟着面板变宽,`max_w` 收在调用方算出的宽度里(见 [`entry_column_width`])。
 fn quick_entries(cap: f32) -> impl IntoElement {
     let mut list = v_flex().w_full().max_w(px(cap));
     for entry in &QUICK_ENTRIES {
@@ -393,16 +404,28 @@ fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
                     .text_color(rgb(theme::TEXT_MUTED)),
             ),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(rgb(theme::PANEL_ACTION_TEXT))
-                .child(entry.label),
-        )
+        .child(quick_entry_label(entry.label))
         .child(shortcut_pill(entry.shortcut))
+}
+
+/// 快捷入口行的文字段。
+///
+/// **必须自己裁掉溢出**:右侧面板的**内容跟着开合动画的宽度一起缩**(会话面板是「按用户
+/// 拖出的固定宽渲染、由外层裁切」,右侧面板不是)。面板一窄,这一行的可用宽度就不够放
+/// 「图标 + 文字 + 快捷键胶囊」,`min_w_0` 只让这个盒子的宽度能缩到 0——**文字照旧从盒子
+/// 原点往右画**,于是压在右边的胶囊上,读起来是「图标文字和快捷键重叠」
+/// (2026-09-18 用户报的)。与卡底托盘的长路径同款处理:裁掉 + 单行 + 中段省略。
+fn quick_entry_label(text: &'static str) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .text_color(rgb(theme::PANEL_ACTION_TEXT))
+        .child(text)
 }
 
 /// 快捷键胶囊:发丝描边的圆签,11px 字钉 17px 行高(视觉准则)。
@@ -426,10 +449,26 @@ fn shortcut_pill(shortcut: &'static str) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        entry_column_cap, fullscreen_button_icon, fullscreen_button_tooltip, layout, panel_surface,
-        ENTRY_INSET, NORMAL_ENTRY_COLUMN_W, QUICK_ENTRIES,
+        entry_column_width, fullscreen_button_icon, fullscreen_button_tooltip, layout,
+        panel_surface, quick_entry_label, ENTRY_INSET, NORMAL_ENTRY_COLUMN_W, QUICK_ENTRIES,
     };
-    use gpui::{px, Styled};
+    use gpui::{px, Overflow, Styled};
+
+    /// **快捷入口的文字段必须真的裁掉溢出**(2026-09-18 用户报的:收起面板时文字压在快捷键上)。
+    ///
+    /// 钉的是「裁」这个动作本身:`min_w_0` 只让盒子能缩,文字不会自己收——去掉
+    /// `overflow_hidden` 之后,面板一窄文字就画到胶囊上面去,而**这件事没有任何别的东西会拦**
+    /// (渲染代码不强套单测,几何断言也看不见溢出绘制)。同 [`panel_surface`] 那两条样式断言。
+    #[test]
+    fn the_quick_entry_label_clips_its_own_text() {
+        let mut label = quick_entry_label("文件");
+        let style = label.style();
+        assert_eq!(
+            (style.overflow.x, style.overflow.y),
+            (Some(Overflow::Hidden), Some(Overflow::Hidden)),
+            "快捷入口的文字段没有裁掉溢出:面板收起时文字会压在快捷键胶囊上"
+        );
+    }
 
     /// 普通模式那一档上限必须**正好**是面板最大内宽。
     ///
@@ -454,10 +493,48 @@ mod tests {
     #[test]
     fn the_fullscreen_entry_column_is_narrower_than_the_normal_one() {
         assert!(
-            entry_column_cap(true) < entry_column_cap(false),
+            entry_column_width(1000., 1.) < entry_column_width(1000., 0.),
             "全屏入口列({})必须比普通模式那档({})窄",
-            entry_column_cap(true),
-            entry_column_cap(false)
+            entry_column_width(1000., 1.),
+            entry_column_width(1000., 0.)
+        );
+    }
+
+    /// **面板长大时入口列的左缘不许往右跳。**
+    ///
+    /// 这是用户那条「进全屏时图标先向右闪一下、然后再向左」的回归测试。列是**居中**的,
+    /// 所以列宽一旦突缩,少掉的部分会从左右两侧等量内收——左缘一下往右跳(被裁掉的是图标),
+    /// 面板再长大时又滑回去。按全屏进度插值之后,左缘全程只往左走。
+    ///
+    /// 若改回「按模式一步切换」(普通档 → 全屏档),这个循环在换档那一步就会红。
+    #[test]
+    fn the_entry_column_glides_instead_of_jumping_while_the_panel_grows() {
+        const WINDOW: f32 = 1600.;
+        // 用户那条路径:会话面板开着 → 右面板在普通上限 792 → 进全屏铺到 1320。
+        let (normal_panel, full_panel) = (792., 1320.);
+        let mut previous_left = f32::NAN;
+        let mut worst_step: f32 = 0.;
+        for step in 0..=20 {
+            let progress = step as f32 / 20.;
+            let panel = normal_panel + (full_panel - normal_panel) * progress;
+            let inner = panel - ENTRY_INSET * 2.;
+            let column = entry_column_width(inner, progress);
+            // 面板贴右缘,所以左缘 = 1600 - 面板宽;列在其中居中。
+            let left = (WINDOW - panel) + ENTRY_INSET + (inner - column) / 2.;
+            if !previous_left.is_nan() {
+                assert!(
+                    left <= previous_left,
+                    "入口列左缘往右跳了:进度 {progress} 处 {previous_left} → {left}\
+                     (列宽从 {} 变到 {column})",
+                    entry_column_width(normal_panel - ENTRY_INSET * 2., (step - 1) as f32 / 20.)
+                );
+                worst_step = worst_step.max(previous_left - left);
+            }
+            previous_left = left;
+        }
+        assert!(
+            worst_step < 60.,
+            "相邻两帧的位移太大({worst_step}px),看着仍像一跳"
         );
     }
 

@@ -1,4 +1,6 @@
 use super::{Edge, RivusApp};
+use crate::reveal::RevealHost as _;
+use crate::right_panel::layout::normal_max_width;
 use gpui::{
     point, px, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, Render,
     TestAppContext, VisualTestContext,
@@ -358,6 +360,92 @@ fn right_panel_toggle_preserves_main_content_bounds(cx: &mut TestAppContext) {
     assert_eq!(bounds(&mut cx, "content"), open);
 }
 
+/// **拖到最宽之后再进全屏,面板不许先缩回去**(2026-09-18 用户报的:进全屏时面板看着
+/// 「先向右走了然后再向左」)。
+///
+/// 根因:端点重定采样「现在画面多宽」时用的是**动画自己的端点**(`animation_target`),
+/// 而**拖拽是绕过动画直接改 `resize.width()` 的**——那个端点还停在开合时的 360,于是重定
+/// 从 360 起跳:面板宽度先跳回 360(左缘猛向右缩),再铺满。
+///
+/// 卡片是这条的探针:让位块取的就是 `current_size`,起点错了它会先被推右。**只看结束态是
+/// 看不出来的**——`fullscreen_never_moves_the_input_card` 从默认宽度 360 起步,那个端点恰好
+/// 是对的,所以放过去了。
+#[gpui::test]
+fn entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first(cx: &mut TestAppContext) {
+    let (_app, mut cx) = app_with_right_panel(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    settle(&mut cx);
+
+    // 拖到普通上限——这一步之后「动画端点」与真实宽度就脱钩了。
+    let content = bounds(&mut cx, "content");
+    let limit = normal_max_width(f32::from(content.size.width));
+    let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
+    drag_right_panel(&mut cx, limit - initial + 500.);
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "right-panel").size.width, px(limit));
+    let resting = bounds(&mut cx, "input-card");
+
+    click_control(&mut cx, "right-panel-fullscreen");
+    let card = bounds(&mut cx, "input-card");
+    assert!(
+        card.origin.x <= resting.origin.x + px(1.),
+        "进全屏那一帧卡片被推右了(面板先缩回去了):{} → {}",
+        resting.origin.x,
+        card.origin.x
+    );
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "right-panel"), bounds(&mut cx, "content"));
+}
+
+/// **从最宽的面板进全屏**:面板必须正好等于主内容,卡片不许把它挤开。
+///
+/// 与 `fullscreen_never_moves_the_input_card` 的区别是**起点**:那条从默认宽度 360 进全屏,
+/// 这条先把面板拖到普通上限(主内容的 60%)——那时「普通宽度」离「满屏宽度」最近,让位块与
+/// 端点重定最容易算错(2026-09-18 用户报的正是这条路径:「拉大最大宽度然后点全屏,输入卡
+/// 把面板往右挤」)。两种主内容宽度都跑:会话面板开着(1320)与收起(整窗),后者的上限被
+/// 顶到 `MAX_WIDTH` 900。
+#[gpui::test]
+fn entering_fullscreen_from_the_widest_panel_fills_the_whole_content(cx: &mut TestAppContext) {
+    for close_sidebar in [false, true] {
+        let (app, mut cx) = app_with_right_panel(cx);
+        if close_sidebar {
+            app.update(&mut cx, |app, cx| {
+                app.sidebar_panel.update(cx, |panel, cx| panel.toggle(cx));
+            });
+            settle(&mut cx);
+        }
+
+        // 拖到普通上限;拖过头也只钉在那里。
+        let content = bounds(&mut cx, "content");
+        let limit = normal_max_width(f32::from(content.size.width));
+        let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
+        drag_right_panel(&mut cx, limit - initial + 500.);
+        settle(&mut cx);
+        assert_eq!(
+            bounds(&mut cx, "right-panel").size.width,
+            px(limit),
+            "收起会话面板={close_sidebar}:先要钉在普通上限上"
+        );
+
+        // 进全屏。
+        click_control(&mut cx, "right-panel-fullscreen");
+        let content = bounds(&mut cx, "content");
+        let panel = bounds(&mut cx, "right-panel");
+        assert_eq!(
+            panel, content,
+            "收起会话面板={close_sidebar}:全屏面板必须正好等于主内容——\
+             左缘留缝就是「卡片把面板往右挤」"
+        );
+        let card = bounds(&mut cx, "input-card");
+        assert!(
+            card.origin.x >= content.origin.x
+                && card.origin.x + card.size.width <= content.origin.x + content.size.width,
+            "收起会话面板={close_sidebar}:卡片跑到主内容外了:card={card:?} content={content:?}"
+        );
+        settle(&mut cx);
+    }
+}
+
 /// **进出全屏不许动输入卡**(2026-09-18 用户报的两次:退出时卡片被挤出主内容区、
 /// 进全屏时卡片向右跳)。
 ///
@@ -521,9 +609,7 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
     let (_, mut cx) = app_with_right_panel(cx);
     let initial_width = bounds(&mut cx, "right-panel").size.width;
     let content = bounds(&mut cx, "content");
-    let normal_limit = px((f32::from(content.size.width) * 0.6)
-        .floor()
-        .clamp(360., 900.));
+    let normal_limit = px(normal_max_width(f32::from(content.size.width)));
     let start = begin_right_panel_drag(&mut cx);
     let overshoot_point = point(start.x - px(800.), start.y);
     let return_point = point(start.x - px(124.), start.y);
@@ -588,9 +674,7 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
         cx.debug_bounds("right-panel-resize-handle").is_some(),
         "拉回后应仍是普通面板的拖拽柄"
     );
-    let normal_limit = (f32::from(bounds(&mut cx, "content").size.width) * 0.6)
-        .floor()
-        .clamp(360., 900.);
+    let normal_limit = normal_max_width(f32::from(bounds(&mut cx, "content").size.width));
     let current = f32::from(bounds(&mut cx, "right-panel").size.width);
     assert!(current <= normal_limit, "边栏让位不能结束仍按住的拖拽");
     cx.simulate_mouse_up(returned, MouseButton::Left, Modifiers::none());
@@ -600,9 +684,7 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
 fn drag_events_after_button_fullscreen_are_ignored_until_release(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     let content = bounds(&mut cx, "content");
-    let normal_limit = px((f32::from(content.size.width) * 0.6)
-        .floor()
-        .clamp(360., 900.));
+    let normal_limit = px(normal_max_width(f32::from(content.size.width)));
     let start = begin_right_panel_drag(&mut cx);
     // 拖到普通上限钉住;松手后按钮进全屏,随后的移动事件一概无效。
     cx.simulate_mouse_move(
@@ -635,9 +717,7 @@ fn right_panel_resize_limit_uses_main_content_width(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     cx.simulate_resize(size(px(1000.), px(600.)));
     let content = bounds(&mut cx, "content");
-    let normal_limit = (f32::from(content.size.width) * 0.6)
-        .floor()
-        .clamp(360., 900.);
+    let normal_limit = normal_max_width(f32::from(content.size.width));
     let initial_width = f32::from(bounds(&mut cx, "right-panel").size.width);
     drag_right_panel(&mut cx, normal_limit - initial_width + 40.);
     assert_eq!(bounds(&mut cx, "right-panel").size.width, px(normal_limit));
@@ -719,9 +799,9 @@ fn the_fullscreen_button_stays_in_the_window_close_column(cx: &mut TestAppContex
                 app.update(cx, |app, cx| {
                     app.spacers[Edge::Top.index()].update(cx, |spacer, cx| {
                         if top_open {
-                            spacer.expand(cx);
+                            spacer.open(cx);
                         } else {
-                            spacer.collapse(cx);
+                            spacer.close(cx);
                         }
                     });
                 });

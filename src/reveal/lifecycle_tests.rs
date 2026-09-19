@@ -6,9 +6,10 @@ use gpui::{
     Render, Styled as _, TestAppContext, VisualTestContext, Window,
 };
 
+// 只留 `render` 这个渲染交接是自由函数;其余操作都是 `RevealHost` 的方法,
+// **测试与生产穿过同一个 seam**(见 `RevealHost` 的文档)。
 use super::{
-    is_occupied, render, retarget_extent, set_target, target, RevealController, RevealDimension,
-    RevealHost, RevealSpec, TargetState, Timing,
+    render, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
 
 struct Host {
@@ -110,34 +111,28 @@ fn opening_acquires_occupancy_and_redraws_immediately(cx: &mut TestAppContext) {
     let (host, mut visual, renders) = mounted(TargetState::Closed, cx);
     let mut notifications = cx.notifications(&host);
     assert_eq!(
-        host.read_with(cx, |host, _| target(host)),
+        host.read_with(cx, |host, _| host.target()),
         TargetState::Closed
     );
-    assert!(!host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(!host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert!(visual.debug_bounds("revealed").is_none());
     let closed_renders = renders.get();
 
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     assert_eq!(
-        host.read_with(cx, |host, _| target(host)),
+        host.read_with(cx, |host, _| host.target()),
         TargetState::Open
     );
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert!(renders.get() > closed_renders);
     assert!(visual.debug_bounds("revealed").is_some());
 
     advance(cx, 500);
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(notifications.next().now_or_never(), None);
 }
 
@@ -146,29 +141,25 @@ fn closing_releases_occupancy_and_redraws_at_160ms(cx: &mut TestAppContext) {
     let (host, mut visual, renders) = mounted(TargetState::Open, cx);
     let mut notifications = cx.notifications(&host);
     assert_eq!(
-        host.read_with(cx, |host, _| target(host)),
+        host.read_with(cx, |host, _| host.target()),
         TargetState::Open
     );
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert!(visual.debug_bounds("revealed").is_some());
 
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     assert_eq!(
-        host.read_with(cx, |host, _| target(host)),
+        host.read_with(cx, |host, _| host.target()),
         TargetState::Closed
     );
     let closing_renders = renders.get();
 
     advance(cx, 159);
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(renders.get(), closing_renders);
     assert!(visual.debug_bounds("revealed").is_some());
@@ -178,10 +169,8 @@ fn closing_releases_occupancy_and_redraws_at_160ms(cx: &mut TestAppContext) {
     // 先观察自动重绘,再查询布局;测试不靠 draw/refresh 或鼠标事件触发最后一帧。
     assert!(renders.get() > closing_renders);
     assert!(visual.debug_bounds("revealed").is_none());
-    assert!(!host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(!host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(notifications.next().now_or_never(), None);
 }
 
@@ -190,7 +179,7 @@ fn a_delayed_release_task_keeps_the_original_deadline(cx: &mut TestAppContext) {
     for dispatch_delay in [80, 200] {
         let (host, mut visual, renders) = mounted(TargetState::Open, cx);
         let mut notifications = cx.notifications(&host);
-        assert!(host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+        assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
         assert_eq!(notifications.next().now_or_never(), Some(Some(())));
         let closing_renders = renders.get();
 
@@ -199,7 +188,7 @@ fn a_delayed_release_task_keeps_the_original_deadline(cx: &mut TestAppContext) {
         if dispatch_delay < 160 {
             assert_eq!(notifications.next().now_or_never(), None);
             assert!(host.read_with(cx, |host, cx| {
-                is_occupied(host, cx.background_executor().now())
+                host.is_occupied(cx.background_executor().now())
             }));
             advance(cx, 160 - dispatch_delay);
         }
@@ -212,7 +201,7 @@ fn a_delayed_release_task_keeps_the_original_deadline(cx: &mut TestAppContext) {
         assert!(renders.get() > closing_renders);
         assert!(visual.debug_bounds("revealed").is_none());
         assert!(!host.read_with(cx, |host, cx| {
-            is_occupied(host, cx.background_executor().now())
+            host.is_occupied(cx.background_executor().now())
         }));
     }
 }
@@ -222,32 +211,30 @@ fn repeating_a_target_neither_notifies_nor_restarts_release(cx: &mut TestAppCont
     let (host, mut visual, renders) = mounted(TargetState::Closed, cx);
     let mut notifications = cx.notifications(&host);
     let closed_renders = renders.get();
-    assert!(!host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(!host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(renders.get(), closed_renders);
 
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     advance(cx, 20);
     let open_renders = renders.get();
-    assert!(!host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(!host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(renders.get(), open_renders);
 
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     advance(cx, 80);
     let closing_renders = renders.get();
-    assert!(!host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(!host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(renders.get(), closing_renders);
 
     advance(cx, 79);
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(notifications.next().now_or_never(), None);
     advance(cx, 1);
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
@@ -258,12 +245,12 @@ fn repeating_a_target_neither_notifies_nor_restarts_release(cx: &mut TestAppCont
 fn reopening_cancels_the_previous_scheduled_release(cx: &mut TestAppContext) {
     let (host, mut visual, renders) = mounted(TargetState::Open, cx);
     let mut notifications = cx.notifications(&host);
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
 
     advance(cx, 40);
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     cx.run_until_parked();
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     let reopened_renders = renders.get();
@@ -271,11 +258,11 @@ fn reopening_cancels_the_previous_scheduled_release(cx: &mut TestAppContext) {
     for elapsed in [120, 1000] {
         advance(cx, elapsed);
         assert_eq!(
-            host.read_with(cx, |host, _| target(host)),
+            host.read_with(cx, |host, _| host.target()),
             TargetState::Open
         );
         assert!(host.read_with(cx, |host, cx| {
-            is_occupied(host, cx.background_executor().now())
+            host.is_occupied(cx.background_executor().now())
         }));
         assert_eq!(notifications.next().now_or_never(), None);
         assert_eq!(renders.get(), reopened_renders);
@@ -289,12 +276,12 @@ fn close_open_close_releases_only_at_the_latest_deadline(cx: &mut TestAppContext
     let mut notifications = cx.notifications(&host);
     // 0ms 收回、40ms 展开、80ms 再收回:旧到期点 160ms,本轮到期点 240ms。
     for next in [TargetState::Closed, TargetState::Open] {
-        assert!(host.update(cx, |host, cx| set_target(host, next, cx)));
+        assert!(host.update(cx, |host, cx| host.set_target(next, cx)));
         cx.run_until_parked();
         assert_eq!(notifications.next().now_or_never(), Some(Some(())));
         advance(cx, 40);
     }
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     let closing_renders = renders.get();
@@ -302,7 +289,7 @@ fn close_open_close_releases_only_at_the_latest_deadline(cx: &mut TestAppContext
     for elapsed in [80, 79] {
         advance(cx, elapsed);
         assert!(host.read_with(cx, |host, cx| {
-            is_occupied(host, cx.background_executor().now())
+            host.is_occupied(cx.background_executor().now())
         }));
         assert_eq!(notifications.next().now_or_never(), None);
         assert_eq!(renders.get(), closing_renders);
@@ -312,10 +299,8 @@ fn close_open_close_releases_only_at_the_latest_deadline(cx: &mut TestAppContext
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     assert!(renders.get() > closing_renders);
     assert!(visual.debug_bounds("revealed").is_none());
-    assert!(!host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(!host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
 }
 
 /// **端点重定**(面板进出全屏)后,面板必须仍在布局里、仍会重绘。
@@ -327,19 +312,33 @@ fn close_open_close_releases_only_at_the_latest_deadline(cx: &mut TestAppContext
 fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
     let (host, mut visual, renders, width) = mounted_with_extent(TargetState::Closed, 31., cx);
     // 与生产同路:先真的展开(右面板初始收起,能点全屏时必然已经展开过)。
-    assert!(host.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     advance(cx, 200);
     let settled = renders.get();
 
-    // 换端点(生产里是全屏标志翻转),再重定。端点由参数给;`width` 是渲染那一侧读的
-    // spec,一起改才与生产同形。
-    width.set(200.);
+    // 换端点(生产里是全屏标志翻转),再重定。**「现在多宽」的采样在翻转之前**,那是
+    // `retarget_extent` 自己的活——所以这里把翻转写成闭包交给它(顺序写在测试里也照样对)。
     let mut notifications = cx.notifications(&host);
-    assert!(host.update(cx, |host, cx| retarget_extent(host, 200., cx)));
+    assert!(host.update(cx, |host, cx| {
+        host.retarget_extent(
+            |_| {
+                width.set(200.);
+                true
+            },
+            cx,
+        )
+    }));
     assert_eq!(
         notifications.next().now_or_never(),
         Some(Some(())),
         "重定必须要求重绘,否则新端点永远不会上屏"
+    );
+    // **采样发生在 `change` 之前**:起点是翻转前的 31,不是翻完之后的 200。这条断言把
+    // 「顺序由本模块管」这句钉住——采样若挪到 `change` 之后,起点会等于终点、动画静默失效。
+    assert_eq!(
+        host.read_with(cx, |host, _| host.reveal_controller().animation_from),
+        31.,
+        "重定的起点必须是翻转之前采到的宽度"
     );
     assert!(renders.get() > settled);
 
@@ -348,12 +347,10 @@ fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
         visual.debug_bounds("revealed").is_some(),
         "重定不该把面板移出布局"
     );
-    assert!(host.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(
-        host.read_with(cx, |host, _| target(host)),
+        host.read_with(cx, |host, _| host.target()),
         TargetState::Open
     );
 }
@@ -365,18 +362,18 @@ fn independent_hosts_keep_their_own_scheduled_releases(cx: &mut TestAppContext) 
     let mut left_notifications = cx.notifications(&left);
     let mut right_notifications = cx.notifications(&right);
 
-    assert!(right.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(right.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     assert_eq!(right_notifications.next().now_or_never(), Some(Some(())));
-    assert!(left.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(left.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(left_notifications.next().now_or_never(), Some(Some(())));
 
     advance(cx, 20);
-    assert!(right.update(cx, |host, cx| set_target(host, TargetState::Closed, cx)));
+    assert!(right.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
     cx.run_until_parked();
     assert_eq!(right_notifications.next().now_or_never(), Some(Some(())));
     advance(cx, 20);
-    assert!(right.update(cx, |host, cx| set_target(host, TargetState::Open, cx)));
+    assert!(right.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
     cx.run_until_parked();
     assert_eq!(right_notifications.next().now_or_never(), Some(Some(())));
 
@@ -384,29 +381,23 @@ fn independent_hosts_keep_their_own_scheduled_releases(cx: &mut TestAppContext) 
     assert_eq!(left_notifications.next().now_or_never(), Some(Some(())));
     assert_eq!(right_notifications.next().now_or_never(), None);
     assert_eq!(
-        left.read_with(cx, |host, _| target(host)),
+        left.read_with(cx, |host, _| host.target()),
         TargetState::Closed
     );
-    assert!(!left.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(!left.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert_eq!(
-        right.read_with(cx, |host, _| target(host)),
+        right.read_with(cx, |host, _| host.target()),
         TargetState::Open
     );
-    assert!(right.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(right.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
     assert!(left_visual.debug_bounds("revealed").is_none());
     assert!(right_visual.debug_bounds("revealed").is_some());
 
     advance(cx, 20);
     assert_eq!(left_notifications.next().now_or_never(), None);
     assert_eq!(right_notifications.next().now_or_never(), None);
-    assert!(right.read_with(cx, |host, cx| is_occupied(
-        host,
-        cx.background_executor().now()
-    )));
+    assert!(right.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
 }
