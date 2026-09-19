@@ -1,9 +1,9 @@
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc};
 
-use futures::{channel::oneshot, future::LocalBoxFuture, FutureExt as _, StreamExt as _};
+use futures::{channel::oneshot, FutureExt as _, StreamExt as _};
 use gpui::{
-    div, px, size, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
-    Render, TestAppContext, VisualTestContext, Window,
+    div, px, size, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    TestAppContext, VisualTestContext, Window,
 };
 
 use super::Project;
@@ -20,32 +20,29 @@ impl PendingPick {
     }
 }
 
+/// 测试替身:把每次选择请求排进队列,由测试决定何时、以什么结局兑现。
+///
+/// 经 [`Project::with_picker`] 注入,闭包直接捕获队列的一个句柄——不再需要
+/// `cx.set_global` 那层中转(以前注入口是裸 fn 指针,捕获不了任何东西)。
 #[derive(Clone, Default)]
 struct ControlledPicker {
     requests: Rc<RefCell<VecDeque<PendingPick>>>,
 }
 
-impl Global for ControlledPicker {}
-
 impl ControlledPicker {
-    fn pick(
-        _: &Window,
-        initial_folder: Option<PathBuf>,
-        cx: &App,
-    ) -> LocalBoxFuture<'static, PickOutcome> {
-        let (complete, result) = oneshot::channel();
-        cx.global::<Self>()
-            .requests
-            .borrow_mut()
-            .push_back(PendingPick {
+    fn into_project(self) -> Project {
+        Project::with_picker(Box::new(move |_, initial_folder, _| {
+            let (complete, result) = oneshot::channel();
+            self.requests.borrow_mut().push_back(PendingPick {
                 initial_folder,
                 complete,
             });
-        Box::pin(async move {
-            result
-                .await
-                .unwrap_or_else(|_| PickOutcome::Failed("测试选择器已中断".into()))
-        })
+            Box::pin(async move {
+                result
+                    .await
+                    .unwrap_or_else(|_| PickOutcome::Failed("测试选择器已中断".into()))
+            })
+        }))
     }
 
     fn next_request(&self) -> PendingPick {
@@ -62,10 +59,9 @@ impl ControlledPicker {
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Project>, VisualTestContext, ControlledPicker) {
     let picker = ControlledPicker::default();
-    cx.set_global(picker.clone());
-    let project = cx.new(|_| Project {
-        picker: ControlledPicker::pick,
-        ..Project::new()
+    let project = cx.new({
+        let picker = picker.clone();
+        move |_| picker.into_project()
     });
     let visual = cx.add_empty_window().clone();
     (project, visual, picker)

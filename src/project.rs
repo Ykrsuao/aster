@@ -5,7 +5,14 @@ use gpui::*;
 
 use crate::folder_picker::{pick_folder, PickOutcome};
 
-type FolderPicker = fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>;
+/// 目录选择器这条缝的形状:给它窗口与起始目录,回来恰好一个结局。
+///
+/// **是 `Box<dyn Fn>` 而不是裸 `fn` 指针**(2026-09-20 改):fn 指针不能捕获,测试替身要
+/// 把「待兑现的请求队列」交给流程,只能塞进 `cx.set_global` 再从 `cx.global()` 取回——为一个
+/// 测试替身引入全局单例,而且构造实例还得靠子模块可见性写私有字段。现在替身直接捕获队列,
+/// 注入口是 [`Project::with_picker`] 这个正经构造入口。
+type FolderPicker =
+    Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
 
 /// 当前工作文件夹:点输入卡下的项目托盘直接弹系统目录选择框,选定后路径
 /// 回显在托盘上;托盘图标此时变 ×,点它清空回默认引导语。
@@ -19,10 +26,16 @@ pub struct Project {
 
 impl Project {
     pub fn new() -> Self {
+        Self::with_picker(Box::new(pick_folder))
+    }
+
+    /// 换一个结局来源。生产只有 [`Self::new`] 那一条(系统选择器);这是 seam 上的注入口,
+    /// 测试替身从这里进来,重入保护、异步等待、结局落状态与通知都走同一条实现。
+    pub(crate) fn with_picker(picker: FolderPicker) -> Self {
         Self {
             folder: None,
             picking: false,
-            picker: pick_folder,
+            picker,
         }
     }
 

@@ -41,11 +41,10 @@
 //! 二是写成假装有人用了的绕形式,代价是下一个人读不懂为什么这么写。
 //! **能捞的都捞了,剩下 3 行是捞不动的,选择写清楚而不是假装修完。**
 
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 
 use futures::channel::oneshot::Canceled;
+use futures::future::LocalBoxFuture;
 use gpui::{App, Window};
 // 与 `prompt_options` 同一个 cfg:非测试的 Windows 构建里那个函数不存在,
 // 这个类型也就没人用(本 crate 不用 allow(unused))。
@@ -80,11 +79,14 @@ pub enum PickOutcome {
 /// 接口(调用方需要知道的全部):单选、只选目录;不阻塞前台执行器;
 /// 一定会从返回的 future 回来**恰好一个** [`PickOutcome`](含启动失败);
 /// 标题与按钮文案由本模块决定,调用方不传。
+///
+/// 返回类型与 `project.rs` 那条缝写法一致(`LocalBoxFuture`),以前这边拼的是
+/// `Pin<Box<dyn Future<…>>>`——同一个类型两种拼法,读者要自己确认它们相等。
 pub fn pick_folder(
     window: &Window,
     initial_folder: Option<PathBuf>,
     cx: &App,
-) -> Pin<Box<dyn Future<Output = PickOutcome>>> {
+) -> LocalBoxFuture<'static, PickOutcome> {
     #[cfg(target_os = "windows")]
     {
         let _ = cx;
@@ -140,13 +142,12 @@ fn prompt_options() -> PathPromptOptions {
 
 #[cfg(target_os = "windows")]
 mod native {
-    use std::future::Future;
     use std::path::PathBuf;
-    use std::pin::Pin;
     use std::{ffi::c_void, thread};
 
     use anyhow::{Context as _, Result};
     use futures::channel::oneshot;
+    use futures::future::LocalBoxFuture;
     use gpui::Window;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::{
@@ -174,7 +175,7 @@ mod native {
     pub fn pick(
         window: &Window,
         initial_folder: Option<PathBuf>,
-    ) -> Pin<Box<dyn Future<Output = PickOutcome>>> {
+    ) -> LocalBoxFuture<'static, PickOutcome> {
         let owner = owner_hwnd(window);
         let initial_folder = initial_folder.or_else(|| std::env::current_dir().ok());
         let (tx, rx) = oneshot::channel();
