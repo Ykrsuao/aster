@@ -113,25 +113,34 @@ impl RightPanel {
             })
     }
 
+    /// 底栏按钮开合。**按钮与拖拽收起的账刻意不同**,这里只放按钮独有的那几笔:
+    /// - 终止进行中的拖拽并按策略定重开宽度(`layout.close` / `layout.reopen`)——拖拽收起
+    ///   **不能**做这一步,它要保留锚点让同轮反向拉开还能按净位移恢复(见 `resize_drag.rs`);
+    /// - 焦点:关时若焦点在面板里就交回窗口,开进全屏时把 Escape 的焦点拿过来(要 `Window`,
+    ///   所以留在这里而不是 `RevealHost` 的默认方法里)。
+    ///
+    /// 显隐本身走 [`RevealHost::open`] / [`RevealHost::close`] 的默认实现,与拖拽收起同一条路。
+    /// 这里**不再**清 `fullscreen_button_bounds`(2026-09-19 删):收回动画那 410ms 面板还在
+    /// 渲染,每一帧的 paint 都会把范围重新写回去,那一句从没活过一帧;真正挡住「面板关了
+    /// 还护顶边」的是 [`Self::holds_top_edge_at`] 里的 `is_target_open`,由
+    /// `app/tests.rs::closing_the_panel_removes_its_top_edge_protection` 守。
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.fullscreen_button_bounds = None;
-        let target = match self.target() {
+        match self.target() {
             TargetState::Open => {
                 self.layout.close();
                 if self.focus_handle.contains_focused(window, cx) {
                     window.blur();
                 }
-                TargetState::Closed
+                self.close(cx);
             }
             TargetState::Closed => {
                 self.layout.reopen();
                 if self.layout.is_fullscreen() {
                     self.focus_handle.focus(window, cx);
                 }
-                TargetState::Open
+                self.open(cx);
             }
-        };
-        self.set_target(target, cx);
+        }
     }
 
     pub fn set_content_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -181,7 +190,7 @@ impl RevealHost for RightPanel {
 
 /// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
 /// 「动作怎么落到本面板的状态上」。`open` / `close` 不必写——[`RevealHost`] 的默认实现
-/// 就是 `set_target`,本面板没有别的账要记。
+/// 就是 `set_target`;终止拖拽与重开策略**刻意不在**这两个动词里,理由见 `toggle`。
 impl ResizeHost for RightPanel {
     /// 右面板拖的是左缘。
     type Drag = drag_session::RightPanelResizeDrag;

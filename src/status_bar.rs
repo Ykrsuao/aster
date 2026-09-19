@@ -19,6 +19,35 @@ fn slot() -> impl IntoElement {
     div().w(px(DIVIDER_W)).h(px(14.))
 }
 
+/// 面板开关的一枚:图标、提示、active 基色三样都由同一个 `open` 派生。
+///
+/// 左右两个开关原先各写一遍这三段 `if open {…} else {…}`,同一条规矩两处编码——改提示
+/// 文案或换枚规则时漏一侧就左右不一致。
+///
+/// - 元素 `id` 取稳定串,不用随状态翻转的图标路径——否则每次开合都换掉元素身份,
+///   悬停态与托管 tooltip 被连带重置(见 `chrome_toggle`);
+/// - 打开态换填实的变体,呼应「面板已在那一侧展开」;
+/// - 提示说的是「这一下点下去会发生什么」,不是控件叫什么名字——图标已经用填实/空心
+///   表达了当前状态,提示再复述一遍状态是浪费。跟着**目标态**翻转(与图标、active 基色
+///   同源),点完立刻改口;悬停中点击时 vendor 的托管浮层会在 mouse-down 先收起,不会
+///   留下一句已经过期的旧文案。
+fn panel_switch(
+    id: &'static str,
+    open: bool,
+    filled: &'static str,
+    plain: &'static str,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    chrome_toggle(
+        id,
+        if open { filled } else { plain },
+        if open { "关闭面板" } else { "展开面板" },
+        Placement::Top,
+        open,
+        on_click,
+    )
+}
+
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左右两组 + 竖分隔线。
 /// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8),无分割线的图标对
@@ -46,28 +75,11 @@ pub fn status_bar(
             h_flex()
                 .items_center()
                 .gap(px(ICON_GAP_HALF))
-                .child(chrome_toggle(
-                    // 元素 id 取稳定串,不用随状态翻转的图标路径——否则每次开合
-                    // 都换掉元素身份,悬停态与托管 tooltip 被连带重置(见 chrome_toggle)
+                .child(panel_switch(
                     "status-panel-toggle",
-                    // 打开态换左格填实的变体,呼应"面板已在左侧展开"
-                    if panel_open {
-                        icons::PANEL_LEFT_FILLED
-                    } else {
-                        icons::PANEL_LEFT
-                    },
-                    // 提示说的是「这一下点下去会发生什么」,不是控件叫什么名字——
-                    // 图标已经用填实/空心表达了当前状态,提示再复述一遍状态是浪费。
-                    // 跟着**目标态**翻转(与图标、active 基色同源),点完立刻改口;
-                    // 悬停中点击时 vendor 的托管浮层会在 mouse-down 先收起,
-                    // 不会留下一句已经过期的旧文案。
-                    if panel_open {
-                        "关闭面板"
-                    } else {
-                        "展开面板"
-                    },
-                    Placement::Top,
                     panel_open,
+                    icons::PANEL_LEFT_FILLED,
+                    icons::PANEL_LEFT,
                     move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
                 ))
                 .child(slot())
@@ -90,20 +102,11 @@ pub fn status_bar(
                 .child(divider())
                 .child(chrome_icon(icons::FOLDER_TREE, "文件树", Placement::Top))
                 .child(slot())
-                .child(chrome_toggle(
+                .child(panel_switch(
                     "status-right-panel-toggle",
-                    if right_panel_open {
-                        icons::PANEL_RIGHT_FILLED
-                    } else {
-                        icons::PANEL_RIGHT
-                    },
-                    if right_panel_open {
-                        "关闭面板"
-                    } else {
-                        "展开面板"
-                    },
-                    Placement::Top,
                     right_panel_open,
+                    icons::PANEL_RIGHT_FILLED,
+                    icons::PANEL_RIGHT,
                     move |window, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(window, cx)),
                 )),
         )
