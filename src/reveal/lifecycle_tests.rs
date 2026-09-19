@@ -28,14 +28,8 @@ impl RevealHost for Host {
         &mut self.reveal
     }
 
-    fn reveal_spec(&self) -> RevealSpec {
-        // 让位块那一档:159/160ms 边界那些调度测试量的就是它。
-        RevealSpec::new(
-            "lifecycle-test",
-            self.extent.get(),
-            RevealDimension::Width,
-            Timing::Spacer,
-        )
+    fn reveal_extent(&self) -> f32 {
+        self.extent.get()
     }
 }
 
@@ -82,7 +76,12 @@ fn mounted_with_extent(
         let renders = renders.clone();
         let width = width.clone();
         move |_, cx| Host {
-            reveal: RevealController::new(initial, cx),
+            // 让位块那一档:159/160ms 边界那些调度测试量的就是它。
+            reveal: RevealController::new(
+                RevealSpec::new("lifecycle-test", RevealDimension::Width, Timing::Spacer),
+                initial,
+                cx,
+            ),
             renders,
             extent: width,
         }
@@ -353,6 +352,51 @@ fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
         host.read_with(cx, |host, _| host.target()),
         TargetState::Open
     );
+}
+
+/// 被拒绝的重定**不执行 `change`**:准入判在翻标志之前(2026-09-19)。
+///
+/// 以前顺序是先 `change` 再拒——全屏标志翻了、画面没动,调用方只好自己先判一次
+/// `is_target_open` 挡在前面,而那条「你得先判 open 再调我」的规矩没写在 seam 上。
+#[gpui::test]
+fn a_refused_retarget_never_runs_the_change(cx: &mut TestAppContext) {
+    let (host, _visual, _renders, width) = mounted_with_extent(TargetState::Closed, 31., cx);
+    let mut notifications = cx.notifications(&host);
+    let ran = Rc::new(Cell::new(false));
+
+    // 已释放(初始就是收起态):连 change 都不该跑。
+    assert!(!host.update(cx, |host, cx| {
+        let ran = ran.clone();
+        let width = width.clone();
+        host.retarget_extent(
+            move |_| {
+                ran.set(true);
+                width.set(200.);
+                true
+            },
+            cx,
+        )
+    }));
+    assert!(!ran.get(), "被拒绝的重定不该执行 change");
+    assert_eq!(width.get(), 31., "端点不该被翻过去");
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    // 收起途中同样拒,change 同样不跑。
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Closed, cx)));
+    cx.run_until_parked();
+    advance(cx, 10);
+    assert!(!host.update(cx, |host, cx| {
+        let ran = ran.clone();
+        host.retarget_extent(
+            move |_| {
+                ran.set(true);
+                true
+            },
+            cx,
+        )
+    }));
+    assert!(!ran.get(), "收起途中被拒的重定也不该执行 change");
 }
 
 #[gpui::test]

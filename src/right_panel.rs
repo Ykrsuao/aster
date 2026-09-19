@@ -73,8 +73,10 @@ pub struct RightPanel {
 
 impl RightPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // 面板是几百像素级的位移(开合 0→360、全屏 360↔满屏),走慢那一档。
+        let spec = RevealSpec::new("right-panel-reveal", RevealDimension::Width, Timing::Panel);
         Self {
-            reveal: RevealController::new(TargetState::Closed, cx),
+            reveal: RevealController::new(spec, TargetState::Closed, cx),
             layout: PanelLayout::new(),
             focus_handle: cx.focus_handle(),
             fullscreen_button_bounds: None,
@@ -139,16 +141,13 @@ impl RightPanel {
     }
 
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_target_open() {
-            return;
-        }
         if self.layout.is_fullscreen() {
             self.exit_fullscreen(cx);
         } else if self.retarget_extent(|panel| panel.layout.enter_fullscreen(), cx) {
             // 进与出**都要动画**,理由与 `exit_fullscreen` 里那处相同。翻标志与「现在多宽」的
-            // 采样都归 `retarget_extent` 管(顺序写错会让面板先缩回去再铺开)。
+            // 采样都归 `retarget_extent` 管(顺序写错会让面板先缩回去再铺开);面板没开着或
+            // 正在收回时它连标志都不翻——准入也是它的活,这里不必先判一次 `is_target_open`。
             self.focus_handle.focus(window, cx);
-            cx.notify();
         }
     }
 
@@ -159,17 +158,10 @@ impl RightPanel {
     /// 面板会在一帧内跳回普通宽度(2026-09-18 用户要求进出都有动画;当时只接了按钮那条
     /// 入口,Escape 退出仍是硬跳——由 `exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`
     /// 里那句「退出要从满屏宽度开始收」抓出来)。拖拽调宽刻意不走这里:跟手不能有缓动。
+    ///
+    /// 返回是否真的退出了。重定被拒(面板没开着或正在收回)时标志不翻,自然是 false。
     fn exit_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.is_target_open() {
-            return false;
-        }
-        let was_fullscreen = self.layout.is_fullscreen();
-        self.retarget_extent(|panel| panel.layout.exit_fullscreen(), cx);
-        let exited = was_fullscreen && !self.layout.is_fullscreen();
-        if exited {
-            cx.notify();
-        }
-        exited
+        self.retarget_extent(|panel| panel.layout.exit_fullscreen(), cx)
     }
 }
 
@@ -182,14 +174,8 @@ impl RevealHost for RightPanel {
         &mut self.reveal
     }
 
-    fn reveal_spec(&self) -> RevealSpec {
-        // 面板是几百像素级的位移(开合 0→360、全屏 360↔满屏),走慢那一档。
-        RevealSpec::new(
-            "right-panel-reveal",
-            self.layout.width(),
-            RevealDimension::Width,
-            Timing::Panel,
-        )
+    fn reveal_extent(&self) -> f32 {
+        self.layout.width()
     }
 }
 

@@ -162,14 +162,8 @@ impl RevealHost for SidebarPanel {
         &mut self.reveal
     }
 
-    fn reveal_spec(&self) -> RevealSpec {
-        // 面板是几百像素级的位移,走慢那一档(与右侧面板同一档)。
-        RevealSpec::new(
-            REVEAL_KEY,
-            self.resize.width(),
-            RevealDimension::Width,
-            Timing::Panel,
-        )
+    fn reveal_extent(&self) -> f32 {
+        self.resize.width()
     }
 
     /// 展开。**按钮开合与拖拽共用这一条**——两条入口都要收束模式滑块的起点,
@@ -198,8 +192,12 @@ impl ResizeHost for SidebarPanel {
 
 impl SidebarPanel {
     pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
+        // 面板是几百像素级的位移,走慢那一档(与右侧面板同一档)。**档位在构造时就定下**:
+        // 本面板开机即展开,从没经过一次 `set_target`,以前控制器在那之前只认让位块那档,
+        // 启动那一帧的采样与渲染都走 150ms quint,而不是这里声明的 400ms。
+        let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
         Self {
-            reveal: RevealController::new(TargetState::Open, cx),
+            reveal: RevealController::new(spec, TargetState::Open, cx),
             resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH, ResizeEdge::Right),
             router,
             mode_switch: ModeSwitch::new(),

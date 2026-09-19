@@ -43,10 +43,6 @@ fn anim_key(edge: Edge) -> &'static str {
 /// 有内容,只是同样复用 `reveal` 模块的显隐生命周期。
 pub struct EdgeSpacer {
     reveal: RevealController,
-    /// 本边推的是哪一维(左缘推宽、上下缘推高),由 [`dimension_of`] 按边给出。
-    dimension: RevealDimension,
-    /// 动画 id 前缀,由 [`anim_key`] 按边给出(三条边互不相同)。
-    key: &'static str,
 }
 
 impl RevealHost for EdgeSpacer {
@@ -58,9 +54,8 @@ impl RevealHost for EdgeSpacer {
         &mut self.reveal
     }
 
-    fn reveal_spec(&self) -> RevealSpec {
-        // 让位块只有 31px,走快那一档。
-        RevealSpec::new(self.key, BAR_SIZE, self.dimension, Timing::Spacer)
+    fn reveal_extent(&self) -> f32 {
+        BAR_SIZE
     }
 }
 
@@ -71,11 +66,16 @@ impl EdgeSpacer {
     /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
     /// 而 `RivusApp::new` 里三行中有两行类型完全相同、调换编译照过。
     pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
+        // 让位块只有 31px,走快那一档。
+        let spec = RevealSpec::new(anim_key(edge), dimension_of(edge), Timing::Spacer);
         Self {
-            reveal: RevealController::new(TargetState::Closed, cx),
-            dimension: dimension_of(edge),
-            key: anim_key(edge),
+            reveal: RevealController::new(spec, TargetState::Closed, cx),
         }
+    }
+
+    /// 本边推的是哪一维(左缘推宽、上下缘推高),渲染时另一维要撑满。
+    fn dimension(&self) -> RevealDimension {
+        self.reveal.dimension()
     }
 }
 
@@ -84,7 +84,7 @@ impl Render for EdgeSpacer {
         let now = cx.background_executor().now();
         reveal::render(self, now, |host| {
             // 让位那一维之外的另一维撑满,交给 flex 容器定位。
-            match host.dimension {
+            match host.dimension() {
                 RevealDimension::Width => div().h_full(),
                 RevealDimension::Height => div().w_full(),
             }
