@@ -74,8 +74,21 @@ pub const CARET: u32 = 0x475467;
 // ── 会话面板内容与反馈 ─────────────────────────────────────────────────
 /// 分组标题与未选中模式的文字:低色度深灰,不改变输入卡与栏上的前景档位。
 pub const PANEL_LABEL: u32 = 0x535862;
-/// 灰纸上的空态:比标题安静,与 PANEL_SIDE_BG 的文字对比度仍达到 4.5:1。
-pub const PANEL_EMPTY_TEXT: u32 = 0x69707A;
+/// 灰纸上的空态:比标题安静。2026-09-19 用户要求「没有项目 / 无任务」浅一些,
+/// 连调五轮(对比度 4.63 → 4.18 → 3.49 → 2.56 → 2.12 → 1.85)。**教训是小步调不出来**:
+/// 前几轮每次只抬 7 级明度,用户连回「还是太明显」「没啥变化」——屏幕上看不出,
+/// 反倒让人怀疑改动没生效(实测是生效的:空态最深像素精确等于本值的绿通道)。
+/// 五轮都**只沿明度抬、色相偏移不动**(R=G−7、B=R+17 六段一致),所以它始终是同一族
+/// 蓝灰在变淡,不是一路换成另一种灰。
+///
+/// 与 PANEL_SIDE_BG 的对比度 1.85:1 **远低于 AA 的 4.5:1**,这一档由用户连看真机定:
+/// 空态是「这里暂时没东西」的弱提示,读得出即可,不该与标题争视线。
+/// 这条豁免**只给空态**——同文件 tests 那张表里的其余面板文字继续守 4.5:1。
+///
+/// **这一档已顶到天花板**:再浅一档(G≥188)就比输入卡占位符 `TEXT_PLACEHOLDER` 还浅,
+/// 越过 `panel_empty_text_stays_quieter_than_its_heading` 守的那条语义序(空态比占位符
+/// 安静,因为占位符在纯白卡上、空态在灰纸上)。要再浅就得先决定那条序怎么改。
+pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
 
 // ── 右面板快捷入口 ─────────────────────────────────────────────────────
 /// 入口行的主文字(gray-900)。与 ICON_CURRENT 同值不同角色:那边是左柱
@@ -253,7 +266,6 @@ mod tests {
         for (name, foreground, background) in [
             ("入口", TEXT_MUTED, PANEL_SIDE_BG),
             ("分组标题", PANEL_LABEL, PANEL_SIDE_BG),
-            ("空态", PANEL_EMPTY_TEXT, PANEL_SIDE_BG),
             ("未选中模式", PANEL_LABEL, SWITCH_TRACK_BG),
             ("选中模式", ICON_STRONG, SWITCH_SLIDER_BG),
             ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
@@ -269,6 +281,25 @@ mod tests {
     fn panel_empty_text_stays_quieter_than_its_heading() {
         assert!(luminance(PANEL_EMPTY_TEXT) > luminance(PANEL_LABEL));
         assert!(luminance(PANEL_EMPTY_TEXT) < luminance(TEXT_PLACEHOLDER));
+    }
+
+    /// 空态**不在** `panel_text_is_readable_on_each_surface` 那张表里:2026-09-19
+    /// 用户要求「没有项目 / 无任务」浅一些,连调五轮后它成了唯一被允许低于 AA 的面板
+    /// 文字(取值、五轮数字与色相理由见 PANEL_EMPTY_TEXT 注释)。这条守两件事:
+    /// ① 浅是有地板的——跌到 1.8:1 以下就成「屏上几乎看不见」,那不是「浅一些」;
+    /// ② 它确实低于 4.5:1——有人把它调回 AA 那一档时,这条会红,提醒他连注释一起改。
+    #[test]
+    fn panel_empty_text_is_lightly_lit_but_has_a_floor() {
+        let ratio = contrast(PANEL_EMPTY_TEXT, PANEL_SIDE_BG);
+        assert!(
+            ratio >= 1.8,
+            "空态对比度 {ratio:.2}:1 跌破 1.8:1,已经读不出来了——「浅一些」不该走到这一步",
+        );
+        assert!(
+            ratio < 4.5,
+            "空态对比度 {ratio:.2}:1 又回到 AA 了。若这是有意收回 2026-09-19 那次变浅,\
+             把这条测试与 PANEL_EMPTY_TEXT 的注释一起改,别只动颜色",
+        );
     }
 
     #[test]
