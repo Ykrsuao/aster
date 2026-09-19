@@ -40,7 +40,10 @@ impl Timing {
     /// **必须按档算**:面板那档是 400ms,沿用让位块的 160ms 会让面板在收回动画播到一半时
     /// 就被移出布局(画面直接断掉)。占用时长顺带决定边缘手势的同屏排他窗口,面板收回期间
     /// 别的边本来就该继续被挡住——它还在屏幕上。
-    fn hide_delay(self) -> Duration {
+    ///
+    /// `pub(crate)` 给集成测试读:`app/tests.rs` 要等「面板收完」,以前把 420 手抄在那边,
+    /// 改档位时这里先变、那边不响。
+    pub(crate) fn hide_delay(self) -> Duration {
         self.duration() + RELEASE_MARGIN
     }
 

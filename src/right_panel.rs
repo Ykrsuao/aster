@@ -9,7 +9,7 @@ use layout::PanelLayout;
 
 use crate::assets::icons;
 use crate::chrome::{panel_toggle, BAR_SIZE, ICON_SIZE, WINDOW_CONTROL_WIDTH};
-use crate::drag_session::{self, ResizeHost, DIVIDER_W};
+use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
 use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
@@ -220,7 +220,7 @@ fn panel_surface(fullscreen: bool) -> Div {
         .right_0()
         .when(!fullscreen, |surface| {
             surface
-                .border_l(px(DIVIDER_W))
+                .border_l(px(PANEL_DIVIDER_W))
                 .border_color(rgb(theme::PANEL_DIVIDER))
         })
         .h_full()

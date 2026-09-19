@@ -23,7 +23,7 @@
 
 规则是纯逻辑(`resize_drag.rs`),而**把它接到 gpui 事件上的接线曾是两侧各一份**——逐字相同,只在载荷类型与动作映射上不同;「松手没接住」正是真出过 bug 的地方。2026-09-18 收成一个模块,「一轮拖拽该怎么改状态」因此只有一处编码:
 
-- **接口**:`ResizeHost`(关联类型 `Drag` + `drag_to` / `stop_drag`)、`track_resize(host, surface)`、`resize_handle(id, edge, host, begin)`;宿主各自只剩「动作怎么落到自己状态上」。开合的动词(`open` / `close`)不在这里——它们是 `RevealHost` 的默认方法(见「Reveal 状态模块」),两侧面板共用,会话面板覆盖 `open` 以收束模式滑块起点。
+- **接口**:`ResizeHost`(关联类型 `Drag` + `drag_to` / `stop_drag`)、`track_resize(host, surface)`、`resize_handle(id, edge, host, begin)`;宿主各自只剩「动作怎么落到自己状态上」。开合的动词(`open` / `close`)不在这里——它们是 `RevealHost` 的默认方法(见「Reveal 状态模块」),两侧面板共用,会话面板覆盖 `open` 以收束模式滑块起点。拖拽柄向左补回的那 1px 是 `PANEL_DIVIDER_W`(右面板 `border_l` 引同一个),**与 `chrome::DIVIDER_W`(底栏线槽)是两个决定**——曾同名同值各住一处,2026-09-20 改名分开。
 - **三条守卫(两条 mouse-up + `pressed_button` 兜底)只有一格承重**;`resize_handle` 返回不透明元素、穷尽 `match ResizeEdge` 决定贴哪条边。**gpui 派发依据、为什么三条都留、2026-09-18 的删减实验数据,全在该文件头注释里**——那是本模块最该先读的一段。
 
 ### 右侧面板

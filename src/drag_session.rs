@@ -80,7 +80,11 @@ pub(crate) const HANDLE_W: f32 = 8.;
 
 /// 面板内侧那条 1px 分隔线的宽度。**拖拽柄向左补回同一个量**,盖住那条线本身,
 /// 让细线也可拖;右侧面板的 `border_l` 也引这里——两个值必须相等才盖得住。
-pub(crate) const DIVIDER_W: f32 = 1.;
+///
+/// 名字带 `PANEL_` 是为了与 `chrome::DIVIDER_W`(底栏图标间那条线槽)分开:两者都是 1,
+/// 但是两个决定——底栏那条参与 17px 图标节奏的派生,这条只管柄与描边对齐。曾经同名同值
+/// 各住一处,`right_panel.rs` 引这份、`status_bar.rs` 引那份,读者得自己确认它们是不是一回事。
+pub(crate) const PANEL_DIVIDER_W: f32 = 1.;
 
 /// 一次拖拽会话的宿主:规则给出动作,会话把它落到显隐生命周期上。
 ///
@@ -202,7 +206,7 @@ where
         // 拖右缘:贴面板右缘。
         ResizeEdge::Right => handle.right_0(),
         // 拖左缘:贴左缘并向左补回描边宽度,让 1px 细线本身也在热区里。
-        ResizeEdge::Left => handle.left(px(-DIVIDER_W)),
+        ResizeEdge::Left => handle.left(px(-PANEL_DIVIDER_W)),
     };
     handle.on_drag(<H::Drag as Default>::default(), move |_, _, _, cx| {
         host.update(cx, |host, cx| begin(host, cx));

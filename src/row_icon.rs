@@ -16,8 +16,8 @@ use gpui_component::Icon;
 use crate::chrome::ICON_SIZE;
 
 /// 换枚式动效(folder 开盖)的总时长(毫秒):淡入 + 保持全开 + 淡出。
-/// 取 Spin 同值,三行的节奏落在同一档。
-const SWAP_MS: u64 = 700;
+/// **取 Spin 同值,由它派生**,三行的节奏落在同一档——以前两处各写 700、靠注释说相等。
+const SWAP_MS: u64 = Motion::Spin.ms();
 /// 换枚式动效两端淡入/淡出的时长(毫秒)。硬切没有中间帧,13px 下像闪屏;
 /// 90ms 足够读出过渡又不拖节奏,剩下的时长全部留给「开盖」本身。
 const SWAP_FADE_MS: u64 = 90;
@@ -39,7 +39,8 @@ pub enum Motion {
 
 impl Motion {
     /// 一次动效的时长(毫秒):渲染动画与熄灯定时器共用同一个值。
-    fn ms(self) -> u64 {
+    /// `const fn`:[`SWAP_MS`] 在编译期从 `Spin` 这一档派生。
+    const fn ms(self) -> u64 {
         match self {
             Self::Spin => 700,
             Self::Dip => 380,

@@ -1,5 +1,6 @@
 use super::{Edge, RivusApp};
-use crate::reveal::RevealHost as _;
+use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
+use crate::reveal::{RevealHost as _, Timing};
 use crate::right_panel::layout::normal_max_width;
 use gpui::{
     point, px, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, Render,
@@ -10,11 +11,12 @@ use std::time::Duration;
 
 /// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。
 ///
-/// 来自 `reveal::Timing::Panel` 那一档:400ms 动画 + 10ms 释放余量,这里留 10ms 富余。
-/// **不能再写 200ms**——那是让位块那一档(150+10)的数;面板那一档变长之后,按 200ms 等
-/// 会在面板还没播完时就断言「已完全隐藏」。两边的字面契约由
-/// `reveal.rs::tests::each_tempo_outlasts_its_own_animation` 钉着。
-const PANEL_CLOSE_MS: u64 = 420;
+/// 从 `reveal::Timing::Panel` 那一档**派生**(400ms 动画 + 10ms 释放余量),再留 10ms 富余。
+/// 以前这里手抄 420:档位在 `reveal.rs` 改了这边不响——更早还抄过 200(让位块那档的数),
+/// 面板那档变长之后按 200 等会在面板还没播完时就断言「已完全隐藏」。
+fn panel_close_ms() -> u64 {
+    Timing::Panel.hide_delay().as_millis() as u64 + 10
+}
 
 fn app_with_right_panel(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
     cx.update(|cx| {
@@ -92,7 +94,7 @@ fn either_panel_can_reverse_a_held_collapse_before_or_after_unmount(cx: &mut Tes
         ("sidepanel", "sidepanel-resize-handle", "right-panel", 1.),
         ("right-panel", "right-panel-resize-handle", "sidepanel", -1.),
     ] {
-        for delay_ms in [0, PANEL_CLOSE_MS] {
+        for delay_ms in [0, panel_close_ms()] {
             let (app, mut cx) = app_with_right_panel(cx);
             let initial_width = bounds(&mut cx, panel).size.width;
             let other_width = bounds(&mut cx, other_panel).size.width;
@@ -158,9 +160,11 @@ fn releasing_either_collapsed_panel_commits_the_close(cx: &mut TestAppContext) {
             -1.,
         ),
     ] {
-        for (delay_ms, sends_mouse_up) in
-            [(0, true), (PANEL_CLOSE_MS, true), (PANEL_CLOSE_MS, false)]
-        {
+        for (delay_ms, sends_mouse_up) in [
+            (0, true),
+            (panel_close_ms(), true),
+            (panel_close_ms(), false),
+        ] {
             let (_, mut cx) = app_with_right_panel(cx);
             let initial_width = bounds(&mut cx, panel).size.width;
             let start = begin_panel_drag(&mut cx, handle, growth);
@@ -182,7 +186,7 @@ fn releasing_either_collapsed_panel_commits_the_close(cx: &mut TestAppContext) {
             cx.simulate_mouse_move(reopened, None, Modifiers::none());
             cx.simulate_mouse_move(reopened, MouseButton::Left, Modifiers::none());
             cx.executor()
-                .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
+                .advance_clock(Duration::from_millis(panel_close_ms()));
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert!(
@@ -232,7 +236,7 @@ fn button_closing_either_panel_ends_its_active_drag(cx: &mut TestAppContext) {
             cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
         }
         cx.executor()
-            .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
+            .advance_clock(Duration::from_millis(panel_close_ms()));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
@@ -878,7 +882,9 @@ fn the_panel_only_has_a_large_fullscreen_button_at_its_top_edge(cx: &mut TestApp
     let (_, mut cx) = app_with_right_panel(cx);
     let panel = bounds(&mut cx, "right-panel");
     let button = bounds(&mut cx, "right-panel-fullscreen");
-    assert_eq!(button.size, size(px(34.), px(31.)));
+    // 按钮的命中盒与顶栏窗控钮同源:列宽 `WINDOW_CONTROL_WIDTH`、高 `BAR_SIZE`
+    // (见 `chrome::panel_toggle`)。引常量而不抄 34×31,改列宽时这里跟着变。
+    assert_eq!(button.size, size(px(WINDOW_CONTROL_WIDTH), px(BAR_SIZE)));
     assert_eq!(button.origin.y, panel.origin.y);
     assert_eq!(
         button.origin.x + button.size.width,
@@ -1027,7 +1033,7 @@ fn closing_the_panel_removes_its_top_edge_protection(cx: &mut TestAppContext) {
     click_right_panel_toggle(&mut cx);
     cx.simulate_mouse_move(point(x, px(80.)), None, Modifiers::none());
     cx.executor()
-        .advance_clock(Duration::from_millis(PANEL_CLOSE_MS));
+        .advance_clock(Duration::from_millis(panel_close_ms()));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 

@@ -5,7 +5,8 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    card_hover_ink, card_icon, elevated_surface, IconSurface, SurfaceLevel, BAR_SIZE, ICON_SIZE,
+    card_hover_ink, card_icon, elevated_surface, IconSurface, SurfaceLevel, BAR_SIZE,
+    DEFAULT_PANEL_WIDTH, ICON_SIZE,
 };
 use crate::project::Project;
 use crate::theme;
@@ -35,8 +36,22 @@ use crate::theme;
 /// 准则强行取奇数——那条讲的是 31px 栏里的居中盒子,卡这种「容器与边距都偶数」的居中不适用。
 pub(crate) const CARD_MAX_W: f32 = 680.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
-/// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 main.rs)。
+/// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
+/// 面板默认开着时卡至少还该有多宽——窗口宽度下限的**依据**。
+/// 面板手动拖到 480 的极端会把卡再挤到 ~200,属已知边界,不为它抬高下限。
+const CARD_COMFORT_W: f32 = 400.;
+/// 窗口宽度下限。值是个决定(800),**关系由下面那条编译期断言守**:面板默认开
+/// (`DEFAULT_PANEL_WIDTH`)时,主内容扣掉两侧边距后卡仍不窄于 [`CARD_COMFORT_W`]。
+///
+/// 以前 `main.rs` 直接写 800、注释说它由这几个数推出来;改 `CARD_MARGIN` 或面板默认宽时
+/// 那边不响。(2026-08-16 前钉 1080,是「卡固定 760 不自适应」时代的旧决策,与后来的
+/// 自适应意图脱节,导致缩窗时卡几乎不收窄、只涨边距。)
+pub(crate) const MIN_WINDOW_W: f32 = 800.;
+const _: () = assert!(
+    MIN_WINDOW_W - DEFAULT_PANEL_WIDTH - CARD_MARGIN * 2. >= CARD_COMFORT_W,
+    "窗口下限装不下「默认面板 + 两侧边距 + 舒适宽度的卡」,缩到最小时卡会被挤扁"
+);
 /// 裁切盒只给上方与两侧阴影留空间,负边距抵消留白,不改变卡片占位。
 const CARD_SHADOW_ROOM: f32 = 16.;
 
