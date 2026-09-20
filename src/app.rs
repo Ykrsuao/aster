@@ -90,11 +90,9 @@ impl RivusApp {
         // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
         let now = cx.background_executor().now();
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
-        // 「哪个控件护住哪条边」的决定在这里:当前只有右面板的全屏按钮,且只护顶边
-        // (它贴着顶缘,不护住的话鼠标去点它就会把顶栏唤出来、按钮当场移位)。
-        let held = EdgeSet::gather(|edge| {
-            edge == Edge::Top && self.right_panel.read(cx).holds_top_edge_at(ev.position)
-        });
+        // 「哪个控件护住哪条边」的决定在 `RightPanel::held_edges`——它与按钮范围同住,
+        // 再护一个控件只改那一处。
+        let held = self.right_panel.read(cx).held_edges(ev.position);
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,

@@ -1081,10 +1081,10 @@ fn preparing_a_panel_render_keeps_the_last_painted_button_protected(cx: &mut Tes
         size(px(1600.), px(900.)),
         |window, cx| {
             panel.update(cx, |panel, cx| {
-                assert!(panel.holds_top_edge_at(center));
+                assert!(panel.held_edges(center).get(Edge::Top));
                 // 准备元素不代表新一帧已经绘制,此时仍应使用屏上的按钮范围。
                 let _ = panel.render(window, cx);
-                assert!(panel.holds_top_edge_at(center));
+                assert!(panel.held_edges(center).get(Edge::Top));
             });
             gpui::div()
         },

@@ -10,6 +10,7 @@ use layout::PanelLayout;
 use crate::assets::icons;
 use crate::chrome::{panel_toggle, BAR_SIZE, ICON_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
+use crate::edge_gesture::{Edge, EdgeSet};
 use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
@@ -104,13 +105,20 @@ impl RightPanel {
         ((self.current_size(now) - normal) / span).clamp(0., 1.)
     }
 
-    pub fn holds_top_edge_at(&self, position: Point<Pixels>) -> bool {
-        self.is_target_open()
+    /// 本面板的控件要护住哪些边,不让边缘手势在鼠标去点它时把栏唤出来。
+    ///
+    /// **策略与数据同住**(2026-09-20 从 `app.rs` 搬来):当前只有全屏按钮,它贴着顶缘,
+    /// 所以只护顶边——不护的话鼠标去点它就会把顶栏唤出来、按钮当场移位。以前「只护 Top、
+    /// 只看右面板」那句写在根视图的 mouse-move 里,而按钮范围在这里:再护一个控件要动两个
+    /// 文件。面板收着或按钮尚未画出时不护(范围为空即不护)。
+    pub fn held_edges(&self, position: Point<Pixels>) -> EdgeSet {
+        let on_button = self.is_target_open()
             && self.fullscreen_button_bounds.is_some_and(|bounds| {
                 bounds
                     .dilate(px(CONTROL_GESTURE_MARGIN))
                     .contains(&position)
-            })
+            });
+        EdgeSet::gather(|edge| edge == Edge::Top && on_button)
     }
 
     /// 底栏按钮开合。**按钮与拖拽收起的账刻意不同**,这里只放按钮独有的那几笔:
@@ -122,7 +130,7 @@ impl RightPanel {
     /// 显隐本身走 [`RevealHost::open`] / [`RevealHost::close`] 的默认实现,与拖拽收起同一条路。
     /// 这里**不再**清 `fullscreen_button_bounds`(2026-09-19 删):收回动画那 410ms 面板还在
     /// 渲染,每一帧的 paint 都会把范围重新写回去,那一句从没活过一帧;真正挡住「面板关了
-    /// 还护顶边」的是 [`Self::holds_top_edge_at`] 里的 `is_target_open`,由
+    /// 还护顶边」的是 [`Self::held_edges`] 里的 `is_target_open`,由
     /// `app/tests.rs::closing_the_panel_removes_its_top_edge_protection` 守。
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.target() {

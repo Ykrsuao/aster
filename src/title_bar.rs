@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, Icon};
 
 use crate::assets::{icons, LOGO};
-use crate::chrome::{BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
+use crate::chrome::{bar_icon_ink, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -15,17 +15,21 @@ pub fn logo_img() -> impl IntoElement {
         .object_fit(ObjectFit::Contain)
 }
 
-/// 窗口控制按钮(— □ ×):自绘以统一进 #666666 图标灰体系——组件版把颜色
+/// 窗口控制按钮(— □ ×):自绘以统一进 chrome 的图标灰体系——组件版把颜色
 /// 写死为主题前景色(近黑),与侧栏/底栏图标不一致;图标用自绘 11px 网格
 /// 钉像素一族(icons/window-*.svg),线重一致且直边满实度,组件库自带的
 /// 三枚网格各异、缩小后发虚。点击/悬停命中交给系统窗口控制区
 /// (WindowControlArea),与组件同机制,无需自己处理事件。
+///
+/// 静置/悬停两色从 [`bar_icon_ink`] 取,与栏上其它图标同一个枚举出——以前这里自己引
+/// `theme::ICON` / `ICON_STRONG`,是唯一绕开 `chrome::IconEmphasis` 的着色点。
 fn control_button(
     id: &'static str,
     icon_path: &'static str,
     area: WindowControlArea,
     danger: bool,
 ) -> impl IntoElement {
+    let (idle, hover_ink) = bar_icon_ink();
     // 关闭钮沿用 Windows 惯例:悬停红底白叉;其余悬停浅灰底 + 图标加深
     let (hover_bg, hover_fg) = if danger {
         (
@@ -33,7 +37,7 @@ fn control_button(
             rgb(theme::WINDOW_CLOSE_HOVER_FG),
         )
     } else {
-        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(theme::ICON_STRONG))
+        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(hover_ink))
     };
     div()
         .id(id)
@@ -44,7 +48,7 @@ fn control_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .text_color(rgb(theme::ICON))
+        .text_color(rgb(idle))
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .window_control_area(area)
         // 11px 图标盒在 31px 栏居中落半像素、图形略偏上,mt 1px 把墨迹压到栏真中心(y=15)

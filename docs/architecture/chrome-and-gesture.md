@@ -11,6 +11,7 @@
 - **`ICON_SIZE = 13.`**:图标**盒**边长。与同为 13 的正文字号数值相同但各调各的,别拿它去设 `text_size`。
 - **派生值一律从源头算,不抄字面量**:`ICON_INSET = (BAR_SIZE - ICON_SIZE)/2 = 9`(图标在栏里居中的内缩,以前在 `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`);`ICON_GAP = ICON_GAP_HALF*2 + DIVIDER_W = 17`(相邻图标目视距,以前左柱写 `gap(px(17.))`、底栏写 `gap8+槽1+gap8`,同一个数两种编码只靠注释相连)。「居中落整像素」与「两条栏节奏同源」由 `chrome.rs` 末尾的测试守。`ICON_GAP` 的 17 与视觉准则里「11px 字钉 17px 行高」那个 17 数值相同但各调各的,别一起替。
 - **`WINDOW_CONTROL_WIDTH = 34.` / `DEFAULT_PANEL_WIDTH = 280.`**:前者是窗控钮与面板全屏钮共用的列宽(让上下两枚图标的中心落在同一条竖线上);后者是左侧会话面板的初始展开宽度。右侧面板的尺寸策略**不在这里**,在 `right_panel/layout.rs`。
+- **`bar_icon_ink()`**:栏上一枚普通图标的(静置, 悬停)两色,给**不走 `icon_shell` 的栏上图标**用——目前只有顶栏窗控钮(命中交给系统窗口控制区、悬停带底色,塞不进那个骨架)。以前 `title_bar.rs` 自己引 `theme::ICON` / `ICON_STRONG`,是唯一绕开 `IconEmphasis` 的着色点,`hovering_never_lightens_an_icon` 看不见它(2026-09-20 收口)。关闭钮悬停红底白叉是刻意的反相,不在此列。
 - **`chrome_icon(path, tooltip, placement)`**:底栏那些不可切换的可点图标(左柱三枚走 `chrome_nav`),静置灰、悬停加深、手型、同族浮层提示,用图标路径当元素 id——**前提是路径稳定**。返回**不透明元素**:曾经返回 `Stateful<Div>` 好让底栏开关在其上再挂 `on_click` 与 active 基色,代价是 12 个调用点全都能 `.bg()`/`.border_1()` 破掉「chrome 上禁止浮起小控件」这条硬规矩而毫无编译期阻力,真用到那份自由的只有 1 处。
 - **`card_icon(path, tooltip, placement)`**:图层2 输入卡上那一枚(当前只有附件图标),除**静置色浅一档**外与 `chrome_icon` 逐项相同。同一个 `theme::ICON` #666666 与底的亮度差在栏上是 137、在纯白卡上是 153,卡上的静置图标因此被读成常亮/选中态(2026-08-30 用户反馈「看起来就好像我选中他了」)。卡上那档取 `theme::TEXT_MUTED`,**与会话面板未选中行共用同一个令牌**——那条关系要编译期保证,两个等值常量会各自漂移。
 - **`IconSurface`(`Bar`/`Card`)**:「哪个表面取哪一档静置色」的唯一编码处。**是枚举而不是给 `icon_shell` 传裸 `u32`**——静置色只有两个合法值,裸 u32 能传进 `theme::BORDER` 之类而编译照过、测试照绿(同 `EdgeSpacer::new(axis, key)` 那个坑的形状)。卡底那一行有三个着色点(附件图标、模型选择器、卡底托盘)全部引它,各写一份 `TEXT_MUTED` 就是同一个决定三处编码。**悬停与 active 的加深终点不随表面变**,`icon_shell` 不把那两档交给调用方。
@@ -24,7 +25,7 @@
 
 三条垫片由根视图统一的全窗 mouse-move 驱动,四个常量:`TRIGGER 31` / `RELEASE 40` / `EXPAND_TRAVEL 8` / `TELEPORT 300`。
 
-规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、`EdgeLifecycle { target_open, occupied }` 与本次 `held` 保持边集合,输出该展开/收回哪几条边。两个同型生命周期 `EdgeSet` 收进具名结构,构造点没有传反语义的机会。`app.rs::handle_mouse_move` 读取生命周期和局部控件优先区域,再把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——规则均有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
+规则本身是**纯决策**,关在 `edge_gesture.rs::EdgeGesture::on_move` 里,不碰 `Context`/`Entity`/`Window`:输入鼠标位置、视口高、`EdgeLifecycle { target_open, occupied }` 与本次 `held` 保持边集合,输出该展开/收回哪几条边。两个同型生命周期 `EdgeSet` 收进具名结构,构造点没有传反语义的机会。`app.rs::handle_mouse_move` 读取生命周期,向右面板要 `held_edges(position)`(**「哪个控件护哪条边」的策略与按钮范围同住在 `right_panel.rs`**,2026-09-20 从根视图搬去:再护一个控件只改那一处),再把决策落到对应垫片上。**改这里的规则务必先看本模块的测试**——规则均有对应用例,且经过变异验证(故意破坏规则时测试确实会红)。
 
 三条边的判据全部由「鼠标到该边的距离」导出(`Edge::distance`),不按边各写一套坐标比较;方向差异收在 `Edge::toward`(朝该边为正)。触发区宽度取 `chrome::BAR_SIZE`。
 

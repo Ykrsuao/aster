@@ -346,6 +346,18 @@ pub(crate) fn card_hover_ink() -> u32 {
     IconEmphasis::Idle.hovered()
 }
 
+/// 图层1 栏上一枚普通图标的(静置, 悬停)两色——给**不走 [`icon_shell`] 的栏上图标**用。
+///
+/// 目前只有顶栏窗控钮:它的命中要交给系统窗口控制区、悬停还带底色(Windows 惯例,
+/// 是「chrome 上禁止浮起小控件」那条硬规矩的既定例外),塞不进 `icon_shell` 的骨架。
+/// 以前它自己写 `theme::ICON` / `theme::ICON_STRONG`(title_bar.rs),第六处图标着色绕开了
+/// [`IconEmphasis`],`hovering_never_lightens_an_icon` 看不见它;现在两色从同一个枚举取,
+/// 那条测试顺带覆盖。关闭钮悬停红底白叉是刻意的反相,不在此列。
+pub(crate) fn bar_icon_ink() -> (u32, u32) {
+    let emphasis = IconEmphasis::Idle;
+    (emphasis.base(IconSurface::Bar), emphasis.hovered())
+}
+
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
 /// 对外保持不透明元素。
 ///
