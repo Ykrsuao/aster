@@ -36,4 +36,5 @@
 - 拖拽的三段接线与两个载荷类型全在 `drag_session.rs`,见上一节。按钮开合、全屏按钮/Escape 切换同样终止旧拖拽,**拖拽收起本身不终止**(那两句在各自的 `toggle` / `begin_resize` 里)。
 - 底栏文件树右侧的开关只控制 `RightPanel`,与左侧独立。图标随目标态切换 `PANEL_RIGHT` / `PANEL_RIGHT_FILLED`,提示同步切换“展开面板”/“关闭面板”,采用与左侧相同的 1.5 描边和 active/hover 配色。**两个开关的「图标 / 提示 / active 随目标态翻转」只有一份编码**(`status_bar.rs::panel_switch`,2026-09-19):原先左右各写一遍三段 `if open`,改文案漏一侧就左右不一致。
 - **两侧面板的显隐都走 `RevealHost::open` / `close`**(2026-09-19):右面板的 `toggle` 原先自己 `set_target`,与拖拽收起走的 `close` 是两条路;现在 `toggle` 只做按钮独有的账(终止拖拽 + 重开策略 + 焦点),显隐交给同一对动词。顺带删掉 `toggle` 里那句清护边区——收回动画期间每帧 paint 都会把范围写回,它从没活过一帧(见 `chrome-and-gesture.md` 控件优先一条)。
+- **全屏按钮护顶边的策略与范围同住在这里**(2026-09-20 从 `app.rs` 搬来):`held_edges(position)` 回答「本面板的控件要护住哪些边」——面板目标态开着、且鼠标在全屏按钮范围外扩 `CONTROL_GESTURE_MARGIN`(4px)内时只护顶边,否则空集。范围由 `panel_controls` 里那个无绘制 `canvas` 的 paint 回调写进 `fullscreen_button_bounds`,准备/复用元素不清、关面板也不清(收着靠目标态挡)。改按钮列宽、或把范围采集挪到 prepaint 时,先跑 `app/tests.rs` 里那组护边测试(从 `the_fullscreen_buttons_padding_is_clickable_without_revealing_the_top_bar` 到 `the_panel_button_holds_only_the_top_edge`),它们是这条策略的变异护栏;规则本身的展开/收回判据仍在 `chrome-and-gesture.md` 控件优先一条。
 

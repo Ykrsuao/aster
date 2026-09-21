@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, Icon};
 
 use crate::assets::{icons, LOGO};
-use crate::chrome::{bar_icon_ink, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
+use crate::chrome::{hover_ink, IconSurface, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
 use crate::theme;
 
 /// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
@@ -21,23 +21,28 @@ pub fn logo_img() -> impl IntoElement {
 /// 三枚网格各异、缩小后发虚。点击/悬停命中交给系统窗口控制区
 /// (WindowControlArea),与组件同机制,无需自己处理事件。
 ///
-/// 静置/悬停两色从 [`bar_icon_ink`] 取,与栏上其它图标同一个枚举出——以前这里自己引
-/// `theme::ICON` / `ICON_STRONG`,是唯一绕开 `chrome::IconEmphasis` 的着色点。
+/// 静置色从 [`IconSurface::Bar`] 取、悬停终点从 [`hover_ink`] 取,与栏上其它图标同一个枚举出
+/// ——以前这里自己引 `theme::ICON` / `ICON_STRONG`,绕开了 `chrome::IconEmphasis`。**两个值
+/// 分两个具名入口拿**:曾打包成 `chrome::bar_icon_ink() -> (u32, u32)`,元组两元素调换编译
+/// 照过、测试照绿,而这三枚钮没有任何测试盯颜色(2026-09-21 撤);两个入口的深浅关系由
+/// `chrome.rs` 的测试守。
 fn control_button(
     id: &'static str,
     icon_path: &'static str,
     area: WindowControlArea,
     danger: bool,
 ) -> impl IntoElement {
-    let (idle, hover_ink) = bar_icon_ink();
-    // 关闭钮沿用 Windows 惯例:悬停红底白叉;其余悬停浅灰底 + 图标加深
+    // 关闭钮沿用 Windows 惯例:悬停红底白叉;其余悬停浅灰底 + 图标加深。
+    // 这份悬停底色是「chrome 上禁止带底色/描边的浮起小控件」那条硬规矩**登记在案的唯一例外**
+    // (CLAUDE.md 与 docs/architecture/layers.md 规矩旁边都写了):静置仍裸、与底同平面,
+    // 只在悬停时按系统窗控惯例给反馈。别拿它当先例给别的 chrome 控件加底色。
     let (hover_bg, hover_fg) = if danger {
         (
             rgb(theme::WINDOW_CLOSE_HOVER_BG),
             rgb(theme::WINDOW_CLOSE_HOVER_FG),
         )
     } else {
-        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(hover_ink))
+        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(hover_ink()))
     };
     div()
         .id(id)
@@ -48,7 +53,7 @@ fn control_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .text_color(rgb(idle))
+        .text_color(rgb(IconSurface::Bar.idle()))
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .window_control_area(area)
         // 11px 图标盒在 31px 栏居中落半像素、图形略偏上,mt 1px 把墨迹压到栏真中心(y=15)

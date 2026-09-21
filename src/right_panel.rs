@@ -109,8 +109,16 @@ impl RightPanel {
     ///
     /// **策略与数据同住**(2026-09-20 从 `app.rs` 搬来):当前只有全屏按钮,它贴着顶缘,
     /// 所以只护顶边——不护的话鼠标去点它就会把顶栏唤出来、按钮当场移位。以前「只护 Top、
-    /// 只看右面板」那句写在根视图的 mouse-move 里,而按钮范围在这里:再护一个控件要动两个
-    /// 文件。面板收着或按钮尚未画出时不护(范围为空即不护)。
+    /// 只看右面板」那句写在根视图的 mouse-move 里,而按钮范围在这里:本面板再护一个控件要动
+    /// 两个文件。**只管本面板**:`app.rs` 仍把右面板写死为唯一供边者,别的面板要护边得在那里
+    /// 合并(`EdgeSet` 没有并集),不是往这里塞。
+    ///
+    /// 面板收着时由 `is_target_open` 挡——范围**不清**,见 [`Self::toggle`];按钮从未画过时范围
+    /// 为空,亦不护。
+    ///
+    /// 「只护顶边、不多护一条」由 `app/tests.rs::the_panel_button_holds_only_the_top_edge` 守
+    /// (2026-09-21 补):同组其它护边用例只读顶边垫片,把这里改成「除底边全护」它们照绿,
+    /// 而开着的左柱/底栏会因 held 边跳过收回判据(`EdgeGesture::on_move`)不再自动收回。
     pub fn held_edges(&self, position: Point<Pixels>) -> EdgeSet {
         let on_button = self.is_target_open()
             && self.fullscreen_button_bounds.is_some_and(|bounds| {

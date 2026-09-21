@@ -1,4 +1,4 @@
-use super::{Edge, RivusApp};
+use super::{Edge, EdgeSet, RivusApp};
 use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::reveal::{RevealHost as _, Timing};
 use crate::right_panel::layout::normal_max_width;
@@ -1091,4 +1091,33 @@ fn preparing_a_panel_render_keeps_the_last_painted_button_protected(cx: &mut Tes
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
+}
+
+/// 全屏按钮**只护顶边,不多护一条**;按钮之外一条都不护。
+///
+/// 同组其它护边用例只读顶边垫片、或只问 `.get(Edge::Top)`:把 `held_edges` 改成「除底边
+/// 全护」它们照绿,而后果在屏上——先唤出左柱再把鼠标移到全屏钮上,左柱因 held 边跳过
+/// 收回判据(`EdgeGesture::on_move`)不再自动收回。这条盯的是**整个集合**,不是顶边那一位。
+#[gpui::test]
+fn the_panel_button_holds_only_the_top_edge(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    let button = bounds(&mut cx, "right-panel-fullscreen");
+    let center = point(
+        button.origin.x + button.size.width / 2.,
+        button.origin.y + button.size.height / 2.,
+    );
+    let off_button = point(center.x, center.y + px(60.));
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel.read(cx);
+        assert_eq!(
+            panel.held_edges(center),
+            EdgeSet::gather(|edge| edge == Edge::Top),
+            "按钮上只该护顶边"
+        );
+        assert_eq!(
+            panel.held_edges(off_button),
+            EdgeSet::default(),
+            "按钮之外一条都不该护"
+        );
+    });
 }

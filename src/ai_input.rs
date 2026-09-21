@@ -5,7 +5,7 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    card_hover_ink, card_icon, elevated_surface, IconSurface, SurfaceLevel, BAR_SIZE,
+    card_icon, elevated_surface, hover_ink, IconSurface, SurfaceLevel, BAR_SIZE,
     DEFAULT_PANEL_WIDTH, ICON_SIZE,
 };
 use crate::project::Project;
@@ -236,7 +236,7 @@ fn model_selector() -> impl IntoElement {
         .gap(px(4.))
         .cursor_pointer()
         .text_color(rgb(IconSurface::Card.idle()))
-        .hover(|s| s.text_color(rgb(card_hover_ink())))
+        .hover(|s| s.text_color(rgb(hover_ink())))
         .child(
             // 常规字重:SEMIBOLD 在 12px 灰字上显重(2026-07-08 真机对比用户选定)
             div().text_size(px(12.)).child("Selecta Model"),
@@ -392,7 +392,7 @@ fn project_tray(
                         // 2026-08-30 之前它留在 `theme::ICON` 中性灰,而隔 8px 的托盘文字
                         // 已是 `TEXT_MUTED` 蓝灰,同一条托盘里两个色族。
                         .text_color(rgb(IconSurface::Card.idle()))
-                        .group_hover("project-tray-hit", |s| s.text_color(rgb(card_hover_ink())))
+                        .group_hover("project-tray-hit", |s| s.text_color(rgb(hover_ink())))
                         .when(has_project, |icon| {
                             icon.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, _, cx| {
@@ -434,7 +434,7 @@ fn project_tray(
                         .text_ellipsis_middle()
                         .text_size(px(13.))
                         .text_color(rgb(theme::TEXT_MUTED))
-                        .group_hover("project-tray-hit", |s| s.text_color(rgb(card_hover_ink())))
+                        .group_hover("project-tray-hit", |s| s.text_color(rgb(hover_ink())))
                         .child(label),
                 ),
         )

@@ -35,7 +35,9 @@ pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
 /// 发送钮上的箭头:墨底上的反白前景。
 pub const SEND_FG: u32 = 0xFFFFFF;
-/// 图层1 三条栏的图标静置灰(顶条自设色,左柱与底栏经 `chrome::chrome_icon`)。
+/// 图层1 三条栏的图标静置灰。**只由 `chrome::IconSurface::Bar` 引用**:栏上任何着色点——左柱与
+/// 底栏经 `chrome::icon_shell` 一族、顶栏窗控钮经 `IconSurface::Bar.idle()`——都从 chrome 取,
+/// 不直接引这个令牌(2026-09-20 收口,此前顶条自己引)。
 /// 中性灰,不属下面那族蓝灰;图层2 卡上那一档走 `TEXT_MUTED`,分工见 `chrome::IconSurface`。
 pub const ICON: u32 = 0x666666;
 /// 悬停 / active 的加深终点。chrome 图标、卡上图标、面板选中行共用一个终点。
@@ -324,8 +326,8 @@ mod tests {
     #[test]
     fn the_card_idle_grey_is_lighter_than_the_bar_idle_grey() {
         // 「卡上静置图标比栏上浅一档」是 chrome::IconSurface 两个变体存在的前提
-        // (2026-08-30:同一个 ICON 在纯白卡上与底的亮度差 153、在栏上只有 137,
-        // 卡上因此显重、被读成选中态)。谁传哪一档由类型守,但**哪一档更浅**得靠这条——
+        // (2026-08-30:同一个 ICON 在纯白卡上与底的亮度差 153、在当时的暖灰栏底上只有 137,
+        // 现栏底 CHROME_BG 下是 134;卡上因此显重、被读成选中态)。谁传哪一档由类型守,但**哪一档更浅**得靠这条——
         // 把 TEXT_MUTED 调得比 ICON 深,两个变体就白分了,而编译器不会响。
         assert!(
             g(TEXT_MUTED) > g(ICON),
@@ -338,8 +340,9 @@ mod tests {
     #[test]
     fn both_idle_greys_darken_toward_the_same_endpoint() {
         // 悬停 / active 的加深终点只有一个,两档静置色都必须比它浅——否则「悬停加深」
-        // 在某个表面上会变成「悬停变浅」。三个入口共用 ICON_STRONG 这一点由
-        // chrome::icon_shell 不把该档交给调用方来保证,这里守的是方向。
+        // 在某个表面上会变成「悬停变浅」。凡走 chrome::IconEmphasis 的着色点共用 ICON_STRONG
+        // 这一点由 chrome::icon_shell 不把该档交给调用方来保证(骨架外的走 chrome::hover_ink),
+        // 这里守的是方向。
         for (name, idle) in [("栏上 ICON", ICON), ("卡上 TEXT_MUTED", TEXT_MUTED)] {
             assert!(
                 g(idle) > g(ICON_STRONG),

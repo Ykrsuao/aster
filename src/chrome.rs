@@ -165,7 +165,7 @@ impl IconEmphasis {
 }
 
 /// 图标所在的表面,决定静置色那一档——**只决定静置色**;悬停与 active 的加深终点
-/// 三个入口共用一个,不随表面变(见 [`icon_shell`])。
+/// 凡走 [`IconEmphasis`] 的着色点共用一个,不随表面变(见 [`icon_shell`])。
 ///
 /// **是枚举而不是直接传 `u32`**:静置色只有两个合法值,裸 u32 让调用方能传进
 /// `theme::BORDER` 之类,编译照过、测试照绿,只有肉眼能发现——同 CLAUDE.md 里
@@ -176,9 +176,9 @@ impl IconEmphasis {
 /// `theme::TEXT_MUTED` 的话,改这一档要记得改三处而没有任何东西会提醒。
 #[derive(Clone, Copy)]
 pub enum IconSurface {
-    /// 图层1 三条栏(#F2F1ED 暖灰底)。
+    /// 图层1 三条栏(`theme::CHROME_BG` 中性灰底)。
     Bar,
-    /// 图层2 输入卡(纯白)与卡底托盘(#F9F8F5)。静置色浅一档,理由见 [`card_icon`]。
+    /// 图层2 输入卡(纯白 `CONTENT_BG`)与卡底托盘(`PANEL_SIDE_BG`)。静置色浅一档,理由见 [`card_icon`]。
     Card,
 }
 
@@ -256,9 +256,10 @@ pub fn chrome_nav(
 /// 输入卡上的可点图标:除静置色外与 [`chrome_icon`] 逐项相同。
 ///
 /// **静置色取会话面板未选中行那一档([`IconSurface::Card`] → `theme::TEXT_MUTED`),
-/// 比栏上那档浅。** 同一个 `theme::ICON` #666666 与底的亮度差在栏的 #F2F1ED 上是
-/// 137、在纯白卡上是 153,卡上的静置图标因此读起来像常亮/选中态
-/// (2026-08-30 用户反馈「看起来就好像我选中他了」)。
+/// 比栏上那档浅。** 同一个 `theme::ICON` #666666 与底的 G 通道差在栏底 `CHROME_BG`(#ECECEC)
+/// 上是 134、在纯白卡上是 153,卡上的静置图标因此读起来像常亮/选中态
+/// (2026-08-30 用户反馈「看起来就好像我选中他了」;反馈时栏底还是暖灰 #F2F1ED、当时记的差是 137,
+/// 后来换成中性灰,按令牌复算结论不变)。
 ///
 /// **刻意复用面板那个令牌而不是另起一个等值常量**:「卡上静置图标 = 面板未选中行图标」
 /// 这条关系要由编译期保证,两个常量会各自漂移(同 `theme.rs` 里 TEXT_PLACEHOLDER
@@ -336,33 +337,29 @@ pub fn panel_toggle(
     .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// 图层2 卡底那一行的**悬停终点**。
+/// 图标悬停的**加深终点**,给**不走 [`icon_shell`] 的着色点**用。
 ///
-/// 与 [`icon_shell`] 里 Idle 档的 hovered 是同一个值——卡底有三个着色点(附件图标走
-/// [`card_icon`],模型选择器与卡底托盘自己设悬停色),各写一份 `theme::ICON_STRONG` 就是
-/// 同一个决定三处编码:改悬停终点时会漏掉两处,而 `hovering_never_lightens_an_icon`
-/// 只走枚举、看不见那三份拷贝。悬停**终点不随表面变**,所以这里只出一个值、不给选择。
-pub(crate) fn card_hover_ink() -> u32 {
+/// 与 [`icon_shell`] 里 Idle 档的 hovered 是同一个值。骨架外自己设悬停色的着色点有两组:
+/// 图层2 卡底那一行(模型选择器与卡底托盘;附件图标走 [`card_icon`]),以及图层1 顶栏的
+/// 窗控钮(命中交给系统窗口控制区、悬停还带底色,塞不进骨架)。各写一份 `theme::ICON_STRONG`
+/// 就是同一个决定多处编码:改悬停终点时会漏掉几处,而 `hovering_never_lightens_an_icon`
+/// 只走枚举、看不见那些拷贝。悬停**终点不随表面变**,所以这里只出一个值、不给选择;
+/// 静置色仍由调用方按表面从 [`IconSurface::idle`] 取。
+///
+/// **静置与悬停分两个具名入口拿,不打包成元组**:曾有 `bar_icon_ink() -> (u32, u32)` 给窗控钮
+/// 一次取两色,同型元组两个元素调换编译照过、测试照绿(窗控钮没有任何测试盯颜色),而它
+/// 自称被 `hovering_never_lightens_an_icon` 覆盖——那条测试根本不调用它(2026-09-21 撤,
+/// 同 [`IconSurface`] 那条注释里的坑)。终点比两档静置色都深由
+/// `the_hover_ink_deepens_past_both_idle_greys` 守,`IconSurface::Bar` 那一轮就是窗控钮。
+pub(crate) fn hover_ink() -> u32 {
     IconEmphasis::Idle.hovered()
-}
-
-/// 图层1 栏上一枚普通图标的(静置, 悬停)两色——给**不走 [`icon_shell`] 的栏上图标**用。
-///
-/// 目前只有顶栏窗控钮:它的命中要交给系统窗口控制区、悬停还带底色(Windows 惯例,
-/// 是「chrome 上禁止浮起小控件」那条硬规矩的既定例外),塞不进 `icon_shell` 的骨架。
-/// 以前它自己写 `theme::ICON` / `theme::ICON_STRONG`(title_bar.rs),第六处图标着色绕开了
-/// [`IconEmphasis`],`hovering_never_lightens_an_icon` 看不见它;现在两色从同一个枚举取,
-/// 那条测试顺带覆盖。关闭钮悬停红底白叉是刻意的反相,不在此列。
-pub(crate) fn bar_icon_ink() -> (u32, u32) {
-    let emphasis = IconEmphasis::Idle;
-    (emphasis.base(IconSurface::Bar), emphasis.hovered())
 }
 
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
 /// 对外保持不透明元素。
 ///
 /// 静置色由调用方按表面选([`IconSurface`]);**悬停与 active 那两档不给**——
-/// 那两档是「同一个加深终点」,三个入口一致才谈得上统一手感,交出去就会有人各调一份。
+/// 那两档是「同一个加深终点」,所有入口一致才谈得上统一手感,交出去就会有人各调一份。
 ///
 /// 颜色设在包装层而非 Icon 上——Icon 不设色时继承 window 文字色,hover 才能生效。
 fn icon_shell(
@@ -388,8 +385,8 @@ mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
     use super::{
-        card_hover_ink, elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE,
-        DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
+        elevated_surface, hover_ink, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W,
+        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
     };
 
     #[test]
@@ -473,20 +470,21 @@ mod tests {
         }
     }
 
-    /// **卡底那一行的悬停终点必须比两档静置色都深。**
+    /// **骨架外的悬停终点必须比两档静置色都深。**
     ///
-    /// 卡底有三个着色点走 [`card_hover_ink`](附件图标、模型选择器、卡底托盘)。它们是
-    /// 手写悬停色的那三处,`hovering_never_lightens_an_icon` 走枚举、看不见它们——这条
-    /// 盯的就是那个值本身:它一浅,卡底悬停就变成「悬停变浅」。
+    /// 卡底那一行(模型选择器、卡底托盘)与顶栏窗控钮走 [`hover_ink`] 自己设悬停色,
+    /// `hovering_never_lightens_an_icon` 走枚举、看不见它们——这条盯的就是那个值本身:
+    /// 它一浅,那些地方的悬停就变成「悬停变浅」。`IconSurface::Bar` 那一轮对应窗控钮
+    /// (静置取 `IconSurface::Bar.idle()`),`Card` 那一轮对应卡底。
     #[test]
-    fn the_card_row_hover_ink_deepens_past_both_idle_greys() {
+    fn the_hover_ink_deepens_past_both_idle_greys() {
         let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
         for surface in [IconSurface::Bar, IconSurface::Card] {
             assert!(
-                g(card_hover_ink()) < g(surface.idle()),
-                "卡底悬停终点没有比静置更深:静置 G={} → 悬停 G={}",
+                g(hover_ink()) < g(surface.idle()),
+                "悬停终点没有比静置更深:静置 G={} → 悬停 G={}",
                 g(surface.idle()),
-                g(card_hover_ink()),
+                g(hover_ink()),
             );
         }
     }
