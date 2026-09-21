@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 不用 dtolnay/rust-toolchain:rust-toolchain.toml 已经钉了 1.95.0 与
+      # 不用 dtolnay/rust-toolchain:rust-toolchain.toml 已经钉了 1.98.1 与
       # clippy/rustfmt 两个 component,rustup 会自己照它装。工具链版本因此只有
       # 一处编码,CI 与本地不会漂。
       - name: 显示工具链

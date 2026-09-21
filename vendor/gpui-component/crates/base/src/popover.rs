@@ -7,12 +7,19 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 
-use crate::{GlobalState, Popup, Selectable, actions::Cancel};
+use crate::{
+    DeferredPopover, GlobalState, Popup, ResolvedPosition, Selectable,
+    actions::{Cancel, Confirm},
+};
 
 const CONTEXT: &str = "Popover";
 
 pub(crate) fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", Cancel, Some(CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
+        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        KeyBinding::new("space", Confirm { secondary: false }, Some(CONTEXT)),
+    ]);
 }
 
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -29,6 +36,9 @@ pub struct PopoverState {
     open: bool,
     on_open_change: Option<OpenChangeHandler>,
     dismiss_subscription: Option<Subscription>,
+    /// Held while open, so that a state collected without being closed — this
+    /// lives in element state — takes its registration with it.
+    deferred_context: Option<DeferredPopover>,
 }
 
 impl PopoverState {
@@ -40,6 +50,7 @@ impl PopoverState {
             open: default_open,
             on_open_change: None,
             dismiss_subscription: None,
+            deferred_context: None,
         }
     }
 
@@ -62,16 +73,29 @@ impl PopoverState {
     #[doc(hidden)]
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
-        if open {
-            GlobalState::register_deferred_popover(&self.focus_handle, cx);
-        } else {
-            GlobalState::unregister_deferred_popover(&self.focus_handle, cx);
-        }
+        self.deferred_context = open.then(|| GlobalState::register_deferred_popover(cx));
+    }
+
+    #[doc(hidden)]
+    pub fn sync_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.transition_to(open, false, window, cx);
     }
 
     #[doc(hidden)]
     pub fn toggle_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opening = !self.open;
+        self.transition_to(!self.open, true, window, cx);
+    }
+
+    fn transition_to(
+        &mut self,
+        opening: bool,
+        announce: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open == opening {
+            return;
+        }
         if opening {
             self.previous_focus_handle = window.focused(cx);
         }
@@ -100,8 +124,8 @@ impl PopoverState {
             }
         }
 
-        if let Some(callback) = self.on_open_change.as_ref() {
-            callback(&self.open, window, cx);
+        if announce && let Some(callback) = self.on_open_change.as_ref() {
+            callback(&opening, window, cx);
         }
         cx.notify();
     }
@@ -145,6 +169,8 @@ type ContentBuilder =
 pub struct Popover {
     id: ElementId,
     anchor: Anchor,
+    offset: gpui::Pixels,
+    on_position: Option<Box<dyn Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>)>>,
     default_open: bool,
     open: Option<bool>,
     tracked_focus_handle: Option<FocusHandle>,
@@ -160,6 +186,8 @@ impl Popover {
         Self {
             id: id.into(),
             anchor: Anchor::TopLeft,
+            offset: gpui::px(0.),
+            on_position: None,
             default_open: false,
             open: None,
             tracked_focus_handle: None,
@@ -176,6 +204,21 @@ impl Popover {
         self
     }
 
+    /// Gap from the trigger along the anchor's outward direction, zero by default.
+    pub fn offset(mut self, offset: gpui::Pixels) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Observe geometry to supply presentation such as a pointer arrow.
+    pub fn on_position(
+        mut self,
+        callback: impl Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>) + 'static,
+    ) -> Self {
+        self.on_position = Some(Box::new(callback));
+        self
+    }
+
     pub fn mouse_button(mut self, mouse_button: MouseButton) -> Self {
         self.mouse_button = mouse_button;
         self
@@ -186,8 +229,8 @@ impl Popover {
         T: Selectable + IntoElement + 'static,
     {
         self.trigger = Some(Box::new(|is_open, _, _| {
-            let selected = trigger.is_selected();
-            trigger.selected(selected || is_open).into_any_element()
+            let open = trigger.is_open();
+            trigger.open(open || is_open).into_any_element()
         }));
         self
     }
@@ -251,7 +294,7 @@ impl RenderOnce for Popover {
             state.track_focus(self.tracked_focus_handle);
             state.set_on_open_change(self.on_open_change);
             if let Some(open) = self.open {
-                state.set_open(open, cx);
+                state.sync_open(open, window, cx);
             }
         });
 
@@ -263,13 +306,26 @@ impl RenderOnce for Popover {
         let parent_view_id = window.current_view();
         let popup = Popup::new(self.id, trigger(open, window, cx))
             .anchor(self.anchor)
+            .offset(self.offset)
+            .when_some(self.on_position, |this, callback| {
+                this.on_position(callback)
+            })
+            .key_context(CONTEXT)
+            .on_action({
+                let state = state.clone();
+                move |_: &Confirm, window, cx| {
+                    state.update(cx, |state, cx| state.toggle_open(window, cx));
+                    cx.notify(parent_view_id);
+                }
+            })
             .on_mouse_down(self.mouse_button, {
                 let state = state.clone();
                 move |_, window, cx| {
                     cx.stop_propagation();
                     state.update(cx, |state, cx| {
-                        state.set_open(open, cx);
-                        state.toggle_open(window, cx);
+                        if state.is_open() == open {
+                            state.toggle_open(window, cx);
+                        }
                     });
                     cx.notify(parent_view_id);
                 }
@@ -311,6 +367,24 @@ mod tests {
     use gpui::{AppContext as _, Context, Render, Styled as _, point, px};
     use std::{cell::RefCell, rc::Rc};
 
+    /// Popover state lives in element state, which is collected as soon as it
+    /// stops being rendered — a trigger scrolled out of a virtual list, a panel
+    /// closed with its menu open. A registration that outlived it would leave
+    /// the application believing a popup is open for the rest of the session.
+    #[gpui::test]
+    fn a_state_dropped_while_open_closes_the_deferred_context(cx: &mut gpui::TestAppContext) {
+        let state = cx.update(|cx| {
+            GlobalState::init(cx);
+            let state = cx.new(|cx| PopoverState::new(false, cx));
+            state.update(cx, |state, cx| state.set_open(true, cx));
+            assert!(GlobalState::is_in_deferred_context(cx));
+            state
+        });
+
+        cx.update(|_| drop(state));
+        cx.update(|cx| assert!(!GlobalState::is_in_deferred_context(cx)));
+    }
+
     #[gpui::test]
     fn open_state_registers_and_unregisters_deferred_context(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
@@ -330,6 +404,26 @@ mod tests {
     struct PopoverHarness {
         changes: Rc<RefCell<Vec<bool>>>,
         default_open: bool,
+    }
+
+    struct KeyboardPopoverHarness {
+        trigger_focus: FocusHandle,
+    }
+
+    impl Render for KeyboardPopoverHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Popover::new("keyboard-popover")
+                .trigger(
+                    crate::Button::new("keyboard-trigger")
+                        .track_focus(&self.trigger_focus)
+                        .child("Open"),
+                )
+                .content(|_, _, _| {
+                    div()
+                        .debug_selector(|| "keyboard-popover-content".into())
+                        .size(px(40.))
+                })
+        }
     }
 
     impl Render for PopoverHarness {
@@ -367,7 +461,7 @@ mod tests {
         cx.simulate_click(point(px(300.), px(300.)), Default::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_none());
-        assert_eq!(&*changes.borrow(), &[true, false, false]);
+        assert_eq!(&*changes.borrow(), &[true, false]);
     }
 
     #[gpui::test]
@@ -380,5 +474,102 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_some());
+    }
+
+    /// A trigger that keeps "open" and "selected" apart, the way a downstream
+    /// sidebar row does: it is selected when it is the current view, and open
+    /// only while its popover is showing.
+    #[derive(IntoElement)]
+    struct RecordingTrigger {
+        calls: Rc<RefCell<Vec<(&'static str, bool)>>>,
+        selected: bool,
+        open: bool,
+    }
+
+    impl Selectable for RecordingTrigger {
+        fn selected(mut self, selected: bool) -> Self {
+            self.calls.borrow_mut().push(("selected", selected));
+            self.selected = selected;
+            self
+        }
+
+        fn is_selected(&self) -> bool {
+            self.selected
+        }
+
+        fn open(mut self, open: bool) -> Self {
+            self.calls.borrow_mut().push(("open", open));
+            self.open = open;
+            self
+        }
+
+        fn is_open(&self) -> bool {
+            self.open
+        }
+    }
+
+    impl RenderOnce for RecordingTrigger {
+        fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+            div().size(px(40.)).child("Open")
+        }
+    }
+
+    struct RecordingTriggerHarness {
+        calls: Rc<RefCell<Vec<(&'static str, bool)>>>,
+    }
+
+    impl Render for RecordingTriggerHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Popover::new("recording-popover")
+                .trigger(RecordingTrigger {
+                    calls: self.calls.clone(),
+                    selected: false,
+                    open: false,
+                })
+                .content(|_, _, _| div().size(px(40.)))
+        }
+    }
+
+    #[gpui::test]
+    fn an_open_popover_tells_its_trigger_it_is_open_not_selected(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let calls = calls.clone();
+            move |_, _| RecordingTriggerHarness { calls }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        calls.borrow_mut().clear();
+
+        cx.simulate_click(point(px(20.), px(10.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let calls = calls.borrow();
+        assert!(
+            calls.contains(&("open", true)),
+            "an open popover marks its trigger open, got {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|(name, _)| *name == "selected"),
+            "opening must not touch the trigger's own selection, got {calls:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn keyboard_activation_opens_the_popover(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|_, cx| KeyboardPopoverHarness {
+            trigger_focus: cx.focus_handle(),
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.update(|window, cx| {
+            let focus = view.read(cx).trigger_focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(cx.debug_bounds("keyboard-popover-content").is_some());
     }
 }

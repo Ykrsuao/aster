@@ -1,3 +1,4 @@
+use crate::TestSupportExt as _;
 use std::rc::Rc;
 
 use crate::{h_flex, styled::StyledExt as _, v_flex};
@@ -5,7 +6,7 @@ use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui::{
     AnyElement, App, Context, ElementId, Empty, Entity, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, ParentElement, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 
 /// A controlled calendar value.
@@ -150,6 +151,14 @@ impl CalendarView {
     }
     pub fn is_year(self) -> bool {
         self == Self::Year
+    }
+}
+
+fn picker_grid_layout(view: CalendarView) -> Option<(u16, f32)> {
+    match view {
+        CalendarView::Day => None,
+        CalendarView::Month => Some((3, 4.)),
+        CalendarView::Year => Some((5, 4.)),
     }
 }
 
@@ -482,7 +491,7 @@ impl CalendarItemState {
 /// An unstyled, pre-wired calendar item passed to the item slot.
 #[derive(IntoElement)]
 pub struct CalendarItem {
-    base: gpui::Stateful<gpui::Div>,
+    base: crate::ObservedElement<gpui::Stateful<gpui::Div>>,
     state: CalendarItemState,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -491,12 +500,18 @@ pub struct CalendarItem {
 impl CalendarItem {
     fn new(id: impl Into<ElementId>, state: CalendarItemState) -> Self {
         Self {
-            base: div().id(id.into()),
+            base: div().id(id.into()).test_support(),
             state,
             style: StyleRefinement::default(),
             children: vec![],
         }
     }
+    // Keep the default visible label available to assistive technology even
+    // when a presentation assigns a role that does not derive a name from children.
+    fn with_label(self, label: SharedString) -> Self {
+        self.aria_label(label.clone()).child(label)
+    }
+
     pub fn item_state(&self) -> CalendarItemState {
         self.state
     }
@@ -520,6 +535,11 @@ impl Styled for CalendarItem {
 impl InteractiveElement for CalendarItem {
     fn interactivity(&mut self) -> &mut gpui::Interactivity {
         self.base.interactivity()
+    }
+
+    fn track_focus(mut self, handle: &gpui::FocusHandle) -> Self {
+        self.base = self.base.track_focus(handle);
+        self
     }
 }
 impl StatefulInteractiveElement for CalendarItem {}
@@ -597,7 +617,12 @@ impl Calendar {
         cx: &mut App,
     ) -> AnyElement {
         let label = (self.label)(state.kind(), value);
-        (self.item)(CalendarItem::new(id, state).child(label), state, window, cx)
+        (self.item)(
+            CalendarItem::new(id, state).with_label(label),
+            state,
+            window,
+            cx,
+        )
     }
 }
 impl Styled for Calendar {
@@ -616,7 +641,8 @@ impl RenderOnce for Calendar {
             let st = CalendarItemState::new(CalendarItemKind::Previous).disabled(
                 view.is_month() || (view.is_year() && !self.state.read(cx).has_prev_year_page()),
             );
-            let mut item = CalendarItem::new("calendar-prev", st).child((self.label)(st.kind(), 0));
+            let mut item =
+                CalendarItem::new("calendar-prev", st).with_label((self.label)(st.kind(), 0));
             if !st.is_disabled() {
                 let entity = self.state.clone();
                 item = item.on_click(move |_, _window, cx| {
@@ -644,7 +670,7 @@ impl RenderOnce for Calendar {
                 let st = CalendarItemState::new(kind).active(active);
                 let entity = self.state.clone();
                 let mut item = CalendarItem::new(format!("calendar-{kind:?}"), st)
-                    .child((self.label)(kind, value));
+                    .with_label((self.label)(kind, value));
                 item = item.on_click(move |_, _, cx| {
                     entity.update(cx, |s, cx| {
                         s.set_view(
@@ -684,7 +710,8 @@ impl RenderOnce for Calendar {
             let st = CalendarItemState::new(CalendarItemKind::Next).disabled(
                 view.is_month() || (view.is_year() && !self.state.read(cx).has_next_year_page()),
             );
-            let mut item = CalendarItem::new("calendar-next", st).child((self.label)(st.kind(), 0));
+            let mut item =
+                CalendarItem::new("calendar-next", st).with_label((self.label)(st.kind(), 0));
             if !st.is_disabled() {
                 let entity = self.state.clone();
                 item = item.on_click(move |_, _, cx| {
@@ -701,21 +728,23 @@ impl RenderOnce for Calendar {
             (self.item)(item, st, window, cx)
         });
 
-        let mut body = if view.is_day() {
-            v_flex()
-        } else {
-            h_flex().flex_wrap()
+        let mut body = match picker_grid_layout(view) {
+            None => h_flex().justify_around(),
+            Some((columns, horizontal_gap)) => {
+                div().grid().grid_cols(columns).gap_x(px(horizontal_gap))
+            }
         };
         if view.is_day() {
             for offset in 0..count {
                 let (year, month_number) = self.state.read(cx).offset_year_month(offset);
                 let weeks = days_in_month(year, month_number, self.first_day_of_week);
-                let mut month = h_flex().flex_wrap();
+                let mut month = v_flex();
+                let mut header_row = h_flex();
                 for weekday in 0..7 {
                     let st = CalendarItemState::new(CalendarItemKind::Weekday)
                         .muted(true)
                         .disabled(true);
-                    month = month.child(self.render_item(
+                    header_row = header_row.child(self.render_item(
                         format!("weekday-{offset}-{weekday}"),
                         st,
                         (weekday + self.first_day_of_week.num_days_from_sunday() as i32) % 7,
@@ -723,30 +752,38 @@ impl RenderOnce for Calendar {
                         cx,
                     ));
                 }
-                for date in weeks.iter().flatten() {
-                    let date = *date;
-                    let st = {
-                        let s = self.state.read(cx);
-                        let (_, m) = s.offset_year_month(offset);
-                        let disabled = s.disabled_matcher_ref().is_some_and(|x| x.matched(&date));
-                        CalendarItemState::new(CalendarItemKind::Day)
-                            .active(s.date().is_active(&date))
-                            .in_range(s.date().is_in_range(&date))
-                            .muted(date.month() != m || disabled)
-                            .disabled(disabled)
-                            .today(date == s.today())
-                    };
-                    let mut item = CalendarItem::new(format!("calendar-{date}-{offset}"), st)
-                        .child((self.label)(st.kind(), date.day() as i32));
-                    if !st.is_disabled() {
-                        let entity = self.state.clone();
-                        item = item.on_click(move |_, _, cx| {
-                            entity.update(cx, |s, cx| {
-                                s.activate_date(date, cx);
-                            })
-                        });
+                month = month.child(header_row);
+                for (week_index, week) in weeks.iter().enumerate() {
+                    let mut week_row = h_flex();
+                    for date in week {
+                        let date = *date;
+                        let st = {
+                            let s = self.state.read(cx);
+                            let (_, m) = s.offset_year_month(offset);
+                            let disabled =
+                                s.disabled_matcher_ref().is_some_and(|x| x.matched(&date));
+                            CalendarItemState::new(CalendarItemKind::Day)
+                                .active(s.date().is_active(&date))
+                                .in_range(s.date().is_in_range(&date))
+                                .muted(date.month() != m || disabled)
+                                .disabled(disabled)
+                                .today(date == s.today())
+                        };
+                        let mut item =
+                            CalendarItem::new(format!("calendar-{date}-{offset}-{week_index}"), st)
+                                .with_label((self.label)(st.kind(), date.day() as i32))
+                                .aria_label(date.to_string());
+                        if !st.is_disabled() {
+                            let entity = self.state.clone();
+                            item = item.on_click(move |_, _, cx| {
+                                entity.update(cx, |s, cx| {
+                                    s.activate_date(date, cx);
+                                })
+                            });
+                        }
+                        week_row = week_row.child((self.item)(item, st, window, cx));
                     }
-                    month = month.child((self.item)(item, st, window, cx));
+                    month = month.child(week_row);
                 }
                 body = body.child(month);
             }
@@ -756,7 +793,7 @@ impl RenderOnce for Calendar {
                 let st = CalendarItemState::new(CalendarItemKind::Month).active(month == current);
                 let entity = self.state.clone();
                 let item = CalendarItem::new(format!("calendar-month-{month}"), st)
-                    .child((self.label)(st.kind(), month as i32))
+                    .with_label((self.label)(st.kind(), month as i32))
                     .on_click(move |_, _, cx| {
                         entity.update(cx, |s, cx| {
                             s.select_month(month);
@@ -772,7 +809,7 @@ impl RenderOnce for Calendar {
                 let st = CalendarItemState::new(CalendarItemKind::Year).active(year == current);
                 let entity = self.state.clone();
                 let item = CalendarItem::new(format!("calendar-year-{year}"), st)
-                    .child((self.label)(st.kind(), year))
+                    .with_label((self.label)(st.kind(), year))
                     .on_click(move |_, _, cx| {
                         entity.update(cx, |s, cx| {
                             s.select_year(year);
@@ -820,6 +857,55 @@ mod tests {
     use gpui::{AppContext as _, Context, Entity, IntoElement, Render, Subscription, Window};
 
     use super::*;
+
+    #[gpui::test]
+    fn calendar_items_expose_names_in_every_view(cx: &mut gpui::TestAppContext) {
+        use gpui::{Element as _, accesskit};
+        struct Names {
+            calendar: Entity<CalendarState>,
+            labels: Rc<RefCell<Vec<(CalendarItemKind, String)>>>,
+        }
+        impl Render for Names {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let labels = self.labels.clone();
+                labels.borrow_mut().clear();
+                Calendar::new("named-calendar", &self.calendar).item(move |item, state, _, _| {
+                    let mut node = accesskit::Node::new(accesskit::Role::Button);
+                    item.base.write_a11y_info(&mut node);
+                    labels
+                        .borrow_mut()
+                        .push((state.kind(), node.label().unwrap_or("").to_string()));
+                    item.into_any_element()
+                })
+            }
+        }
+        let (view, cx) = cx.add_window_view(|window, cx| Names {
+            calendar: cx.new(|cx| CalendarState::new(window, cx)),
+            labels: Rc::new(RefCell::new(Vec::new())),
+        });
+        for mode in [CalendarView::Day, CalendarView::Month, CalendarView::Year] {
+            cx.update(|window, cx| {
+                view.read(cx).calendar.clone().update(cx, |state, cx| {
+                    state.apply_date(Date::Single(Some(
+                        NaiveDate::from_ymd_opt(2026, 9, 7).unwrap(),
+                    )));
+                    state.set_view(mode);
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+                let labels = view.read(cx).labels.borrow();
+                assert!(!labels.is_empty());
+                for (kind, label) in labels.iter() {
+                    assert!(!label.is_empty(), "missing name for {kind:?}");
+                }
+                if mode.is_day() {
+                    assert!(labels.iter().any(
+                        |(kind, label)| *kind == CalendarItemKind::Day && label == "2026-09-07"
+                    ));
+                }
+            });
+        }
+    }
 
     struct EventHarness {
         calendar: Entity<CalendarState>,
@@ -935,6 +1021,13 @@ mod tests {
             s.select_year(2032);
             assert_eq!((s.view(), s.current_year()), (CalendarView::Day, 2032));
         });
+    }
+
+    #[test]
+    fn picker_views_use_stable_grid_layouts() {
+        assert_eq!(picker_grid_layout(CalendarView::Month), Some((3, 4.)));
+        assert_eq!(picker_grid_layout(CalendarView::Year), Some((5, 4.)));
+        assert_eq!(picker_grid_layout(CalendarView::Day), None);
     }
 
     #[gpui::test]

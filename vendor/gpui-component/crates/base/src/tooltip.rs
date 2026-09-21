@@ -8,7 +8,17 @@ use gpui::{
 
 use crate::{Placement, Positioner};
 
+const TOOLTIP_PRIORITY: usize = 200;
 const WINDOW_MARGIN: Pixels = px(4.);
+// Local fork patch: `request_hide` now dismisses the popup immediately (Base UI's
+// `closeDelay: 0`); this window only keeps the "re-open instantly on the next
+// trigger" behaviour alive (Base UI's provider `timeout`). Upstream conflates
+// the two, so the popup lingered 300ms after the pointer left (2026-09-21 user
+// feedback: "提示在鼠标离开后就快点消失"). Hover-out from trigger A must not dismiss
+// a popup trigger B claimed in the same mouse event — gpui bubbles listeners in
+// reverse paint order, so a fast jump across the gap between two adjacent
+// triggers can run B's hover-in before A's hover-out; requests therefore carry
+// the trigger's `ElementId` and `request_hide` ignores a stranger's hover-out.
 const GRACE_PERIOD: Duration = Duration::from_millis(300);
 // Local fork patch: upstream 500ms reads as sluggish on hover-heavy chrome
 // (Rivus's rail/status icons are all tooltip-annotated). 200ms still filters
@@ -59,6 +69,8 @@ pub struct TooltipRequest {
     build: TooltipBuilder,
     trigger_bounds: Bounds<Pixels>,
     preferred_placement: Option<Placement>,
+    /// Identity of the trigger that owns this request (see `GRACE_PERIOD` note).
+    trigger_id: Option<ElementId>,
 }
 
 impl TooltipRequest {
@@ -70,11 +82,17 @@ impl TooltipRequest {
             build: Rc::new(build),
             trigger_bounds,
             preferred_placement: None,
+            trigger_id: None,
         }
     }
 
     pub fn placement(mut self, placement: Placement) -> Self {
         self.preferred_placement = Some(placement);
+        self
+    }
+
+    pub fn trigger_id(mut self, trigger_id: ElementId) -> Self {
+        self.trigger_id = Some(trigger_id);
         self
     }
 }
@@ -93,7 +111,11 @@ pub enum TooltipTransition {
 }
 
 /// Per-window tooltip provider and overlay.
+///
+/// Show requests are ignored on iOS and Android, where touch input must not
+/// open hover tooltips. This does not control GPUI's native `.tooltip()` API.
 pub struct TooltipOverlay {
+    enabled: bool,
     content: Option<TooltipRequest>,
     previous_bounds: Option<Bounds<Pixels>>,
     epoch: usize,
@@ -101,6 +123,8 @@ pub struct TooltipOverlay {
     animation_epoch: usize,
     is_switching: bool,
     show_task: Option<Task<()>>,
+    /// Owner of the pending `show_task` (see `GRACE_PERIOD` note).
+    pending_trigger: Option<ElementId>,
     hide_task: Option<Task<()>>,
     renderer: TooltipRenderer,
 }
@@ -108,6 +132,7 @@ pub struct TooltipOverlay {
 impl TooltipOverlay {
     pub fn new() -> Self {
         Self {
+            enabled: !crate::is_mobile(),
             content: None,
             previous_bounds: None,
             epoch: 0,
@@ -115,6 +140,7 @@ impl TooltipOverlay {
             animation_epoch: 0,
             is_switching: false,
             show_task: None,
+            pending_trigger: None,
             hide_task: None,
             renderer: Rc::new(|view, _, _, _| div().child(view).into_any_element()),
         }
@@ -139,12 +165,18 @@ impl TooltipOverlay {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Gate both delayed display and the immediate grace-period switch.
+        // Keep this in Base so every managed component shares the policy.
+        if !self.enabled {
+            return;
+        }
         self.hide_task = None;
         let was_visible = self.content.is_some();
         if was_visible || self.had_recent_tooltip {
             self.previous_bounds = self.content.as_ref().map(|content| content.trigger_bounds);
             self.content = Some(content);
             self.show_task = None;
+            self.pending_trigger = None;
             self.is_switching = was_visible;
             self.animation_epoch += 1;
             cx.notify();
@@ -152,11 +184,13 @@ impl TooltipOverlay {
         }
 
         let epoch = self.next_epoch();
+        self.pending_trigger = content.trigger_id.clone();
         self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SHOW_DELAY).await;
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.epoch == epoch {
                     this.content = Some(content);
+                    this.pending_trigger = None;
                     this.previous_bounds = None;
                     this.is_switching = false;
                     this.animation_epoch += 1;
@@ -166,22 +200,41 @@ impl TooltipOverlay {
         }));
     }
 
-    pub fn request_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_task = None;
-        if self.content.is_none() {
+    /// Dismiss the popup right away; `trigger_id` is the hover-out's owner and a
+    /// stranger's hover-out is ignored (see `GRACE_PERIOD` note). The re-open
+    /// window keeps running so the next trigger still opens instantly.
+    pub fn request_hide(
+        &mut self,
+        trigger_id: Option<&ElementId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owns = |owner: Option<&ElementId>| match (owner, trigger_id) {
+            (Some(owner), Some(asking)) => owner == asking,
+            _ => true,
+        };
+        if owns(self.pending_trigger.as_ref()) {
+            self.show_task = None;
+            self.pending_trigger = None;
+        }
+        let Some(content) = self.content.as_ref() else {
+            return;
+        };
+        if !owns(content.trigger_id.as_ref()) {
             return;
         }
-        let epoch = self.next_epoch();
+        self.content = None;
+        self.previous_bounds = None;
+        self.is_switching = false;
         self.had_recent_tooltip = true;
+        cx.notify();
+        // No epoch bump here: that would invalidate a neighbour's pending show that
+        // the ownership check above deliberately kept. Superseding requests replace
+        // (and thereby cancel) this task, so it needs no guard of its own.
         self.hide_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(GRACE_PERIOD).await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                if this.epoch == epoch {
-                    this.content = None;
-                    this.previous_bounds = None;
-                    this.had_recent_tooltip = false;
-                    cx.notify();
-                }
+            let _ = this.update_in(cx, |this, _, _| {
+                this.had_recent_tooltip = false;
             });
         }));
     }
@@ -197,6 +250,7 @@ impl TooltipOverlay {
         self.had_recent_tooltip = false;
         self.is_switching = false;
         self.show_task = None;
+        self.pending_trigger = None;
         self.hide_task = None;
         if changed {
             cx.notify();
@@ -234,7 +288,7 @@ impl Render for TooltipOverlay {
                 })
                 .child(rendered),
         )
-        .with_priority(2)
+        .with_priority(TOOLTIP_PRIORITY)
         .into_any_element()
     }
 }
@@ -301,5 +355,116 @@ mod tests {
             state.update(cx, |tooltip, cx| tooltip.hide(cx));
         });
         cx.update(|_, cx| assert!(state.read(cx).content.is_none()));
+    }
+
+    // Covers the fork's immediate-dismiss behaviour (see `GRACE_PERIOD`): hover-out
+    // dismisses at once, and only the owning trigger may dismiss.
+    #[gpui::test]
+    fn hover_out_dismisses_at_once_but_only_for_its_owner(cx: &mut gpui::TestAppContext) {
+        let state = cx.update(|cx| cx.new(|_| TooltipOverlay::new()));
+        let cx = cx.add_empty_window();
+        let owner = ElementId::from("owner");
+        let stranger = ElementId::from("stranger");
+        cx.update(|window, cx| {
+            state.update(cx, |tooltip, cx| {
+                tooltip.had_recent_tooltip = true;
+                tooltip.request_show(
+                    TooltipRequest::new(bounds(0., 0., 20., 20.), |_, _| {
+                        panic!("content is not rendered by this lifecycle test")
+                    })
+                    .trigger_id(owner.clone()),
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.update(|_, cx| assert!(state.read(cx).content.is_some()));
+
+        // A neighbour's hover-out (same mouse event, bubbled after our hover-in)
+        // must not take the popup away from its owner.
+        cx.update(|window, cx| {
+            state.update(cx, |tooltip, cx| {
+                tooltip.request_hide(Some(&stranger), window, cx);
+            });
+        });
+        cx.update(|_, cx| assert!(state.read(cx).content.is_some()));
+
+        // The owner's hover-out hides immediately — no timer to wait for — while
+        // the re-open window stays armed for the next trigger.
+        cx.update(|window, cx| {
+            state.update(cx, |tooltip, cx| {
+                tooltip.request_hide(Some(&owner), window, cx);
+            });
+        });
+        cx.update(|_, cx| {
+            let tooltip = state.read(cx);
+            assert!(tooltip.content.is_none());
+            assert!(tooltip.had_recent_tooltip);
+        });
+    }
+
+    // Covers the fork's ownership check (see `GRACE_PERIOD`): a neighbour's
+    // hover-out must not cancel a pending delayed show either.
+    #[gpui::test]
+    fn a_strangers_hover_out_keeps_a_pending_show(cx: &mut gpui::TestAppContext) {
+        let state = cx.update(|cx| cx.new(|_| TooltipOverlay::new()));
+        let cx = cx.add_empty_window();
+        let owner = ElementId::from("owner");
+        let stranger = ElementId::from("stranger");
+        cx.update(|window, cx| {
+            state.update(cx, |tooltip, cx| {
+                tooltip.request_show(
+                    TooltipRequest::new(bounds(0., 0., 20., 20.), |_, _| {
+                        panic!("content is not rendered by this lifecycle test")
+                    })
+                    .trigger_id(owner.clone()),
+                    window,
+                    cx,
+                );
+                tooltip.request_hide(Some(&stranger), window, cx);
+            });
+        });
+        cx.update(|_, cx| assert!(state.read(cx).show_task.is_some()));
+
+        cx.update(|window, cx| {
+            state.update(cx, |tooltip, cx| {
+                tooltip.request_hide(Some(&owner), window, cx);
+            });
+        });
+        cx.update(|_, cx| assert!(state.read(cx).show_task.is_none()));
+    }
+
+    #[test]
+    fn tooltip_priority_exceeds_popup_layer() {
+        assert!(TOOLTIP_PRIORITY > crate::POPUP_PRIORITY);
+    }
+
+    #[gpui::test]
+    fn disabled_provider_ignores_delayed_and_immediate_requests(cx: &mut gpui::TestAppContext) {
+        let state = cx.update(|cx| {
+            cx.new(|_| TooltipOverlay {
+                enabled: false,
+                ..TooltipOverlay::new()
+            })
+        });
+        let cx = cx.add_empty_window();
+        for had_recent_tooltip in [false, true] {
+            cx.update(|window, cx| {
+                state.update(cx, |tooltip, cx| {
+                    tooltip.had_recent_tooltip = had_recent_tooltip;
+                    tooltip.request_show(
+                        TooltipRequest::new(bounds(0., 0., 20., 20.), |_, _| {
+                            panic!("disabled tooltips must not build content")
+                        }),
+                        window,
+                        cx,
+                    );
+                    assert!(tooltip.content.is_none());
+                    assert!(tooltip.show_task.is_none());
+                    assert!(tooltip.hide_task.is_none());
+                    assert_eq!(tooltip.animation_epoch, 0);
+                });
+            });
+        }
     }
 }

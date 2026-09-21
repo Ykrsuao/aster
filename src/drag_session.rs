@@ -13,13 +13,14 @@
 //!
 //! ## 为什么是三条守卫,而不是一条(事实记录,不是设计口味)
 //!
-//! 三条各接**互斥的一格**,少一格就有一种松手方式漏掉。以钉住的 zed rev `cc053a4`
-//! 的 `crates/gpui/src/elements/div.rs`、`window.rs` 为准:
+//! 三条各接**互斥的一格**,少一格就有一种松手方式漏掉。以钉住的 gpui-pre 0.3.6
+//! (zed@bcf6582)的 `src/elements/div.rs`、`src/window.rs` 为准(2026-09-21 随升级重核过,
+//! 机制与行号如下;此前引的是 zed rev `cc053a4`,机制未变):
 //!
 //! | 情形 | 谁接得住 |
 //! |---|---|
-//! | 松手落在本元素上 | `capture_any_mouse_up`(关卡 `hitbox.is_hovered`,div.rs:231-234) |
-//! | 松手落在别处或**窗口外** | `on_mouse_up_out`(关卡 `!hitbox.is_hovered`,div.rs:285-292) |
+//! | 松手落在本元素上 | `capture_any_mouse_up`(关卡 `hitbox.is_hovered`,div.rs:230-236) |
+//! | 松手落在别处或**窗口外** | `on_mouse_up_out`(关卡 `!hitbox.is_hovered`,div.rs:283-292) |
 //! | mouse-up 根本没送到 | `on_drag_move` 里的 `pressed_button` 守卫 |
 //!
 //! 两条 mouse-up 的关卡是**互补**的(`is_hovered` vs `!is_hovered`),所以它们不是
@@ -31,7 +32,7 @@
 //! 是可以删的(它们写下的状态没人读),留着的理由在实验那一节里。
 //!
 //! 第三格的理由在 gpui 的绘制模型里:鼠标监听只属于**最后一帧**的
-//! `rendered_frame.mouse_listeners`(window.rs:5113-5136)——元素当帧没被绘制(比如面板
+//! `rendered_frame.mouse_listeners`(window.rs:5766-5790)——元素当帧没被绘制(比如面板
 //! 收回动画已播完、整棵子树卸载),那两条 mouse-up 都无从触发,只有后续移动事件里的
 //! `pressed_button: None` 还回得来。少了这一格,拖拽后立刻收起面板就会把整轮拖拽
 //! 永久挂在「未结束」上。
@@ -46,15 +47,15 @@
 //! - 删 `on_mouse_up_out` → 全绿。
 //!
 //! 后两条不红是机制决定的,不是测试网的洞:gpui 在**任何送到的 mouse-up 之后**都会清掉
-//! `cx.active_drag`(window.rs:5143-5148,在监听跑完之后),而 `on_drag_move` 正是靠
-//! `active_drag` 的类型身份才响(div.rs:342-345)。于是这两条 `stop_drag()` 写下的
+//! `cx.active_drag`(window.rs:5796-5801,在监听跑完之后),而 `on_drag_move` 正是靠
+//! `active_drag` 的类型身份才响(div.rs:360-370)。于是这两条 `stop_drag()` 写下的
 //! `Anchor::Stopped` 状态**没有读者**——它的唯一读口 `move_to` 只由 `on_drag_move` 调用,
 //! 而 up 一到 `active_drag` 就没了。**只要 up 送到了,gpui 自己就结束了这一轮**;
 //! 而 up 没送到时这两条 mouse-up 监听同样收不到,救场的还是第三格。
 //!
 //! **仍然三条都留(2026-09-18 决定)。** 六行代码,而删掉之后本模块的正确性就押在
 //! 「gpui 会在 mouse-up 后清 active_drag」这个**实现细节**上:它不在 gpui 的公开 API
-//! 面上,而 zed rev 是会动的(升级要手动同步多处,见 CLAUDE.md「依赖铁律」)。到了那一版,
+//! 面上,而 gpui-pre 的版本是会动的(升级要手动同步多处,见 CLAUDE.md「依赖铁律」)。到了那一版,
 //! 症状是「松手后本轮拖拽没结束」这类只能靠手感发现的问题,而且**没有任何测试会红**。
 //! 仓库在 reveal 那边已经为同一类 bug(释放路径没跑 → 状态永久挂住,2026-09-07 真机
 //! 三条边全锁死)付过一天的代价。
@@ -64,7 +65,7 @@
 //! ## 载荷类型为什么要两个
 //!
 //! `on_drag_move::<T>` 的关卡是 `cx.active_drag` 里那个值的 `TypeId` 比对
-//! (div.rs:342-345)——**载荷的类型身份是 gpui 唯一的判别依据**。而两侧面板的监听
+//! (div.rs:360-370)——**载荷的类型身份是 gpui 唯一的判别依据**。而两侧面板的监听
 //! 挂在**同一个**根 surface 上(`app.rs` 把两条 `track_resize` 串在同一个 `Div` 上),
 //! 所以合成一个类型会让一次拖拽同时驱动两侧面板。[`ResizeHost::Drag`] 是关联类型、
 //! 不是调用方传的参数:配错只可能「不响」,不可能响到对面去,而且这个配对由

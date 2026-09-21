@@ -1,4 +1,4 @@
-use crate::{StateStyle, StyledExt as _};
+use crate::{StateStyle, StyledExt as _, TestSupportExt as _};
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, Interactivity, IntoElement, ParentElement,
     Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
@@ -27,6 +27,7 @@ pub struct InputContextMenuCapabilities {
     readonly: bool,
     code_editor: bool,
     selection: bool,
+    masked: bool,
     go_to_definition: bool,
     code_actions: bool,
 }
@@ -54,6 +55,12 @@ impl InputContextMenuCapabilities {
     /// Set whether the input has a non-empty selection.
     pub fn selection(mut self, selection: bool) -> Self {
         self.selection = selection;
+        self
+    }
+
+    /// Set whether the input renders its value masked.
+    pub fn masked(mut self, masked: bool) -> Self {
+        self.masked = masked;
         self
     }
 
@@ -91,7 +98,19 @@ impl InputContextMenuCapabilities {
         self.selection
     }
 
-    pub fn can_go_to_definition(&self) -> bool {
+    pub fn is_masked(&self) -> bool {
+        self.masked
+    }
+
+    /// Returns true if the user is allowed to copy the text out.
+    ///
+    /// A masked input keeps its value out of the clipboard, so Copy and Cut
+    /// are both unavailable while the value is hidden.
+    pub fn is_copyable(&self) -> bool {
+        self.selection && !self.masked
+    }
+
+    pub fn has_definition(&self) -> bool {
         self.go_to_definition
     }
 
@@ -106,7 +125,7 @@ impl InputContextMenuCapabilities {
 /// normal children. Applications remain responsible for all presentation.
 #[derive(IntoElement)]
 pub struct InputBase {
-    base: gpui::Stateful<Div>,
+    base: crate::ObservedElement<gpui::Stateful<Div>>,
     style: StyleRefinement,
     semantic_styles: InputStyles,
     children: Vec<AnyElement>,
@@ -118,7 +137,7 @@ pub struct InputBase {
 impl InputBase {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
-            base: div().id(id),
+            base: div().id(id).test_support(),
             style: StyleRefinement::default(),
             semantic_styles: InputStyles::default(),
             children: Vec::new(),
@@ -198,6 +217,11 @@ impl ParentElement for InputBase {
 }
 
 impl InteractiveElement for InputBase {
+    fn track_focus(mut self, focus: &gpui::FocusHandle) -> Self {
+        self.base = self.base.track_focus(focus);
+        self
+    }
+
     fn interactivity(&mut self) -> &mut Interactivity {
         self.base.interactivity()
     }

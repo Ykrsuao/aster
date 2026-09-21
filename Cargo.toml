@@ -4,15 +4,19 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-# gpui / gpui_platform 必须钉到 gpui-component 期望的同一 rev,否则两个 gpui 源冲突。
-# 上游已不再在根 Cargo.toml 钉 rev(跟 zed main 走),rev 改取上游 Cargo.lock 的解析值;
-# 同时 vendor/gpui-component/Cargo.toml 里的 zed 系条目也钉同一值(见 CLAUDE.md 依赖铁律)。
-# 2026-08-16 升级:1d217ee3(06-12)→ cc053a4a(08-07),vendor 快照 fd3bc2b。
-gpui = { git = "https://github.com/zed-industries/zed", rev = "cc053a4a6fa2fd0e8793201ed9099466af1be0b1" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "cc053a4a6fa2fd0e8793201ed9099466af1be0b1", features = ["font-kit"] }
-# gpui-component 跟随 main;Cargo.lock 锁定具体 commit。包名用连字符。
-gpui-component = { git = "https://github.com/longbridge/gpui-component" }
-gpui-component-assets = { git = "https://github.com/longbridge/gpui-component" }
+# gpui 改从 crates.io 取 gpui-pre 系列——上游 gpui-kit 把 zed 某个提交的 gpui 打包成
+# `gpui-pre` / `gpui-pre-platform`(lib 名仍是 gpui / gpui_platform,代码里 `use` 不变)。
+# 版本必须与 vendor/gpui-component/Cargo.toml 里 `[workspace.dependencies]` 钉的**同一个**,
+# 否则两份 gpui 类型不兼容、编译不过(见 CLAUDE.md 依赖铁律)。0.3.6 = zed@bcf6582(2026-09-21)。
+# 2026-09-21 升级:此前是 git 钉 zed rev cc053a4a(08-07)+ vendor 快照 fd3bc2b。
+gpui = { package = "gpui-pre", version = "=0.3.6" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["font-kit"] }
+# 组件库直接指向 vendor 快照(本地 fork,文件已入库,换机可编译、不需要任何 git 拉取)。
+# 以前是 `git = …` + `[patch]` 转到 vendor:那要求先能解析上游 git 仓库,而仓库已改名
+# (longbridge/gpui-component → longbridge/gpui-kit),path 依赖把这层中转整个去掉。
+# 包名用连字符,代码里 `use gpui_component` / `use gpui_kit_assets` 下划线。
+gpui-component = { path = "vendor/gpui-component/crates/component" }
+gpui-kit-assets = { path = "vendor/gpui-component/crates/assets" }
 rust-embed = "8"
 anyhow = "1"
 # 目录选择器的缝要跨平台(两个 adapter 归一到同一个结局类型),通道类型因此不能
@@ -20,7 +24,7 @@ anyhow = "1"
 futures = "0.3"
 
 [dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "cc053a4a6fa2fd0e8793201ed9099466af1be0b1", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.6", features = ["test-support"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
@@ -31,9 +35,3 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
 ] }
-
-# Local visual patch: gpui-component exposes no caret-width setting, so keep
-# the input caret at 1px without relying on edits in Cargo's git cache.
-[patch."https://github.com/longbridge/gpui-component"]
-gpui-component = { path = "vendor/gpui-component/crates/ui" }
-gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }

@@ -8,7 +8,8 @@ use rust_embed::RustEmbed;
 #[folder = "assets"]
 pub(crate) struct Embedded;
 
-/// 资源加载:先查本 crate 打包的 `assets/`,未命中回退 gpui-component 内置资源。
+/// 资源加载:先查本 crate 打包的 `assets/`,未命中回退组件库内置资源
+/// (`gpui-kit-assets`,2026-09-21 随上游改名前叫 `gpui-component-assets`)。
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -16,7 +17,7 @@ impl AssetSource for Assets {
         if let Some(f) = Embedded::get(path) {
             return Ok(Some(f.data));
         }
-        gpui_component_assets::Assets.load(path)
+        gpui_kit_assets::Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -24,7 +25,7 @@ impl AssetSource for Assets {
             .filter(|p| p.starts_with(path))
             .map(|p| SharedString::from(p.to_string()))
             .collect();
-        items.extend(gpui_component_assets::Assets.list(path)?);
+        items.extend(gpui_kit_assets::Assets.list(path)?);
         Ok(items)
     }
 }

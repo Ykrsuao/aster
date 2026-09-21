@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries)+ gpui-component(longbridge)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、左柱三页切换(会话 / 工作台 / 知识库,后两页尚无内容)、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、主内容内的右面板(开合/拖宽/全屏)、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 8500 行、25 个源文件(22 个实现 + 3 个测试子模块)。
+Rivus 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)从零构建的桌面应用(AI 工作台 / Agent IDE 形态)。**当前只有外壳,没有任何后端**:三栏边缘自动隐藏、左柱三页切换(会话 / 工作台 / 知识库,后两页尚无内容)、AI 输入卡真实文本输入(Enter 发送 = 清空)、会话面板开合/拖宽/模式切换、主内容内的右面板(开合/拖宽/全屏)、项目托盘选工作文件夹、自绘窗控钮。全 crate 约 8500 行、25 个源文件(22 个实现 + 3 个测试子模块)。
 
 **界面不对照任何设计稿。** 早期以 Pencil 稿为 1:1 目标的阶段已结束,现由用户即兴决定;不要提「与设计稿比对」,也不要去读 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -29,21 +29,21 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests.rs`、`reveal/lifecycle_tests.rs`、`project/workflow_tests.rs` 三处。
 - 当前 240 个测试(238 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、输入卡宽度上限、竖向节奏与主内容越界(`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与字体族↔内嵌字体(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
-- 首次构建要完整编译 zed 的 gpui,很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
+- 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
 - **CI 在 `.github/workflows/ci.yml`**(2026-09-05 加),两个 job:**Windows** 依次跑 `cargo fmt --check` / `clippy --all-targets -- -D warnings` / `test` / `build`(真的链一次 exe——check 与 clippy 都不链接,MSVC 与 embed 资源的问题只有这一步能抓);**Linux** 只跑 clippy,存在理由只有一个:让 `folder_picker.rs` 里 `cfg(not(target_os = "windows"))` 那条分支真正被编译一次(见该文件头注释)。所以「`cargo check` 零警告」这条验收线**已经从习惯变成闸门**,改动落地前至少本地跑一遍 fmt 与 clippy;`rust-toolchain.toml` 显式列了 `clippy` + `rustfmt` 两个 component 就是为它俩。
 
 ### Windows 构建环境
 
-- Rust 钉在 1.95.0(`rust-toolchain.toml`;gpui 用到 1.95 才稳的 `cold_path`)。
+- Rust 钉在 1.98.1(`rust-toolchain.toml`):跟 zed 在 gpui-pre 0.3.6 对应提交上钉的版本走,升 gpui-pre 时按 zed 那个提交的 `rust-toolchain.toml` 同步。此前是 1.95.0(gpui 用到 1.95 才稳的 `cold_path`),2026-09-21 随两个上游一起升。
 - 需要 MSVC(VS Build Tools「使用 C++ 的桌面开发」)。报 `link.exe`/`cl.exe` 错误时检查 PATH 是否被 Git 自带的 `link.exe` 抢占。
 
 ## 依赖铁律
 
-- `gpui` / `gpui_platform` 必须钉到 gpui-component 期望的**同一个 zed rev**(当前 `cc053a4a`,2026-08-07),否则两份 gpui 源冲突、编译不过。**上游已不在根 Cargo.toml 钉 rev(跟 zed main 走)**,rev 改从上游 Cargo.lock 的解析值抄;同时 `vendor/gpui-component/Cargo.toml` 里五条 zed 系条目也钉同一值(上游刷新后要重钉)。升级需这些依赖成对手动同步。2026-08-16 已从 1d217ee3(06-12) 升到当前组合,vendor 快照为上游 `fd3bc2b`(根 Cargo.toml + crates/ 共 657 文件)。
-- Cargo.toml 里包名用连字符(`gpui-component-assets`),代码里 `use` 下划线(`gpui_component_assets`)。
-- `[patch]` 把 gpui-component 指向 **`vendor/gpui-component/`**(本地 fork,文件已入库,保证换机可编译)。当前本地补丁**四处**,每处注释都以 `Local fork patch` 开头:① `crates/base/src/input/base/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 2026-08 起为 2);② `crates/ui/src/tooltip.rs` 把 `ManagedTooltipExt` 从 `pub(crate)` 改 `pub`——上游迁移到窗口级 TooltipOverlay 引擎时收掉了这个 trait,外部应用就没有给裸 div 挂自绘 tooltip 的入口了(实现本身零改动);③ `crates/ui/src/input/input.rs` 的 `set_editor_paddings` 加 `&& self.appearance` 守卫——多行输入的引擎内边距存在 state 里,元素上的 `.p_0()` 够不着,`appearance(false)` 的生输入框会被塞进上下各 8px 隐藏 padding(输入卡曾因此从 125 涨到 141);④ `crates/base/src/tooltip.rs` 的 `SHOW_DELAY` 500→200ms——上游半秒悬停延迟在手感上偏迟钝(2026-08-16 用户反馈)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/git/checkouts/` 缓存。刷新 vendor 快照时这四处要重打**——`tests/vendor_patches.rs` 会校验四处都在(标记计数 + 逐条特征值),丢了就是红灯,不必靠肉眼记。改动补丁数量时同步更新那份清单与本节。
-- gpui / gpui-component 的 API 以 `~/.cargo/git/checkouts/` 里已检出的源码(以及 `vendor/`)为准。某个 `Styled` 方法名编译不过时去源码查最接近的助手(如 `.rounded_2xl()`),不要臆造。
+- **两个上游,一个版本号绑在一起。** gpui 不再从 zed 的 git 仓库钉 rev,改用上游 gpui-kit 发到 crates.io 的 **`gpui-pre` 系列**(zed 某个提交的快照,lib 名仍是 `gpui` / `gpui_platform`,代码里 `use gpui::*` 不变):根 `Cargo.toml` 钉 `gpui = { package = "gpui-pre", version = "=0.3.6" }`,**必须与 `vendor/gpui-component/Cargo.toml` 的 `[workspace.dependencies]` 钉的同一个版本**,否则两份 gpui 类型不兼容、编译不过。升级 = 刷新 vendor 快照 → 抄它钉的 gpui-pre 版本 → 按 zed 对应提交的 `rust-toolchain.toml` 同步 Rust 版本(crates.io 上 `gpui-pre` 的描述写着对应的 zed 提交)。当前组合:gpui-pre **0.3.6**(zed@bcf6582,2026-09-21)+ vendor 快照 **longbridge/gpui-kit@d56539a**(2026-09-21)。此前是 git 钉 zed `cc053a4a`(08-07)+ 快照 `fd3bc2b`(08-16),2026-09-21 一次性升到当前组合,期间上游仓库从 gpui-component 改名 gpui-kit、`crates/ui` 改名 `crates/component`、资源 crate 改名 `gpui-kit-assets`,并新增了 umbrella crate `gpui-kit`(本仓库**不用**它,直接依赖 `gpui-component`,少一层间接)。
+- Cargo.toml 里包名用连字符(`gpui-component` / `gpui-kit-assets`),代码里 `use` 下划线(`gpui_component` / `gpui_kit_assets`)。
+- 组件库是 **path 依赖直指 `vendor/gpui-component/`**(本地 fork,文件已入库,换机可编译、构建零 git 拉取;2026-09-21 前是 `git = …` + `[patch]` 中转,仓库改名后那层中转没有存在理由了)。快照只含我们真正构建的四个 crate(`crates/base`、`crates/component`、`crates/component-macros`、`crates/assets`)+ 工作区根 `Cargo.toml`(vendor crate 靠它继承 edition 与依赖版本)+ 根 `README.md`(base 的一条单测 `include_str!` 它当 markdown 样本)+ `LICENSE-APACHE` + `.rustfmt.toml`,共 2356 文件;story/kit/shell/webview/fps 与 examples 刻意不入库。**刷新快照 = 用上游同样这几项整目录覆盖 `vendor/gpui-component/`,再重打下面五处补丁**(整目录覆盖会静默冲掉它们)。当前本地补丁**五处**,每处注释都以 `Local fork patch` 开头:① `crates/base/src/input/base/blink_cursor.rs` 把桌面端 `CURSOR_WIDTH` 钉成 `px(1.)`(上游 2026-08 起为 2);② `crates/component/src/tooltip.rs` 把 `ManagedTooltipExt` 从 `pub(crate)` 改 `pub`——上游迁移到窗口级 TooltipOverlay 引擎时收掉了这个 trait,外部应用就没有给裸 div 挂自绘 tooltip 的入口了(2026-09-21 起这处还顺带把触发者 `ElementId` 塞进 show/hide 请求,为 ⑤ 服务);③ `crates/component/src/input/input.rs` 的 `set_editor_paddings` 加 `&& self.appearance` 守卫——多行输入的引擎内边距存在 state 里,元素上的 `.p_0()` 够不着,`appearance(false)` 的生输入框会被塞进上下各 8px 隐藏 padding(输入卡曾因此从 125 涨到 141;`app/tests.rs::the_input_card_stays_the_height_the_user_asked_for` 量的就是这个);④ `crates/base/src/tooltip.rs` 的 `SHOW_DELAY` 500→200ms——上游半秒悬停延迟在手感上偏迟钝(2026-08-16 用户反馈);⑤ 同文件的 `request_hide` **离开即隐藏**——上游把「隐藏延迟」与「离开后 300ms 内再悬停别的图标免等待」揉成同一个 `GRACE_PERIOD`,提示离开后要拖 300ms 才消失(2026-09-21 用户要求「快点消失」);现在内容立即清掉、只让免等待窗口继续跑(Base UI 的 `closeDelay: 0` + provider `timeout`)。**附带一条防串台**:请求带触发者 `ElementId`,`request_hide` 只认主人——gpui 按绘制逆序冒泡 mouse 监听器,鼠标一步跨过两枚相邻图标的缝时后一枚的 hover-in 会先于前一枚的 hover-out 跑,不认主人的话新提示会被邻居的 hover-out 立刻撤掉(上游同样中招,只是晚 300ms 才消失)。**要改 gpui-component 的行为就改 `vendor/`,不要动 `~/.cargo/registry/` 缓存。** `tests/vendor_patches.rs` 会校验五处都在(标记计数 + 逐条特征值),丢了就是红灯,不必靠肉眼记。改动补丁数量时同步更新那份清单与本节。vendor 自己的 `gpui::test`(`crates/base/src/tooltip.rs` 末尾那几条)不在根 `cargo test` 里,也没法 `cargo test -p gpui-base`(它不是工作区成员)或直接用 vendor 的清单(成员表里的 story/kit/examples 不在快照里),**用 `scripts/vendor-test.sh tooltip` 跑**——脚本临时裁成员表、借根 Cargo.lock 起步解析、跑完恢复,不进 CI。
+- gpui 的 API 以 `~/.cargo/registry/src/*/gpui-pre-0.3.6/` 里的源码为准,gpui-component 的以 `vendor/` 为准。某个 `Styled` 方法名编译不过时去源码查最接近的助手(如 `.rounded_2xl()`),不要臆造。2026-09-21 升级时 gpui 侧唯一的破坏性改动是 `Window::blur()` 多了一个 `cx` 参数,组件库侧零改动。
 - 2026-08-16 起 gpui-component 的输入 API 按模式拆分:单行 `InputState`、多行 `TextareaState`(auto_grow/soft_wrap 只在这档)、代码 `EditorState`。输入卡用的是 `TextareaState` + `Textarea` 元素(UI 层样式壳,有 `Styled`/`appearance`,无 `.small()`)。tooltip 定位枚举 `TooltipPlacement::Above/Right` 改为根导出的 `Placement::Top/Right`。
 
 ## 架构
@@ -90,7 +90,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/refactor/docs/test/polish/chore/ci)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
-- 截图产物 `.shot*.png` / `_shot*.png` / `.crop*.png`(置顶截图 → 裁切 → 放大的中间产物)都在 gitignore,不要提交。`scripts/` 下两个脚本要分开看:`shot.ps1`(真机截图)是入库工具,`right-panel-qa.ps1`(SendInput 自动化)是一次性验收工具、已忽略。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
+- 截图产物 `.shot*.png` / `_shot*.png` / `.crop*.png`(置顶截图 → 裁切 → 放大的中间产物)都在 gitignore,不要提交。`scripts/` 下三个脚本要分开看:`shot.ps1`(真机截图)与 `vendor-test.sh`(跑 vendor crate 自己的单测,见依赖铁律)是入库工具,`right-panel-qa.ps1`(SendInput 自动化)是一次性验收工具、已忽略。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
 
 ## Agent skills
 

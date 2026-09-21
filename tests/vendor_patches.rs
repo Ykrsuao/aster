@@ -1,12 +1,14 @@
-//! `vendor/gpui-component/` 四处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 五处本地补丁的存在性护栏。
 //!
 //! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
-//! 只有跑起来才看得出光标变粗、tooltip 变迟钝、输入卡凭空长高 16px。CLAUDE.md
-//! 的「依赖铁律」记着要重打,但那是给人看的;这里让它变成红灯。
+//! 只有跑起来才看得出光标变粗、tooltip 变迟钝或离开后拖尾、输入卡凭空长高 16px。
+//! CLAUDE.md 的「依赖铁律」记着要重打,但那是给人看的;这里让它变成红灯。
+//! (2026-09-21 随上游改名重核过一遍:`crates/ui` 现在叫 `crates/component`。)
 //!
 //! 两层校验各有分工:
-//! - **标记计数**恰为 4 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//! - **标记计数**恰为 5 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
 //!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
+//!   数的是标记**出现次数**而不是文件数:④ 与 ⑤ 同住 `base/src/tooltip.rs`。
 //! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
 //!
 //! 本 crate 是 binary 无 lib target,这里只读文件、不 `use` 主 crate,所以能当
@@ -15,7 +17,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// 补丁标记:四处补丁的注释统一以此开头,兼作计数锚点。
+/// 补丁标记:五处补丁的注释统一以此开头,兼作计数锚点。
 const MARKER: &str = "Local fork patch";
 const VENDOR: &str = "vendor/gpui-component/crates";
 
@@ -36,13 +38,13 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "pub(super) const CURSOR_WIDTH: Pixels = px(1.);",
     ),
     (
-        "ui/src/tooltip.rs",
+        "component/src/tooltip.rs",
         "② ManagedTooltipExt 由 pub(crate) 放开为 pub,\
          否则外部应用没有给裸 div 挂自绘 tooltip 的入口",
         "pub trait ManagedTooltipExt",
     ),
     (
-        "ui/src/input/input.rs",
+        "component/src/input/input.rs",
         "③ set_editor_paddings 加 appearance 守卫,\
          否则 appearance(false) 的生输入框被塞进上下各 8px 隐藏 padding",
         "&& self.appearance",
@@ -51,6 +53,12 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "base/src/tooltip.rs",
         "④ tooltip 悬停延迟 500→200ms",
         "const SHOW_DELAY: Duration = Duration::from_millis(200);",
+    ),
+    (
+        "base/src/tooltip.rs",
+        "⑤ tooltip 离开即隐藏:request_hide 不再等 300ms 宽限期,\
+         请求带触发者 ElementId、邻居的 hover-out 不能撤别人的提示",
+        "trigger_id: Option<&ElementId>,",
     ),
 ];
 
@@ -70,8 +78,8 @@ fn all_vendor_patches_are_still_applied() {
     }
 }
 
-/// 补丁总数锁死为 4:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
-/// 那份清单是换机重打补丁时唯一的依据。
+/// 补丁总数锁死为 5:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 那份清单是换机重打补丁时唯一的依据。数的是标记出现次数(一个文件可以住两处补丁)。
 #[test]
 fn vendor_patch_count_is_pinned() {
     let mut found: Vec<String> = Vec::new();
@@ -82,11 +90,10 @@ fn vendor_patch_count_is_pinned() {
             let path = entry.expect("vendor 目录项读不到").path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs")
-                && fs::read_to_string(&path).is_ok_and(|s| s.contains(MARKER))
-            {
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let hits = fs::read_to_string(&path).map_or(0, |s| s.matches(MARKER).count());
                 let shown = path.strip_prefix(&root).unwrap_or(&path);
-                found.push(shown.display().to_string());
+                found.extend((0..hits).map(|_| shown.display().to_string()));
             }
         }
     }

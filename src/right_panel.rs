@@ -145,7 +145,7 @@ impl RightPanel {
             TargetState::Open => {
                 self.layout.close();
                 if self.focus_handle.contains_focused(window, cx) {
-                    window.blur();
+                    window.blur(cx);
                 }
                 self.close(cx);
             }
