@@ -1,15 +1,15 @@
+<!-- Lucide 旧版 message-square(2024 年改版前的单气泡),原版坐标一个不动,像素对齐由装载时的
+     吸附统一处理(src/icon_hint.rs)。不用双气泡 messages-square:曲线密集,13px 下发虚。 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
-  width="13"
-  height="13"
+  width="24"
+  height="24"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
-  stroke-width="1.5"
+  stroke-width="2"
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <!-- 标准 Lucide message-square:逐字段对齐邻居图标(24 网格、描边 2、不内缩),
-       渲染路径完全相同,大小与描边墨色天然与工作台/知识库一致。 -->
   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
 </svg>

@@ -252,6 +252,19 @@ impl RevealController {
         self.spec.timing
     }
 
+    /// 空间约束已不允许收回动画继续占位时立即释放,同时保留递增的动画身份。
+    /// 不能重新构造控制器:epoch 归零会让重开复用旧动画的缓存。
+    pub(crate) fn close_immediately(&mut self, now: Instant) {
+        self.target = TargetState::Closed;
+        self.occupancy = OccupancyState::Released;
+        self.direction = RevealDirection::Closing;
+        self.epoch += 1;
+        self.animation_from = 0.;
+        self.animation_started = now;
+        self.release_due = None;
+        self.release_task = None;
+    }
+
     /// 本实例推的是哪一维。让位块渲染时要把另一维撑满,从这里读、不另存一份。
     pub(crate) fn dimension(&self) -> RevealDimension {
         self.spec.dimension
@@ -594,6 +607,28 @@ mod tests {
 
     /// 测试宿主(让位块那一档)的一轮收回时长:150ms 动画 + 10ms 余量。
     const HIDE_DELAY: Duration = Duration::from_millis(160);
+
+    #[test]
+    fn an_immediate_close_releases_space_without_reusing_animation_identity() {
+        let now = Instant::now();
+        let mut host = TestHost::new(TargetState::Open, now);
+        let ticket = transition_at(&mut host, TargetState::Closed, now)
+            .release_ticket
+            .unwrap();
+        let closing_epoch = host.reveal.epoch;
+        host.reveal.close_immediately(now);
+        assert!(!host.is_target_open());
+        assert!(!host.is_occupied(now));
+        assert_eq!(host.current_size(now), 0.);
+        assert!(host.reveal.animation_at(now).is_none());
+        assert!(host.reveal.epoch > closing_epoch);
+        let released_epoch = host.reveal.epoch;
+        transition_at(&mut host, TargetState::Open, now);
+        assert!(host.reveal.epoch > released_epoch);
+        assert!(host.is_occupied(now));
+        assert!(!release_at(&mut host, ticket, now + HIDE_DELAY));
+        assert_eq!(host.current_size(now + HIDE_DELAY), TEST_EXTENT);
+    }
 
     /// **档位随构造进来,开机就展开的 host 第一帧就按自己那档采样。**
     ///

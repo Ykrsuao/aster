@@ -5,6 +5,8 @@
 
 ## 状态组件 vs 纯函数
 
+- **字标**：`AiInput` 持有 `Wordmark`，用户确认的 OD 像素构筑预览保存在 `docs/design/rivus-wordmark-pixel-motion.html`。原生字形与轨迹算法集中在 `src/wordmark/motion.rs`：254 个 3px 方块、1px 间隙，完整字形 223×55；首次按 R→i→v→u→s 逐格归位，2.54 秒完成、2.7 秒进入五秒停留，之后按三组路径分批重组（每段 2.4 秒 + 五秒停留）。字标单独上移 16px，输入卡单独下移 16px，两者净距为 100px；各自上下边距等量补偿，整体居中占位不变。轨迹额外保留四格外扩以免裁切。渲染只在下个方块变化时唤醒，整块按屏幕像素吸附；减少动态效果时完整静止。墨色由 `theme::WORDMARK_INK` 提供；运行时不读取 JSON 或 HTML。旧 `rivus-wordmark.json` 仅为波浪版历史设计记录。
+
 有状态的是七个 `Entity<T>`(三个 `EdgeSpacer` + `SidebarPanel` + `RightPanel` + `AiInput` + `Router`)+ `cx.notify()`(新加状态组件照此办理);其余区域(`sidebar_rail` / `title_bar` / `status_bar`)是返回 `impl IntoElement` 的纯函数,状态由 `RivusApp` 持有并下传。`sidebar.rs` / `title_bar.rs` / `status_bar.rs` 三个文件现在**只装图层1 各自那一条栏的纯函数**,共用构件在 `chrome.rs`、垫片视图在 `edge_spacer.rs`。
 
 - **输入卡 `ai_input.rs::AiInput` 自己管着编辑状态**(2026-08-26)。此前 `TextareaState` 的创建与三项配置、内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in` 共约 20 行全在 `RivusApp::new` 里,根视图因此得知道「什么是文本编辑」;三个渲染输入(聚焦态、有无内容、项目路径)还要在 `RivusApp::render` 里算好、穿过 `content.rs` 下传。**这是刻意打破「除 Entity 外一律纯函数」那条约定**,理由记在 `AiInput` 的头注释里。副效果:每敲一个字不再整棵树重绘。
@@ -22,14 +24,17 @@
 
 ### 主题 / 字体 / 资源
 
+- 图标尺寸表 `icons::box_px` 的匹配项也必须用 `concat!` 展开路径,不能引用图标常量。否则每枚图标会因为查表而被算作已使用,即使 `ALL` 没有引用常量,`dead_code` 检查仍会失效。
+
 - **`theme.rs`** 是扁平 u32 hex 令牌,用 `rgb(theme::X)` 引用;8 位含 alpha 的(描边、阴影)用 `rgba()`。采用**三层中性灰明度阶梯**:最上方主内容白纸 `FFFFFF` > 中间整张纸 `F6F6F6` > 底层 Chrome `ECECEC`,RGB 明度 255 > 246 > 236,**台阶 9 / 10**。顶层必须纯白,输入卡同样纯白,靠统一的纸面阴影与原有边框区分;不再把输入卡单列为第四档底色。
-- **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。侧栏行三档反馈底色以中间纸 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改中间纸颜色时这几档一起重算。悬停与切换槽保持中性灰,选中/按下只留轻微冷调(B-R 为 2–6),不再沿用暖色悬停。`theme.rs` 的测试守住顶层纯白、三层顺序、反馈色差、低色度和面板文字对比度。
+- **配色一律进 `theme.rs`,代码里不留裸色值**。模块没有 `allow(dead_code)`——令牌没人引用就该删,靠编译器提醒。侧栏行三档反馈底色以中间纸 `PANEL_SIDE_BG` 的**绿通道**为基准记差(悬停 Δ6 / 选中 Δ11 / 按下 Δ17),模式切换器槽底同法记 Δ8;改中间纸颜色时这几档一起重算。顶栏窗控钮(最小化/最大化)的悬停底以栏底 `CHROME_BG` 同法记 **Δ20**——2026-09-13 换栏底时它没跟着重算,Δ 缩到 3、悬停在屏上消失过,现由测试钉住,改栏底时要一起重算。悬停与切换槽保持中性灰,选中/按下只留轻微冷调(B-R 为 2–6),不再沿用暖色悬停。`theme.rs` 的测试守住顶层纯白、三层顺序、反馈色差、低色度和面板文字对比度。
 - **图标前景四档**:栏上静置 `ICON`(#666666 中性灰)/ 卡上静置 `TEXT_MUTED`(#667085 蓝灰,与会话面板未选中行**共用令牌**)/ 加深终点 `ICON_STRONG`(两档静置色共用一个终点,也是开关 active 那一档)/ 左柱当前页 `ICON_CURRENT`(gray-900,**比加深终点还深**)。取哪一档由 `chrome::IconSurface`(表面)与 `chrome::IconEmphasis`(强调)两处决定。**2026-08-30 起三条关系由测试守**:卡上那档必须比栏上浅(否则 `IconSurface` 两个变体白分)、两档都必须比加深终点浅(否则「悬停加深」变成悬停变浅)、`TEXT_MUTED` 必须留在蓝灰族而 `ICON` 必须是中性灰(R=B,色温分工的前提)。**2026-09-01 加第四条**:`ICON_CURRENT` 必须比 `ICON_STRONG` 深且留在蓝灰族——悬停当前页那枚不能把它拉浅。
-- `main.rs` 覆盖 gpui-component 全局主题三槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`、`font_family` = `"Noto Sans SC"`(替代 Windows 下 Segoe UI + 雅黑混排的「出厂感」)。
-- **字体**:思源黑体可变字体内嵌在 `assets/fonts/NotoSansSC-VF.ttf`(SIL OFL,license 同目录),启动时 `add_fonts` 注册——换机没装该字体也不会回退混排;文件缺失启动即 panic。
-- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_kit_assets::Assets`(组件库内置的 Lucide 图标包,2026-09-21 随上游改名前叫 `gpui_component_assets`)。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。
-- **路径不写字面量,一律引 `assets::icons` 的常量**(2026-08-26):`Icon::empty().path(icons::SEARCH)`。以前六个文件里散着 30 处内联字符串,拼错(`icons/serach.svg`)编译照过、测试照绿,屏上一片空白只能靠肉眼发现;现在拼错的是标识符,`error[E0425]`。常量由 `declare_icons!` 宏声明(`NAME = "stem";` → `"icons/stem.svg"`),名字必须是文件名的 SCREAMING_SNAKE(有测试守),看到 `icons::FOLDER_OPEN` 就知道找哪个 svg。非图标的两枚同法:`assets::LOGO`、`assets::FONT_NOTO_SANS_SC`。
+- `main.rs` 覆盖 gpui-component 全局主题两槽(一次性拿 `global_mut`):`muted_foreground` = `theme::TEXT_PLACEHOLDER`(占位符,刻意比常规浅——真实输入框惯例,也让光标凸显)、`caret` = `theme::CARET`。
+- **字体**:沿用 gpui-component 默认的系统 UI 字体(`.SystemUIFont`,由 GPUI 按平台解析),中文等字符由系统字体回退处理。应用不覆盖 `font_family`,不注册或打包字体;后续需要其他字体时再引入。
+- **资源**:`assets.rs` 用 rust-embed 打包 `assets/`,未命中回退 `gpui_kit_assets::Assets`(组件库内置的 Lucide 图标包,2026-09-21 随上游改名前叫 `gpui_component_assets`)。图标一律显式路径(**不用 `IconName` 变体**),统一 Lucide 图标库保证视觉一致。**`icons/*.svg` 在装载时做像素吸附**(2026-09-22,`icon_hint.rs`):磁盘上是 Lucide 原版(24 网格、描边 2、坐标不动),`Assets::load` 按登记表上的盒子尺寸(`icons::box_px`)把横平竖直线段的端点与矩形边吸到像素中心(斜线、曲线、圆不动)、描边改写成 `chrome::ICON_STROKE_PX`,渲染侧一行不改;吸附失败是错误不是回退。根因与验收工具见 CLAUDE.md 视觉准则。
+- **每枚图标画多大也登记在 `assets::icons` 的表上**(`NAME = "stem" @ 11.;`,不写就是 `ICON_SIZE`),渲染侧 `.size(px(icons::box_px(path)))` 与吸附从同一张表取——吸附按盒子算,渲染尺寸对不上就等于没吸附,所以不许各写一份。
+- **路径不写字面量,一律引 `assets::icons` 的常量**(2026-08-26):`Icon::empty().path(icons::SEARCH)`。以前六个文件里散着 30 处内联字符串,拼错(`icons/serach.svg`)编译照过、测试照绿,屏上一片空白只能靠肉眼发现;现在拼错的是标识符,`error[E0425]`。常量由 `declare_icons!` 宏声明(`NAME = "stem";` → `"icons/stem.svg"`),名字必须是文件名的 SCREAMING_SNAKE(有测试守),看到 `icons::FOLDER_OPEN` 就知道找哪个 svg。非图标资源同法使用 `assets::LOGO`。
 - **「打包了但没人画」现在由 `dead_code` 报**,与 `theme.rs` 里「令牌没人引用就该删」是同一条纪律、同一个提醒人。关键实现细节:宏展开出的测试用清单 `icons::ALL` **刻意用 `concat!` 重算字面量、不引用上面的常量**——引用了每个常量就都算「有人用」,`dead_code` 永不响,这条性质当场作废(变异验证过:去掉一处渲染,`cargo check` / `--all-targets` / `cargo test` 三档都报 `constant LIBRARY is never used`)。
-- 三份登记表加起来 = `assets/` 应有的全部文件,**双向校验**(正向查登记的都打包进去了、反向查打包进去的都登记了;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的):`icons::ALL`(35 枚已渲染)+ `RESERVED`(2 枚备而未渲:archive、user-round)+ `SHIPPED_ONLY`(OFL.txt,许可要求随包发)+ Logo 与字体两枚常量,共 40 项。**`RESERVED` 那 2 枚刻意不声明成常量**——声明了就是两条常驻 `dead_code` 警告,而本仓库验收线是「`cargo check` 零警告、警告全看」,两条永久警告等于把这条纪律作废、之后真该看的那条也会被一起忽略。要用其中一枚就搬进 `declare_icons!`。
-- 常量化仍**不**保证「这个位置放的是对的那一枚」——名字↔文件由测试守,但把 `icons::SEARCH` 写到本该放 `icons::BUG` 的地方编译照过。那一层只有真机截图能验。
+- `icons::ALL`(已渲染图标)、`RESERVED`(备而未渲图标)与 `LOGO` 常量合起来 = `assets/` 应有的全部文件,**双向校验**(正向查登记的都打包进去了、反向查打包进去的都登记了;只有正向时,往 `assets/` 丢个文件而忘了登记是静默的)。**`RESERVED` 里的图标刻意不声明成常量**——声明了就是常驻 `dead_code` 警告,而本仓库验收线是「`cargo check` 零警告、警告全看」,永久警告等于把这条纪律作废、之后真该看的那条也会被一起忽略。要用其中一枚就搬进 `declare_icons!`。
+- 常量化仍**不**保证「这个位置放的是对的那一枚」——名字↔文件由测试守,但把 `icons::SEARCH` 写到本该放 `icons::ORIGAMI` 的地方编译照过。那一层只有真机截图能验。
 

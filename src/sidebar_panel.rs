@@ -7,7 +7,7 @@ use gpui_component::{h_flex, v_flex, Icon};
 use mode_switch::{Mode, ModeSwitch, ModeView};
 
 use crate::assets::icons;
-use crate::chrome::{DEFAULT_PANEL_WIDTH, ICON_SIZE};
+use crate::chrome::DEFAULT_PANEL_WIDTH;
 use crate::drag_session::{self, ResizeHost};
 use crate::page::{Page, Router};
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
@@ -214,6 +214,18 @@ impl SidebarPanel {
         }
     }
 
+    /// 空间不足时立即释放占位:继续播收回动画会在这 400ms 内遮挡输入区。
+    /// 只重置显隐与拖拽,保留用户宽度、模式和选中项;手动开关仍走原动画。
+    pub(crate) fn close_for_space(&mut self, cx: &mut Context<Self>) {
+        if !self.is_occupied(cx.background_executor().now()) {
+            return;
+        }
+        self.resize.stop();
+        self.reveal
+            .close_immediately(cx.background_executor().now());
+        cx.notify();
+    }
+
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode_switch.set_mode(mode) {
             cx.notify();
@@ -319,7 +331,7 @@ fn mode_item(
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             e.update(cx, |panel, cx| panel.set_mode(mode, cx))
         })
-        .child(Icon::empty().path(icon).size(px(ICON_SIZE)))
+        .child(Icon::empty().path(icon).size(px(icons::box_px(icon))))
         .child(
             div()
                 .text_size(px(13.))
@@ -449,10 +461,14 @@ fn panel_entry_row(
             icon,
             v.row_motion[entry.idx()],
         )))
+        // 文字 12px 而不是 13:Lucide 四周留 1 格白,13 盒里图形只有约 12px、扁图标更小,
+        // 13px 中文撑满整格,并排看文字压过图标(2026-09-22 用户反馈「文字比图标大」;
+        // 放大图标到 15 的方案没选)。行高钉 17,不取 18:27px 行里偶数行盒居中落半像素
+        // ((27-18)/2 = 4.5),整行文字发虚、与图标错半格;奇数才落整,与「11px 字钉 17」同理。
         .child(
             div()
-                .text_size(px(13.))
-                .line_height(px(19.))
+                .text_size(px(12.))
+                .line_height(px(17.))
                 .font_weight(if selected {
                     FontWeight::MEDIUM
                 } else {

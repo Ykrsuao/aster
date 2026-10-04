@@ -1,5 +1,6 @@
 <!-- 表盘层:外圈 + 分针(短针指 4 点),静止不动(与 clock-hands.svg 叠放)。
      分针放这层是为了让它不参与旋转——悬停时只有时针(长针,在 hands 层)转,
      分针始终指 4 点。圆环旋转对称、看不出转与不转,单独静止保住外圈像素实度。
-     网格/描边与 folder 一族对齐:viewBox 0 0 24 不内缩、stroke-width 1.5 -->
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 12l4 2"/></svg>
+     形状与描边(2)是 Lucide clock 原版拆出来的;像素对齐由装载时的吸附统一处理
+     (src/icon_hint.rs:圆心吸到像素中心、半径取整像素)。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 12l4 2"/></svg>

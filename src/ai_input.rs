@@ -38,8 +38,17 @@ pub(crate) const CARD_MAX_W: f32 = 680.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
+const WORDMARK_CARD_GAP: f32 = 68.;
+// 上下边距等量补偿，只抬高字标，保持输入卡和整体居中占位不变。
+const WORDMARK_RAISE: f32 = 16.;
+// 卡片单独下移，上下边距相抵，字标的位置不随整体居中重新计算。
+const CARD_LOWER: f32 = 16.;
+/// 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
+pub(crate) const CARD_MIN_W: f32 = 240.;
+/// 主内容分栏时给输入区留下的最小占位,含卡片两侧边距。
+pub(crate) const INPUT_MIN_WIDTH: f32 = CARD_MIN_W + CARD_MARGIN * 2.;
 /// 面板默认开着时卡至少还该有多宽——窗口宽度下限的**依据**。
-/// 面板手动拖到 480 的极端会把卡再挤到 ~200,属已知边界,不为它抬高下限。
+/// 面板拖宽后若连最小输入区也放不下,由根布局自动收起左面板,不抬高窗口下限。
 const CARD_COMFORT_W: f32 = 400.;
 /// 窗口宽度下限。值是个决定(800),**关系由下面那条编译期断言守**:面板默认开
 /// (`DEFAULT_PANEL_WIDTH`)时,主内容扣掉两侧边距后卡仍不窄于 [`CARD_COMFORT_W`]。
@@ -150,6 +159,8 @@ pub struct AiInput {
     /// 后端接上来若要读工作文件夹,那时再往上提——让编译器逼着做一次明确的搬迁,
     /// 好过现在先放在根视图上当一个没人读的字段。
     project: Entity<Project>,
+    /// 用户选定的 OpenDesign 字标,独立重绘波浪而不改变输入卡尺寸。
+    wordmark: Entity<crate::wordmark::Wordmark>,
 }
 
 impl AiInput {
@@ -175,30 +186,29 @@ impl AiInput {
         Self {
             state,
             project: cx.new(|_| Project::new()),
+            wordmark: cx.new(crate::wordmark::Wordmark::new),
         }
     }
 }
 
 impl Render for AiInput {
-    /// 卡 + 卡底托盘整体对纸居中、随纸伸缩。
+    /// 字标与卡片整体对纸居中、随纸伸缩;卡片自身尺寸仍独立。
     ///
     /// 「有内容」在本模块计算,不再由根视图算好下传,与发送动作用
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_text = is_sendable(&self.state.read(cx).value());
         let project_label = self.project.read(cx).label();
-        v_flex()
+        let card = v_flex()
             .id("input-card")
             // 与 `id` 同值:测试要量「卡片有没有被挤出主内容区」(见
             // `app/tests.rs::exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`),
             // 而 `debug_bounds` 只认 `debug_selector`。
             .debug_selector(|| "input-card".into())
-            // 响应式宽度:上限 680(见 `CARD_MAX_W`),纸更窄时收窄、与纸边恒保 48 边距——小窗不显霸屏,
-            // 面板拖宽挤压时卡收窄而非被裁。以前这三行在 content.rs 的包装 div 上,
-            // 本体另有一层 `v_flex().w_full()`;两层只因分居两个文件而存在,现已并成一层。
-            .flex_1()
-            .max_w(px(CARD_MAX_W))
-            .mx(px(CARD_MARGIN))
+            // 宽度由外层共享给字标与卡片;卡高与输入行为仍在独立盒子内。
+            .w_full()
+            .mt(px(CARD_LOWER))
+            .mb(px(-CARD_LOWER))
             // 点卡外任意处失焦(光标消失,卡片外观不变)。用 on_mouse_down_out:
             // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
             //
@@ -220,7 +230,21 @@ impl Render for AiInput {
                 )
                 .with_priority(1),
             )
-            .child(project_tray(&self.project, project_label))
+            .child(project_tray(&self.project, project_label));
+
+        let content = v_flex()
+            .flex_1()
+            .min_w_0()
+            .max_w(px(CARD_MAX_W))
+            .mx(px(CARD_MARGIN));
+        let content = content.child(
+            div()
+                .w_full()
+                .mt(px(-WORDMARK_RAISE))
+                .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
+                .child(self.wordmark.clone()),
+        );
+        content.child(card)
     }
 }
 
@@ -259,10 +283,11 @@ fn model_selector() -> impl IntoElement {
             // 同类补偿在 `title_bar.rs` 的窗控钮上已有先例(11px 图标盒 mt 1px 压到栏真
             // 中心)。CLAUDE.md 视觉准则里「拉丁字母行盒本就居中,不加补偿」说的是**文字
             // 相对图标盒**那个方向,与这里(图标相对文字重心)不是同一件事。
-            div()
-                .relative()
-                .top(px(2.))
-                .child(Icon::empty().path(icons::CHEVRON_DOWN).size(px(12.))),
+            div().relative().top(px(2.)).child(
+                Icon::empty()
+                    .path(icons::CHEVRON_DOWN)
+                    .size(px(icons::box_px(icons::CHEVRON_DOWN))),
+            ),
         )
 }
 
@@ -313,9 +338,10 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
             theme::BORDER_STRONG
         }))
         .child(
+            // 尺寸在 assets::icons 登记表上(比 chrome 图标大一号),装载时按它吸附
             Icon::empty()
                 .path(icons::ARROW_UP)
-                .size(px(14.))
+                .size(px(icons::box_px(icons::ARROW_UP)))
                 .text_color(rgb(theme::SEND_FG)),
         )
         .when(has_text, |btn| {
@@ -410,7 +436,9 @@ fn project_tray(
                                         .inset_0()
                                         .group_hover("project-tray-hit", |s| s.invisible())
                                         .child(
-                                            Icon::empty().path(icons::FOLDER).size(px(ICON_SIZE)),
+                                            Icon::empty()
+                                                .path(icons::FOLDER)
+                                                .size(px(icons::box_px(icons::FOLDER))),
                                         ),
                                 )
                                 .child(
@@ -419,7 +447,11 @@ fn project_tray(
                                         .inset_0()
                                         .invisible()
                                         .group_hover("project-tray-hit", |s| s.visible())
-                                        .child(Icon::empty().path(hover_path).size(px(ICON_SIZE))),
+                                        .child(
+                                            Icon::empty()
+                                                .path(hover_path)
+                                                .size(px(icons::box_px(hover_path))),
+                                        ),
                                 ),
                         )
                 })
@@ -432,7 +464,12 @@ fn project_tray(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis_middle()
-                        .text_size(px(13.))
+                        // 12px 而不是 13:13px 盒里 Lucide 的图形只有约 11px,13px 中文撑满整格,
+                        // 并排看文字压过图标(2026-09-22 用户反馈,与会话面板入口行、右面板
+                        // 快捷入口同一轮改);行高钉 17,不取 18:31px 托盘里偶数行盒居中落
+                        // 半像素((31-18)/2 = 6.5),文字发虚、与图标错半格,奇数才落整。
+                        .text_size(px(12.))
+                        .line_height(px(17.))
                         .text_color(rgb(theme::TEXT_MUTED))
                         .group_hover("project-tray-hit", |s| s.text_color(rgb(hover_ink())))
                         .child(label),

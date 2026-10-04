@@ -7,6 +7,8 @@ mod edge_gesture;
 mod edge_spacer;
 // 目录选择器的缝跨平台编译;平台差异关在模块内部(见该文件头注释)
 mod folder_picker;
+// 图标装载时的像素吸附(Lucide 原版 → 13px 像素网格),见该文件头注释
+mod icon_hint;
 mod page;
 mod project;
 mod resize_drag;
@@ -18,6 +20,7 @@ mod sidebar_panel;
 mod status_bar;
 mod theme;
 mod title_bar;
+mod wordmark;
 
 use gpui::*;
 use gpui_component::{Root, TitleBar};
@@ -26,17 +29,8 @@ fn main() {
     let app = gpui_platform::application().with_assets(assets::Assets);
 
     app.run(move |cx| {
-        // 注册内嵌的思源黑体可变字体(assets/fonts,SIL OFL 许可,license 同目录):
-        // 没装该字体的机器上不再静默回退 Segoe UI + 雅黑混排,任何机器逐像素一致。
-        // 必须在任何文本渲染前注册;文件与本机 C:\Windows\Fonts 同源,视觉零差异。
-        let font_path = assets::FONT_NOTO_SANS_SC;
-        let font = assets::Embedded::get(font_path)
-            .unwrap_or_else(|| panic!("embedded font missing: {font_path}"));
-        cx.text_system()
-            .add_fonts(vec![font.data])
-            .expect("failed to register embedded Noto Sans SC");
         gpui_component::init(cx);
-        // 组件库全局主题的三槽覆盖(一次性拿 global_mut,不分三次)
+        // 字体沿用组件库默认的系统字体;这里只覆盖占位符与光标颜色。
         let global = gpui_component::Theme::global_mut(cx);
         // 组件库「muted」文字(输入框占位符等)取 gray-400/gray-300 之间:真实输入框
         // 占位符应比正文明显浅(原设计稿是静态图,#666666 画得偏深),也让光标凸显;
@@ -44,11 +38,6 @@ fn main() {
         global.muted_foreground = rgb(theme::TEXT_PLACEHOLDER).into();
         // 输入光标 gray-600(取值理由见 theme::CARET)
         global.caret = rgb(theme::CARET).into();
-        // 整窗字体(内嵌思源黑体):中英文同族一致,替代 .SystemUIFont
-        // (Windows 下 Segoe UI + 雅黑混排的「出厂感」来源)。族名是 `assets::FONT_FAMILY`
-        // 而不是裸字面量——它必须等于上面那个字体文件里的 family,有测试直接查文件守。
-        global.font_family = assets::FONT_FAMILY.into();
-
         let window_options = WindowOptions {
             titlebar: Some(TitleBar::title_bar_options()),
             window_bounds: Some(WindowBounds::Windowed(Bounds {

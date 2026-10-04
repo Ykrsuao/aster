@@ -1,17 +1,17 @@
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 
-/// 右侧面板的默认宽度,也是它的拖拽下限。快捷入口列的宽度上限从 [`MAX_WIDTH`] 派生
-/// (`right_panel.rs::ENTRY_COLUMN_W`),那边不许另抄一个数。
+/// 右侧面板的默认宽度,也是它的拖拽下限。快捷入口列在普通模式下的宽度上限
+/// (`right_panel.rs::NORMAL_ENTRY_COLUMN_W`)必须不小于它的内宽,默认态列才不会被截。
 pub(super) const MIN_WIDTH: f32 = 360.;
-/// 普通模式的拖拽上限。**它同时是「入口列在普通模式里能长到多宽」的来源**:
-/// 上限取它的内宽,于是就比普通模式的任何宽度都大——列在普通模式下永远撞不到上限,
-/// 随面板拉伸而变宽;只有全屏(能到上千像素)才撞得上。
+/// 普通模式的拖拽上限。入口列的宽度上限**不再**从它派生(2026-09-23 前是它的内宽,
+/// 让列在普通模式里永远跟着面板铺开;用户报空档随拉伸一直涨,改成独立封顶)。
 pub(super) const MAX_WIDTH: f32 = 900.;
 const MAX_CONTENT_FRACTION: f32 = 0.6;
 
 pub(super) struct PanelLayout {
     resize: ResizeDrag,
     content_width: f32,
+    primary_min_width: f32,
     fullscreen: bool,
     reopen_at_minimum: bool,
 }
@@ -21,17 +21,21 @@ impl PanelLayout {
         Self {
             resize: ResizeDrag::with_bounds(MIN_WIDTH, ResizeEdge::Left, MIN_WIDTH..=MAX_WIDTH),
             content_width: 0.,
+            primary_min_width: 0.,
             fullscreen: false,
             reopen_at_minimum: false,
         }
     }
 
-    pub(super) fn set_content_width(&mut self, width: f32) -> bool {
-        if width <= 0. || width == self.content_width {
+    pub(super) fn set_content_width(&mut self, width: f32, primary_min_width: f32) -> bool {
+        if width <= 0.
+            || (width == self.content_width && primary_min_width == self.primary_min_width)
+        {
             return false;
         }
         self.content_width = width;
-        let max_width = normal_max_width(width);
+        self.primary_min_width = primary_min_width;
+        let max_width = normal_max_width(width, primary_min_width);
         if self.fullscreen || self.reopen_at_minimum {
             self.resize.set_max_width_preserving_drag(max_width);
         } else {
@@ -137,15 +141,18 @@ impl PanelLayout {
     }
 }
 
-/// 普通模式的宽度上限:主内容宽度的 `MAX_CONTENT_FRACTION`,向下取整并夹在两个常量之间。
+/// 普通模式的宽度上限:主内容宽度的 `MAX_CONTENT_FRACTION`,并为本页主要内容留出下限。
+/// 右面板自身不小于 MIN_WIDTH;连两者下限也放不下时,根布局负责收起左面板。
 ///
 /// **`pub(crate)` 是刻意的**:集成测试要量「拖到多宽就钉死」,原先够不着这条规则,只好把
 /// 算式在 `app/tests.rs` 里抄了四遍(`(w*0.6).floor().clamp(360,900)`)——那条式子漂了的话
 /// 报错指向算术而指不出决定。测试穿过的 seam 与生产走的是同一个。
-pub(crate) fn normal_max_width(content_width: f32) -> f32 {
+pub(crate) fn normal_max_width(content_width: f32, primary_min_width: f32) -> f32 {
     (content_width * MAX_CONTENT_FRACTION)
         .floor()
         .clamp(MIN_WIDTH, MAX_WIDTH)
+        // 普通分栏不能吃掉输入区;不足两个最小宽度时由根布局收起左面板。
+        .min((content_width - primary_min_width).max(MIN_WIDTH))
 }
 
 #[cfg(test)]
@@ -155,7 +162,7 @@ mod tests {
 
     fn panel_at_width(width: f32, content_width: f32) -> PanelLayout {
         let mut panel = PanelLayout::new();
-        panel.set_content_width(content_width);
+        panel.set_content_width(content_width, 0.);
         panel.reopen();
         panel.begin_resize();
         assert_eq!(panel.drag_to(1000.), ResizeAction::None);
@@ -168,7 +175,7 @@ mod tests {
     #[test]
     fn the_first_open_starts_at_minimum_width() {
         let mut panel = PanelLayout::new();
-        panel.set_content_width(1600.);
+        panel.set_content_width(1600., 0.);
         panel.reopen();
         assert_eq!(panel.width(), 360.);
         assert!(!panel.is_fullscreen());
@@ -340,7 +347,7 @@ mod tests {
         panel.begin_resize();
         assert_eq!(panel.drag_to(1000.), ResizeAction::None);
         assert_eq!(panel.drag_to(2000.), ResizeAction::Collapse);
-        assert!(panel.set_content_width(1000.));
+        assert!(panel.set_content_width(1000., 0.));
         assert_eq!(panel.drag_to(1500.), ResizeAction::Expand);
         assert_eq!(panel.width(), 400.);
         assert!(!panel.is_fullscreen());
@@ -472,8 +479,27 @@ mod tests {
             (1600., 900.),
             (3840., 900.),
         ] {
-            assert_eq!(normal_max_width(content_width), expected);
+            assert_eq!(normal_max_width(content_width, 0.), expected);
         }
+    }
+
+    #[test]
+    fn the_input_reservation_limits_drag_and_updates_without_a_content_resize() {
+        use crate::ai_input::INPUT_MIN_WIDTH;
+        let mut panel = panel_at_width(480., 800.);
+        assert!(panel.set_content_width(800., INPUT_MIN_WIDTH));
+        assert_eq!(panel.width(), 800. - INPUT_MIN_WIDTH);
+        panel.begin_resize();
+        let _ = panel.drag_to(1000.);
+        let _ = panel.drag_to(0.);
+        assert_eq!(panel.width(), 800. - INPUT_MIN_WIDTH);
+        assert!(panel.set_content_width(800., 0.));
+        panel.begin_resize();
+        let _ = panel.drag_to(1000.);
+        let _ = panel.drag_to(0.);
+        assert_eq!(panel.width(), 480.);
+        assert_eq!(normal_max_width(1600., INPUT_MIN_WIDTH), 900.);
+        assert_eq!(normal_max_width(500., INPUT_MIN_WIDTH), MIN_WIDTH);
     }
 
     #[test]
@@ -546,15 +572,15 @@ mod tests {
     #[test]
     fn shrinking_main_content_clamps_but_never_enters_fullscreen() {
         let mut panel = panel_at_width(900., 1600.);
-        assert!(panel.set_content_width(800.));
+        assert!(panel.set_content_width(800., 0.));
         assert_eq!(panel.width(), 480.);
         assert!(!panel.is_fullscreen());
         assert_eq!(panel.drag_to(0.), ResizeAction::None);
         panel.close();
         panel.reopen();
         assert_eq!(panel.width(), 480.);
-        assert!(!panel.set_content_width(800.));
-        assert!(!panel.set_content_width(0.));
+        assert!(!panel.set_content_width(800., 0.));
+        assert!(!panel.set_content_width(0., 0.));
         assert_eq!(panel.width(), 480.);
     }
 
@@ -562,7 +588,7 @@ mod tests {
     fn fullscreen_tracks_content_resizes_and_restores_to_a_fitting_width() {
         let mut panel = panel_at_width(900., 1600.);
         assert!(panel.enter_fullscreen());
-        panel.set_content_width(1000.);
+        panel.set_content_width(1000., 0.);
         assert_eq!(panel.width(), 1000.);
         assert!(panel.is_fullscreen());
         panel.exit_fullscreen();
@@ -573,10 +599,10 @@ mod tests {
     fn a_width_below_minimum_never_overflows_the_available_space() {
         let mut panel = panel_at_width(MIN_WIDTH, 800.);
         for content_width in [359., 320., 250.] {
-            panel.set_content_width(content_width);
+            panel.set_content_width(content_width, 0.);
             assert_eq!(panel.width(), content_width);
         }
-        panel.set_content_width(800.);
+        panel.set_content_width(800., 0.);
         assert_eq!(panel.width(), MIN_WIDTH);
     }
 }

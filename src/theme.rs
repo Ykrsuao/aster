@@ -42,6 +42,8 @@ pub const SEND_FG: u32 = 0xFFFFFF;
 pub const ICON: u32 = 0x666666;
 /// 悬停 / active 的加深终点。chrome 图标、卡上图标、面板选中行共用一个终点。
 pub const ICON_STRONG: u32 = 0x344054;
+/// OpenDesign 字标的墨色:OKLCH(0.34, 0.025, 250°) 转为 sRGB。
+pub const WORDMARK_INK: u32 = 0x2E3945;
 /// 左柱「当前所在页」那一档(gray-900,与 ICON_STRONG 同族再深两级)。
 ///
 /// **比加深终点 `ICON_STRONG` 还深**,所以它压在悬停之上:悬停当前页不会把它拉浅
@@ -98,6 +100,14 @@ pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
 /// (同 BORDER / BORDER_STRONG 的先例)。图标与快捷键胶囊取次级的 TEXT_MUTED,
 /// 「主文字必须比次级灰深」由本文件末尾的测试守。
 pub const PANEL_ACTION_TEXT: u32 = 0x101828;
+/// 入口行的悬停底(2026-09-23 用户要求「给图标文字快捷键做一个悬停效果」)。
+/// 右面板是纯白纸(CONTENT_BG),不能直接借会话面板的 ROW_BG_HOVER——那档是按灰纸
+/// PANEL_SIDE_BG 减 6 定的,搬到白纸上就是 Δ15,比左边那套重一倍多。起初按同一条规矩
+/// 从白纸减 6(G=249),同日用户两次嫌它「不够明显」,先减 8、再减 10(G=245):大片白纸上
+/// 同样的 Δ 读起来比灰纸上淡,右边重于左边是有意的,但仍轻于直接借 ROW_BG_HOVER。
+/// 上下界由 `action_row_hover_sits_between_left_hover_and_borrowed_hover` 守。
+/// 悬停时图标与胶囊的灰从 TEXT_MUTED 加深到 ICON_STRONG,主文字已是最深档、不再动。
+pub const ACTION_ROW_BG_HOVER: u32 = 0xF5F5F5;
 
 // 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
 // 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
@@ -117,8 +127,15 @@ pub const SWITCH_TRACK_BG: u32 = 0xEEEEEE;
 pub const SWITCH_SLIDER_BG: u32 = 0xFFFFFF;
 
 // ── 自绘窗控钮 ─────────────────────────────────────────────────────────
-/// 最小化/最大化悬停底:中性浅灰,只作命中反馈,不进暖调阶梯。
-pub const WINDOW_CTRL_HOVER_BG: u32 = 0xE9E9E9;
+/// 最小化/最大化悬停底:中性灰,只作命中反馈,不进暖调阶梯。以栏底 CHROME_BG 的
+/// 绿通道记差,取 Δ20(G=216)。
+///
+/// 起初的 #E9E9E9 是照暖灰栏底 #F2F1ED 定的(Δ8);2026-09-13 栏底换成中性灰 #ECECEC 时
+/// 它没跟着重算,只剩 Δ3,悬停在屏上等于消失——2026-09-23 用户以为窗控钮根本没有悬停。
+/// 重定时先提 Δ10(与右面板入口行 ACTION_ROW_BG_HOVER 同档),用户回「明显一点」,
+/// 于是直接翻倍:小步调在屏上看不出来(PANEL_EMPTY_TEXT 那五轮的教训)。
+/// Δ 由 `window_control_hover_tracks_the_chrome_bg` 守,改栏底而忘了它时那条先红。
+pub const WINDOW_CTRL_HOVER_BG: u32 = 0xD8D8D8;
 /// 关闭钮悬停:沿用 Windows 惯例的红底白叉。
 pub const WINDOW_CLOSE_HOVER_BG: u32 = 0xC42B1C;
 pub const WINDOW_CLOSE_HOVER_FG: u32 = 0xFFFFFF;
@@ -245,9 +262,27 @@ mod tests {
         }
     }
 
+    /// 窗控钮悬停底按栏底记差,钉死 Δ20、保持中性灰。补的是 2026-09-13 那个洞:
+    /// 栏底从暖灰换成中性灰时这一档没跟着重算,Δ 从 8 缩到 3、悬停在屏上消失,
+    /// 而当时没有任何东西会响。
+    /// 变异验证:改回 0xE9E9E9 第一条红;换成带冷调的 0xD8D8DC 第二条红。
+    #[test]
+    fn window_control_hover_tracks_the_chrome_bg() {
+        let delta = g(CHROME_BG) - g(WINDOW_CTRL_HOVER_BG);
+        assert_eq!(
+            delta, 20,
+            "窗控钮悬停底相对栏底的 Δ 应为 20,实为 {delta}。改栏底时这一档要跟着重算",
+        );
+        assert!(
+            r(WINDOW_CTRL_HOVER_BG) == g(WINDOW_CTRL_HOVER_BG)
+                && g(WINDOW_CTRL_HOVER_BG) == b(WINDOW_CTRL_HOVER_BG),
+            "窗控钮悬停底应为中性灰,不带冷暖色偏",
+        );
+    }
+
     #[test]
     fn panel_controls_match_the_neutral_paper() {
-        for color in [ROW_BG_HOVER, SWITCH_TRACK_BG] {
+        for color in [ROW_BG_HOVER, ACTION_ROW_BG_HOVER, SWITCH_TRACK_BG] {
             assert_eq!(r(color), g(color), "悬停与切换槽应保持中性灰");
             assert_eq!(g(color), b(color), "悬停与切换槽不应偏黄或偏蓝");
         }
@@ -263,6 +298,25 @@ mod tests {
         }
     }
 
+    /// 右面板入口行的悬停底相对白纸的 Δ 要**大于**会话面板悬停底相对灰纸的 Δ(用户嫌
+    /// 与左边等 Δ 时白纸上不够明显),又要**明显小于**直接借 ROW_BG_HOVER 在白纸上的 Δ15
+    /// (那会比左边重一倍多)。
+    /// 变异验证:改回 0xF9F9F9(与左边等 Δ)下界红;换成 ROW_BG_HOVER 上界红。
+    #[test]
+    fn action_row_hover_sits_between_left_hover_and_borrowed_hover() {
+        let right = g(CONTENT_BG) - g(ACTION_ROW_BG_HOVER);
+        let left = g(PANEL_SIDE_BG) - g(ROW_BG_HOVER);
+        let borrowed = g(CONTENT_BG) - g(ROW_BG_HOVER);
+        assert!(
+            right > left,
+            "右面板悬停底相对白纸的 Δ({right})应大于会话面板那档的 Δ({left})"
+        );
+        assert!(
+            right < borrowed,
+            "右面板悬停底相对白纸的 Δ({right})应小于直接借 ROW_BG_HOVER 的 Δ({borrowed})"
+        );
+    }
+
     #[test]
     fn panel_text_is_readable_on_each_surface() {
         for (name, foreground, background) in [
@@ -273,6 +327,14 @@ mod tests {
             ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
             ("选中入口", ICON_STRONG, ROW_BG_SELECTED),
             ("按下入口", ICON_STRONG, ROW_BG_ACTIVE),
+            ("右面板入口主文字", PANEL_ACTION_TEXT, CONTENT_BG),
+            ("右面板入口图标", TEXT_MUTED, CONTENT_BG),
+            (
+                "右面板悬停入口主文字",
+                PANEL_ACTION_TEXT,
+                ACTION_ROW_BG_HOVER,
+            ),
+            ("右面板悬停入口图标", ICON_STRONG, ACTION_ROW_BG_HOVER),
         ] {
             let ratio = contrast(foreground, background);
             assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");

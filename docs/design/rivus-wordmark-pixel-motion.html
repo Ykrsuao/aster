@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Rivus · 像素字标动效</title>
+<style>
+
+:root{--bg:oklch(98% .002 250);--surface:oklch(100% 0 0);--fg:oklch(25% .015 250);--muted:oklch(49% .012 250);--border:oklch(90% .005 250);--accent:oklch(34% .025 250);--hover:oklch(93% .005 250);--sidebar:oklch(97.4% .003 250);--font:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.7 var(--font);-webkit-font-smoothing:antialiased}button,input,textarea{font:inherit}button{color:inherit;cursor:pointer;background:none;border:0;letter-spacing:.02em}button:focus-visible,textarea:focus-visible{outline:2px solid var(--fg);outline-offset:4px}button:hover{background:var(--hover);color:var(--fg)}button:active{background:oklch(89% .005 250);color:var(--fg)}[hidden]{display:none!important}
+.page{max-width:1720px;padding:0 48px 24px;margin:auto}.masthead{height:96px;display:flex;align-items:center;justify-content:space-between;gap:24px}.heading{display:flex;align-items:baseline;gap:18px}.heading h1{margin:0;font-size:22px;font-weight:550;line-height:1.4;letter-spacing:0}.heading p{font-size:12px;color:var(--muted);margin:0}.edition{font-size:11px;letter-spacing:.08em;color:var(--muted);font-variant-numeric:tabular-nums}.scene{border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden}.scene-toolbar{height:57px;border-bottom:1px solid var(--border);padding:0 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}.scene-title{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:10px}.scene-title strong{font-weight:550;color:var(--fg)}.dot{width:5px;height:5px;border-radius:50%;background:var(--muted)}.view-control{display:flex;gap:4px;padding:3px;border:1px solid var(--border);border-radius:7px}.view-control button{min-height:32px;padding:0 13px;border-radius:4px;font-size:12px}.view-control button[aria-pressed=true]{background:var(--fg);color:var(--surface)}
+.desktop{display:grid;grid-template-columns:230px minmax(0,1fr);height:504px}.app-sidebar{background:var(--sidebar);border-right:1px solid var(--border);padding:22px 17px;display:flex;flex-direction:column;gap:20px}.app-modes{display:flex;border:1px solid var(--border);border-radius:7px;background:oklch(94.8% .003 250);padding:3px}.app-mode{width:50%;text-align:center;font-size:12px;padding:5px;line-height:26px;color:var(--muted)}.app-mode.active{background:var(--surface);color:var(--fg);border-radius:4px}.app-new{display:flex;align-items:center;gap:10px;font-size:13px;border:1px solid var(--border);border-radius:7px;background:var(--surface);height:41px;padding:0 12px}.app-nav{display:grid;gap:2px}.app-nav>div{display:flex;align-items:center;gap:10px;height:40px;font-size:12px;padding:0 12px;color:var(--muted)}.recent-label{font-size:11px;color:var(--muted);padding:6px 12px}.local{margin-top:auto;border-top:1px solid var(--border);padding:17px 10px 0;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}.icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:inline-block;flex:none;vertical-align:middle}
+.app-main{position:relative;min-width:0;display:flex;align-items:center;justify-content:center;padding:34px 36px 49px}.context{width:680px;max-width:100%;margin-top:-5px}.logo-space{height:104px;display:flex;align-items:flex-start;justify-content:center}.brand-mark{display:block;width:240px;height:auto;aspect-ratio:280/84;color:var(--accent);overflow:visible}.input-card{height:135px;border:1px solid var(--border);border-radius:13px;padding:18px 16px 11px 19px;display:flex;flex-direction:column;box-shadow:0 4px 16px oklch(25% .015 250 / .035)}.input-text{font-size:14px;color:var(--muted);flex:1}.input-tools{display:flex;align-items:center;gap:16px;height:38px;color:var(--muted);font-size:11px}.model{display:flex;align-items:center;gap:6px}.send{margin-left:auto;width:34px;height:34px;display:grid;place-items:center;background:oklch(93% .004 250);border-radius:8px;color:oklch(60% .012 250)}.tray{height:39px;margin:0 7px;border:1px solid var(--border);border-top:0;border-radius:0 0 9px 9px;background:oklch(98.8% .002 250);display:flex;align-items:center;gap:8px;padding:0 14px;font-size:11px;color:var(--muted)}.size-note{position:absolute;bottom:17px;right:23px;font-size:11px;color:var(--muted);letter-spacing:.02em}
+.page-footer{display:flex;justify-content:space-between;gap:18px;margin-top:18px;color:var(--muted);font-size:11px}.choice{color:var(--fg)}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@media(min-width:1500px) and (min-height:850px){.desktop{height:520px}.page{padding-top:4px}.masthead{height:100px}}
+@media(max-width:1100px){.page{padding:0 24px 24px}.desktop{grid-template-columns:190px minmax(0,1fr)}.app-main{padding-left:25px;padding-right:25px}.direction{padding:16px}.reason{font-size:11px}.heading{gap:12px}}
+@media(max-width:760px){.page{padding:0 16px 22px}.masthead{height:85px}.heading{display:block}.heading h1{font-size:20px}.heading p{margin-top:3px}.edition{display:none}.scene-toolbar{padding:0 12px;height:58px}.scene-title .dot,.scene-title>span{display:none}.view-control button{min-height:38px;padding:0 9px}.desktop{display:block;height:425px}.app-sidebar{display:none}.app-main{height:100%;padding:20px 20px 40px}.logo-space{height:110px}.input-card{height:135px}.directions{grid-template-columns:1fr}.direction{display:grid;grid-template-columns:125px 1fr;gap:8px 16px;padding:17px}.direction-top{grid-column:1/-1}.mini-mark{margin:5px 0}.reason{font-size:12px;align-self:center}.selection-dot{margin-left:auto}.comparison{padding-top:22px}.compare-hint{display:none}.page-footer{line-height:1.8}.detail-caption{font-size:11px}.detail .brand-mark{width:100%}.size-note{right:18px}.brand-mark{max-width:100%}}
+.view-control button{min-height:44px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.view-control button{min-height:44px}
+.direction[aria-pressed=true]:hover{border-color:var(--fg)}
+.direction:active{background:var(--surface)}
+.detail-caption,.reason{text-wrap:pretty}
+
+.motion-bar{min-height:62px;border-top:1px solid var(--border);padding:8px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.playback-actions{display:flex;align-items:center;gap:6px}
+.motion-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 13px;border:1px solid transparent;border-radius:6px;font-size:12px}
+.motion-button.primary-control{border-color:var(--border);background:var(--surface);min-width:89px}
+.motion-button.primary-control:not(:disabled):hover{background:var(--hover);color:var(--fg)}
+.motion-button:disabled{cursor:default;opacity:.45}
+.motion-button .icon{width:15px;height:15px}
+.motion-state{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:10px;margin-left:10px;min-width:110px}
+.phase-dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+.loop-control{display:flex;align-items:center;gap:9px;min-height:44px;margin-left:auto;font-size:12px;cursor:pointer}
+.loop-control input{width:16px;height:16px;margin:0;accent-color:var(--fg);cursor:pointer}
+.loop-control:has(input:disabled){cursor:default;opacity:.45}
+.loop-control input:focus-visible{outline:2px solid var(--fg);outline-offset:4px}
+.motion-note{flex-basis:100%;margin:0;font-size:12px;color:var(--muted);padding:0 0 6px}
+
+@media(min-width:761px){.desktop{height:454px}}
+@media(min-width:1500px) and (min-height:850px){.desktop{height:458px}}
+@media(max-width:760px){.motion-bar{padding:8px 12px;gap:4px}.motion-button{padding:0 10px}.motion-state{margin-left:6px;min-width:0;font-size:10px}.loop-control{font-size:11px;gap:6px}.motion-note{font-size:11px;line-height:1.8}.desktop{height:425px}}
+@media(max-width:410px){.motion-state{order:3;flex-basis:100%;margin:0;padding:2px 10px 4px}.motion-bar{row-gap:0}}
+
+
+:root{--ink:#2E3945}
+.scene-toolbar{min-height:62px;height:auto;padding-top:4px;padding-bottom:4px}
+.heading p{letter-spacing:.02em}.edition{letter-spacing:.03em}
+.desktop{height:486px}.app-main{padding:32px 36px 47px}.context{margin:0}
+.logo-space{height:55px;margin-bottom:68px;position:relative;align-items:center}
+.pixel-wrap{position:relative;flex:none;width:223px;height:55px}
+.pixel-canvas{position:absolute;left:-16px;top:-16px;display:block;visibility:hidden}
+.pixel-wrap.is-ready .pixel-canvas{visibility:visible}.pixel-wrap.is-ready .pixel-fallback{visibility:hidden}
+.pixel-fallback{display:block;width:100%;height:100%;fill:var(--ink)}
+.input-card{box-shadow:none;background:var(--surface)}
+.prompt-input{width:100%;min-height:48px;resize:none;background:transparent;border:0;border-radius:2px;color:var(--fg);font:14px/1.7 var(--font);padding:0}
+.prompt-input::placeholder{color:var(--muted);opacity:1}.input-count{font-variant-numeric:tabular-nums;margin-left:auto}
+.send{margin-left:0}.send .icon{color:var(--muted)}
+.detail{width:100%;min-width:0;text-align:center}.detail-scroller{width:100%;overflow-x:auto;overflow-y:hidden;padding:16px 0 10px;scrollbar-color:var(--border) var(--surface);scrollbar-width:thin;border-radius:4px}
+.detail-scroller:focus-visible{outline:2px solid var(--fg);outline-offset:4px}
+.detail-stage{width:765px;height:261px;margin:0 auto;position:relative;display:flex;align-items:center;justify-content:center}
+.detail-stage .pixel-wrap{width:669px;height:165px}.detail-stage .pixel-canvas{left:-48px;top:-48px}
+.detail-caption{margin:22px 0 0;color:var(--muted);font-size:12px;text-wrap:pretty}.scroll-hint{display:none}
+.motion-state{min-width:100px}.loop-control{padding:0 5px}
+.settled-strip{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;align-items:center;margin-top:24px;padding:24px 26px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.settled-preview{display:flex;align-items:center;justify-content:center;padding:12px 0}
+.settled-copy h2{font-size:13px;font-weight:550;margin:0 0 6px}.settled-copy p{font-size:12px;color:var(--muted);margin:0;max-width:50em;text-wrap:pretty}
+.settled-meta{display:flex;gap:22px;margin-top:12px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.page-footer{margin-top:16px}.motion-note{max-width:100%}
+@media(min-width:1500px) and (min-height:850px){.desktop{height:506px}}
+@media(max-width:1100px){.app-main{padding-left:25px;padding-right:25px}.scroll-hint{display:block;margin-top:6px}.settled-strip{grid-template-columns:255px minmax(0,1fr);gap:22px;padding:20px}}
+@media(max-width:760px){.desktop{height:442px}.app-main{padding:28px 20px 42px}.logo-space{height:55px}.scene-title{font-size:11px}.heading h1{font-size:20px}.heading p{font-size:11px}.detail-caption{font-size:11px}.settled-strip{grid-template-columns:1fr;gap:20px;padding:20px}.settled-preview{padding:4px 0 12px}.settled-copy{text-align:center}.settled-copy p{margin:auto;max-width:34em}.settled-meta{justify-content:center;gap:16px}.page-footer{font-size:10px;flex-wrap:wrap;gap:2px 20px}.motion-state{min-width:0}.size-note{font-size:10px}}
+@media(max-width:380px){.page{padding:0 10px 18px}.scene-toolbar{padding:5px 10px;gap:6px}.view-control button{padding:0 7px;font-size:11px}.app-main{padding-left:18px;padding-right:18px}.input-tools{gap:11px}.settled-meta{gap:10px;font-size:10px}}
+@media(prefers-reduced-motion:reduce){.phase-dot{border-radius:0}}
+</style>
+</head>
+<body>
+<div class="page" data-od-id="pixel-motion-page">
+  <header class="masthead" data-od-id="page-header">
+    <div class="heading"><h1 data-od-id="page-title">Rivus 像素字标</h1><p>方寸之间，有序成形</p></div>
+    <span class="edition">像素构筑 · 动效预览</span>
+  </header>
+  <main>
+    <section class="scene" aria-labelledby="scene-heading" data-od-id="preview-scene">
+      <header class="scene-toolbar" data-od-id="preview-toolbar">
+        <div class="scene-title" id="scene-heading"><strong>像素构筑</strong><span class="dot" aria-hidden="true"></span><span>工作台场景</span></div>
+        <div class="view-control" role="group" aria-label="查看尺寸" data-od-id="view-control">
+          <button type="button" id="actual-button" aria-pressed="true" aria-controls="actual-view detail-view" data-view="actual" data-od-id="actual-size">实际尺寸</button>
+          <button type="button" id="detail-button" aria-pressed="false" aria-controls="actual-view detail-view" data-view="detail" data-od-id="triple-size">3 倍放大</button>
+        </div>
+      </header>
+      <div class="desktop" data-od-id="desktop-context">
+        <aside class="app-sidebar" aria-label="工作台场景示意" data-od-id="context-sidebar">
+          <div class="app-modes" aria-hidden="true"><span class="app-mode active">工作</span><span class="app-mode">编程</span></div>
+          <div class="app-new"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建任务</div>
+          <div class="app-nav"><div><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>项目</div><div><svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg>定时任务</div><div><svg class="icon" aria-hidden="true"><use href="#icon-extension"/></svg>扩展</div></div>
+          <div class="recent-label">最近</div>
+          <div class="local"><svg class="icon" aria-hidden="true"><use href="#icon-workspace"/></svg>本地工作区</div>
+        </aside>
+        <div class="app-main" data-od-id="context-main">
+          <div class="context" id="actual-view" data-od-id="actual-view">
+            <div class="logo-space" data-od-id="wordmark-placement"><div class="pixel-wrap" data-od-id="actual-wordmark">
+              <svg class="pixel-fallback" viewBox="0 0 223 55" role="img" aria-label="Rivus 像素字标" shape-rendering="crispEdges"><use href="#pixel-settled"/></svg>
+              <canvas class="pixel-canvas" id="pixel-actual" width="255" height="87" role="img" aria-label="Rivus 像素字标，实际尺寸">Rivus</canvas>
+            </div></div>
+            <section class="input-card" aria-label="输入卡场景示意" data-od-id="context-input-card">
+              <label class="sr-only" for="prompt-input">输入您的问题</label>
+              <textarea class="prompt-input" id="prompt-input" rows="2" maxlength="800" placeholder="请输入您的问题…" data-od-id="prompt-input"></textarea>
+              <div class="input-tools"><svg class="icon" aria-label="附件" role="img"><use href="#icon-attach"/></svg><span class="model">自动选择<svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg></span><span class="input-count" id="input-count"></span><span class="send" aria-label="发送示意"><svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></span></div>
+            </section>
+            <div class="tray" data-od-id="context-project-tray"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>添加到项目<svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg></div>
+          </div>
+          <div class="detail" id="detail-view" hidden data-od-id="detail-view">
+            <div class="detail-scroller" id="detail-scroller" tabindex="0" role="region" aria-label="3 倍字标细节，窄屏可左右滚动" data-od-id="detail-scroller"><div class="detail-stage"><div class="pixel-wrap" data-od-id="detail-wordmark">
+              <svg class="pixel-fallback" viewBox="0 0 223 55" role="img" aria-label="Rivus 像素字标，3 倍放大" shape-rendering="crispEdges"><use href="#pixel-settled"/></svg>
+              <canvas class="pixel-canvas" id="pixel-detail" width="765" height="261" role="img" aria-label="Rivus 像素字标，3 倍放大">Rivus</canvas>
+            </div></div></div>
+            <p class="detail-caption">每一格，都有自己的归位节奏。<span class="scroll-hint">窄屏可左右滚动，保留精确 3 倍比例。</span></p>
+          </div>
+          <span class="size-note" id="size-note">223 × 55 px · 实际尺寸</span>
+        </div>
+      </div>
+      <div class="motion-bar" data-od-id="motion-controls" role="group" aria-label="动画播放控制">
+        <div class="playback-actions">
+          <button type="button" class="motion-button primary-control" id="play-toggle" aria-label="暂停动画" data-od-id="play-pause"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M8 5v14M16 5v14"/></svg><span id="play-label">暂停</span></button>
+          <button type="button" class="motion-button" id="replay" aria-label="重播像素构筑动画" data-od-id="replay-motion"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg>重播</button>
+        </div>
+        <span class="motion-state"><span class="phase-dot" aria-hidden="true"></span><span id="motion-state">逐格构筑</span></span>
+        <label class="loop-control" data-od-id="loop-control"><input id="auto-loop" type="checkbox" checked data-od-id="auto-loop">自动循环</label>
+        <p class="motion-note" id="reduced-note" hidden>已遵循系统“减少动态效果”设置，完整显示字标；仍可切换查看尺寸。</p>
+        <noscript><p class="motion-note">当前显示完整静态字标，启用 JavaScript 后可播放像素动画。</p></noscript>
+      </div>
+    </section>
+    <section class="settled-strip" aria-labelledby="settled-heading" data-od-id="settled-preview">
+      <div class="settled-preview"><div class="pixel-wrap" data-od-id="settled-wordmark">
+        <svg class="pixel-fallback" viewBox="0 0 223 55" role="img" aria-label="Rivus 完整像素字标" shape-rendering="crispEdges"><use href="#pixel-settled"/></svg>
+        <canvas class="pixel-canvas" id="pixel-static" width="255" height="87" role="img" aria-label="Rivus 完整静态字标">Rivus</canvas>
+      </div></div>
+      <div class="settled-copy"><h2 id="settled-heading" data-od-id="settled-heading">成形，静看</h2><p>从 R 起笔，方块错峰归位。停留五秒，再以小批次轻轻重组，让秩序成为字标的呼吸。</p><div class="settled-meta"><span>3 px 方块 / 1 px 间隙</span><span>约 2.5 秒成形</span><span>5 秒静止</span></div></div>
+    </section>
+  </main>
+  <footer class="page-footer" data-od-id="page-footer"><span class="choice">Rivus · AI 工作台</span><span>原生方格字形 · 墨色 #2E3945</span></footer>
+  <p class="sr-only" id="selection-status" role="status" aria-live="polite"></p>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><defs>
+
+  <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/></symbol>
+  <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="icon-extension" viewBox="0 0 24 24"><path d="M9 4H4v6a3 3 0 1 1 0 6v4h6a3 3 0 1 1 6 0h4v-6a3 3 0 1 1 0-6V4h-5a3 3 0 1 0-6 0Z"/></symbol>
+  <symbol id="icon-workspace" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/></symbol>
+  <symbol id="icon-attach" viewBox="0 0 24 24"><path d="m8 12 6-6a3.5 3.5 0 0 1 5 5l-8 8a5 5 0 0 1-7-7l8-8M7 15l8-8a1 1 0 0 1 2 2l-8 8"/></symbol>
+  <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+  <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+
+<symbol id="pixel-settled" viewBox="0 0 223 55"><rect x="0" y="0" width="3" height="3"/><rect x="4" y="0" width="3" height="3"/><rect x="8" y="0" width="3" height="3"/><rect x="12" y="0" width="3" height="3"/><rect x="16" y="0" width="3" height="3"/><rect x="20" y="0" width="3" height="3"/><rect x="24" y="0" width="3" height="3"/><rect x="28" y="0" width="3" height="3"/><rect x="32" y="0" width="3" height="3"/><rect x="0" y="4" width="3" height="3"/><rect x="4" y="4" width="3" height="3"/><rect x="8" y="4" width="3" height="3"/><rect x="12" y="4" width="3" height="3"/><rect x="16" y="4" width="3" height="3"/><rect x="20" y="4" width="3" height="3"/><rect x="24" y="4" width="3" height="3"/><rect x="28" y="4" width="3" height="3"/><rect x="32" y="4" width="3" height="3"/><rect x="36" y="4" width="3" height="3"/><rect x="40" y="4" width="3" height="3"/><rect x="0" y="8" width="3" height="3"/><rect x="4" y="8" width="3" height="3"/><rect x="36" y="8" width="3" height="3"/><rect x="40" y="8" width="3" height="3"/><rect x="44" y="8" width="3" height="3"/><rect x="0" y="12" width="3" height="3"/><rect x="4" y="12" width="3" height="3"/><rect x="40" y="12" width="3" height="3"/><rect x="44" y="12" width="3" height="3"/><rect x="0" y="16" width="3" height="3"/><rect x="4" y="16" width="3" height="3"/><rect x="40" y="16" width="3" height="3"/><rect x="44" y="16" width="3" height="3"/><rect x="0" y="20" width="3" height="3"/><rect x="4" y="20" width="3" height="3"/><rect x="36" y="20" width="3" height="3"/><rect x="40" y="20" width="3" height="3"/><rect x="44" y="20" width="3" height="3"/><rect x="0" y="24" width="3" height="3"/><rect x="4" y="24" width="3" height="3"/><rect x="8" y="24" width="3" height="3"/><rect x="12" y="24" width="3" height="3"/><rect x="16" y="24" width="3" height="3"/><rect x="20" y="24" width="3" height="3"/><rect x="24" y="24" width="3" height="3"/><rect x="28" y="24" width="3" height="3"/><rect x="32" y="24" width="3" height="3"/><rect x="36" y="24" width="3" height="3"/><rect x="40" y="24" width="3" height="3"/><rect x="0" y="28" width="3" height="3"/><rect x="4" y="28" width="3" height="3"/><rect x="8" y="28" width="3" height="3"/><rect x="12" y="28" width="3" height="3"/><rect x="16" y="28" width="3" height="3"/><rect x="20" y="28" width="3" height="3"/><rect x="24" y="28" width="3" height="3"/><rect x="28" y="28" width="3" height="3"/><rect x="32" y="28" width="3" height="3"/><rect x="0" y="32" width="3" height="3"/><rect x="4" y="32" width="3" height="3"/><rect x="24" y="32" width="3" height="3"/><rect x="28" y="32" width="3" height="3"/><rect x="32" y="32" width="3" height="3"/><rect x="0" y="36" width="3" height="3"/><rect x="4" y="36" width="3" height="3"/><rect x="28" y="36" width="3" height="3"/><rect x="32" y="36" width="3" height="3"/><rect x="36" y="36" width="3" height="3"/><rect x="0" y="40" width="3" height="3"/><rect x="4" y="40" width="3" height="3"/><rect x="32" y="40" width="3" height="3"/><rect x="36" y="40" width="3" height="3"/><rect x="0" y="44" width="3" height="3"/><rect x="4" y="44" width="3" height="3"/><rect x="32" y="44" width="3" height="3"/><rect x="36" y="44" width="3" height="3"/><rect x="40" y="44" width="3" height="3"/><rect x="0" y="48" width="3" height="3"/><rect x="4" y="48" width="3" height="3"/><rect x="36" y="48" width="3" height="3"/><rect x="40" y="48" width="3" height="3"/><rect x="44" y="48" width="3" height="3"/><rect x="0" y="52" width="3" height="3"/><rect x="4" y="52" width="3" height="3"/><rect x="40" y="52" width="3" height="3"/><rect x="44" y="52" width="3" height="3"/><rect x="60" y="0" width="3" height="3"/><rect x="64" y="0" width="3" height="3"/><rect x="60" y="4" width="3" height="3"/><rect x="64" y="4" width="3" height="3"/><rect x="60" y="16" width="3" height="3"/><rect x="64" y="16" width="3" height="3"/><rect x="60" y="20" width="3" height="3"/><rect x="64" y="20" width="3" height="3"/><rect x="60" y="24" width="3" height="3"/><rect x="64" y="24" width="3" height="3"/><rect x="60" y="28" width="3" height="3"/><rect x="64" y="28" width="3" height="3"/><rect x="60" y="32" width="3" height="3"/><rect x="64" y="32" width="3" height="3"/><rect x="60" y="36" width="3" height="3"/><rect x="64" y="36" width="3" height="3"/><rect x="60" y="40" width="3" height="3"/><rect x="64" y="40" width="3" height="3"/><rect x="60" y="44" width="3" height="3"/><rect x="64" y="44" width="3" height="3"/><rect x="60" y="48" width="3" height="3"/><rect x="64" y="48" width="3" height="3"/><rect x="60" y="52" width="3" height="3"/><rect x="64" y="52" width="3" height="3"/><rect x="80" y="16" width="3" height="3"/><rect x="84" y="16" width="3" height="3"/><rect x="116" y="16" width="3" height="3"/><rect x="120" y="16" width="3" height="3"/><rect x="80" y="20" width="3" height="3"/><rect x="84" y="20" width="3" height="3"/><rect x="116" y="20" width="3" height="3"/><rect x="120" y="20" width="3" height="3"/><rect x="84" y="24" width="3" height="3"/><rect x="88" y="24" width="3" height="3"/><rect x="112" y="24" width="3" height="3"/><rect x="116" y="24" width="3" height="3"/><rect x="84" y="28" width="3" height="3"/><rect x="88" y="28" width="3" height="3"/><rect x="112" y="28" width="3" height="3"/><rect x="116" y="28" width="3" height="3"/><rect x="88" y="32" width="3" height="3"/><rect x="92" y="32" width="3" height="3"/><rect x="108" y="32" width="3" height="3"/><rect x="112" y="32" width="3" height="3"/><rect x="88" y="36" width="3" height="3"/><rect x="92" y="36" width="3" height="3"/><rect x="108" y="36" width="3" height="3"/><rect x="112" y="36" width="3" height="3"/><rect x="92" y="40" width="3" height="3"/><rect x="96" y="40" width="3" height="3"/><rect x="104" y="40" width="3" height="3"/><rect x="108" y="40" width="3" height="3"/><rect x="92" y="44" width="3" height="3"/><rect x="96" y="44" width="3" height="3"/><rect x="100" y="44" width="3" height="3"/><rect x="104" y="44" width="3" height="3"/><rect x="108" y="44" width="3" height="3"/><rect x="96" y="48" width="3" height="3"/><rect x="100" y="48" width="3" height="3"/><rect x="104" y="48" width="3" height="3"/><rect x="96" y="52" width="3" height="3"/><rect x="100" y="52" width="3" height="3"/><rect x="104" y="52" width="3" height="3"/><rect x="136" y="16" width="3" height="3"/><rect x="140" y="16" width="3" height="3"/><rect x="168" y="16" width="3" height="3"/><rect x="172" y="16" width="3" height="3"/><rect x="136" y="20" width="3" height="3"/><rect x="140" y="20" width="3" height="3"/><rect x="168" y="20" width="3" height="3"/><rect x="172" y="20" width="3" height="3"/><rect x="136" y="24" width="3" height="3"/><rect x="140" y="24" width="3" height="3"/><rect x="168" y="24" width="3" height="3"/><rect x="172" y="24" width="3" height="3"/><rect x="136" y="28" width="3" height="3"/><rect x="140" y="28" width="3" height="3"/><rect x="168" y="28" width="3" height="3"/><rect x="172" y="28" width="3" height="3"/><rect x="136" y="32" width="3" height="3"/><rect x="140" y="32" width="3" height="3"/><rect x="168" y="32" width="3" height="3"/><rect x="172" y="32" width="3" height="3"/><rect x="136" y="36" width="3" height="3"/><rect x="140" y="36" width="3" height="3"/><rect x="168" y="36" width="3" height="3"/><rect x="172" y="36" width="3" height="3"/><rect x="136" y="40" width="3" height="3"/><rect x="140" y="40" width="3" height="3"/><rect x="168" y="40" width="3" height="3"/><rect x="172" y="40" width="3" height="3"/><rect x="140" y="44" width="3" height="3"/><rect x="144" y="44" width="3" height="3"/><rect x="164" y="44" width="3" height="3"/><rect x="168" y="44" width="3" height="3"/><rect x="172" y="44" width="3" height="3"/><rect x="140" y="48" width="3" height="3"/><rect x="144" y="48" width="3" height="3"/><rect x="148" y="48" width="3" height="3"/><rect x="152" y="48" width="3" height="3"/><rect x="156" y="48" width="3" height="3"/><rect x="160" y="48" width="3" height="3"/><rect x="164" y="48" width="3" height="3"/><rect x="168" y="48" width="3" height="3"/><rect x="172" y="48" width="3" height="3"/><rect x="144" y="52" width="3" height="3"/><rect x="148" y="52" width="3" height="3"/><rect x="152" y="52" width="3" height="3"/><rect x="156" y="52" width="3" height="3"/><rect x="160" y="52" width="3" height="3"/><rect x="168" y="52" width="3" height="3"/><rect x="172" y="52" width="3" height="3"/><rect x="192" y="16" width="3" height="3"/><rect x="196" y="16" width="3" height="3"/><rect x="200" y="16" width="3" height="3"/><rect x="204" y="16" width="3" height="3"/><rect x="208" y="16" width="3" height="3"/><rect x="212" y="16" width="3" height="3"/><rect x="216" y="16" width="3" height="3"/><rect x="188" y="20" width="3" height="3"/><rect x="192" y="20" width="3" height="3"/><rect x="196" y="20" width="3" height="3"/><rect x="200" y="20" width="3" height="3"/><rect x="204" y="20" width="3" height="3"/><rect x="208" y="20" width="3" height="3"/><rect x="212" y="20" width="3" height="3"/><rect x="216" y="20" width="3" height="3"/><rect x="220" y="20" width="3" height="3"/><rect x="184" y="24" width="3" height="3"/><rect x="188" y="24" width="3" height="3"/><rect x="192" y="24" width="3" height="3"/><rect x="184" y="28" width="3" height="3"/><rect x="188" y="28" width="3" height="3"/><rect x="188" y="32" width="3" height="3"/><rect x="192" y="32" width="3" height="3"/><rect x="196" y="32" width="3" height="3"/><rect x="200" y="32" width="3" height="3"/><rect x="204" y="32" width="3" height="3"/><rect x="208" y="32" width="3" height="3"/><rect x="212" y="32" width="3" height="3"/><rect x="192" y="36" width="3" height="3"/><rect x="196" y="36" width="3" height="3"/><rect x="200" y="36" width="3" height="3"/><rect x="204" y="36" width="3" height="3"/><rect x="208" y="36" width="3" height="3"/><rect x="212" y="36" width="3" height="3"/><rect x="216" y="36" width="3" height="3"/><rect x="216" y="40" width="3" height="3"/><rect x="220" y="40" width="3" height="3"/><rect x="212" y="44" width="3" height="3"/><rect x="216" y="44" width="3" height="3"/><rect x="220" y="44" width="3" height="3"/><rect x="184" y="48" width="3" height="3"/><rect x="188" y="48" width="3" height="3"/><rect x="192" y="48" width="3" height="3"/><rect x="196" y="48" width="3" height="3"/><rect x="200" y="48" width="3" height="3"/><rect x="204" y="48" width="3" height="3"/><rect x="208" y="48" width="3" height="3"/><rect x="212" y="48" width="3" height="3"/><rect x="216" y="48" width="3" height="3"/><rect x="188" y="52" width="3" height="3"/><rect x="192" y="52" width="3" height="3"/><rect x="196" y="52" width="3" height="3"/><rect x="200" y="52" width="3" height="3"/><rect x="204" y="52" width="3" height="3"/><rect x="208" y="52" width="3" height="3"/><rect x="212" y="52" width="3" height="3"/></symbol>
+</defs></svg>
+<script type="application/json" id="pixel-data">{"name":"Rivus","particleSize":3,"gap":1,"pitch":4,"ink":"#2E3945","width":223,"height":55,"padding":16,"viewport":{"width":255,"height":87},"stepMs":130,"assemblyMs":2700,"holdMs":5000,"glyphs":[{"letter":"R","x":0,"y":0,"rows":["#########...","###########.","##.......###","##........##","##........##","##.......###","###########.","#########...","##....###...","##.....###..","##......##..","##......###.","##.......###","##........##"]},{"letter":"i","x":60,"y":0,"rows":["##","##","..","..","##","##","##","##","##","##","##","##","##","##"]},{"letter":"v","x":80,"y":16,"rows":["##.......##","##.......##",".##.....##.",".##.....##.","..##...##..","..##...##..","...##.##...","...#####...","....###....","....###...."]},{"letter":"u","x":136,"y":16,"rows":["##......##","##......##","##......##","##......##","##......##","##......##","##......##",".##....###",".#########","..#####.##"]},{"letter":"s","x":184,"y":16,"rows":["..#######.",".#########","###.......","##........",".#######..","..#######.","........##",".......###","#########.",".#######.."]}]}</script>
+<script>
+'use strict';
+(() => {
+
+const PIXEL=JSON.parse(document.getElementById('pixel-data').textContent);
+const cells=[];
+PIXEL.glyphs.forEach((glyph,letterIndex)=>glyph.rows.forEach((row,y)=>[...row].forEach((bit,x)=>{if(bit==='#')cells.push({id:cells.length,letter:glyph.letter,letterIndex,localX:x,localY:y,col:glyph.x/4+x,row:glyph.y/4+y});})));
+const keyOf=(x,y)=>x+','+y;
+const allowed=(x,y)=>x>=-4&&x<=59&&y>=-4&&y<=17;
+function preferences(cell){
+  const middle=PIXEL.glyphs[cell.letterIndex].rows[0].length/2;
+  const horizontal=cell.localX<middle?[-1,0]:[1,0];
+  const vertical=cell.localY<7?[0,-1]:[0,1];
+  return (cell.localX+cell.localY)%2?[horizontal,vertical,[-horizontal[0],0],[0,-vertical[1]]]:[vertical,horizontal,[0,-vertical[1]],[-horizontal[0],0]];
+}
+function makeAssembly(){
+  const positions=cells.map(c=>({x:c.col,y:c.row}));
+  const occupied=new Map(positions.map((p,id)=>[keyOf(p.x,p.y),id]));
+  const ticks=[];const distance=cells.map(()=>0);
+  const order=[...cells].sort((a,b)=>b.letterIndex-a.letterIndex||b.localY-a.localY||b.localX-a.localX);
+  for(let tick=0;tick<28;tick++){
+    const moves=[];
+    for(const c of order){
+      const desired=1+(c.localY+2*c.localX)%4;
+      const begin=(4-c.letterIndex)*3+c.localY%3+c.localX%2;
+      if(tick<begin||distance[c.id]>=desired)continue;
+      const p=positions[c.id];
+      for(const [dx,dy] of preferences(c)){
+        const x=p.x+dx,y=p.y+dy;
+        if(!allowed(x,y)||occupied.has(keyOf(x,y))||Math.abs(x-c.col)+Math.abs(y-c.row)!==distance[c.id]+1)continue;
+        moves.push({id:c.id,from:{...p},to:{x,y}});
+        occupied.delete(keyOf(p.x,p.y));occupied.set(keyOf(x,y),c.id);positions[c.id]={x,y};distance[c.id]++;break;
+      }
+    }
+    ticks.push(moves);
+  }
+  while(ticks.length&&!ticks.at(-1).length)ticks.pop();
+  const tracks=cells.map(c=>({origin:positions[c.id],events:[],born:0}));
+  [...ticks].reverse().forEach((moves,k)=>[...moves].reverse().forEach((move,j)=>{
+    tracks[move.id].events.push({at:120+k*PIXEL.stepMs+Math.floor(j/Math.max(1,moves.length-1)*80),x:move.from.x,y:move.from.y});
+  }));
+  tracks.forEach((track,id)=>{track.born=Math.max(0,(track.events[0]?.at??(cells[id].letterIndex*340+100))-100);});
+  return tracks;
+}
+const assembly=makeAssembly();
+function makeRebuild(round){
+  const reserved=new Set(cells.map(c=>keyOf(c.col,c.row)));
+  const tracks=new Map();
+  for(const c of cells){
+    if((c.localX+c.localY)%3!==round)continue;
+    const path=[];let p={x:c.col,y:c.row};
+    const desired=1+(c.localX+c.localY)%2;
+    for(let step=0;step<desired;step++){
+      const target=preferences(c).map(([dx,dy])=>({x:p.x+dx,y:p.y+dy})).find(q=>allowed(q.x,q.y)&&!reserved.has(keyOf(q.x,q.y))&&Math.abs(q.x-c.col)+Math.abs(q.y-c.row)===step+1);
+      if(!target)break;
+      reserved.add(keyOf(target.x,target.y));path.push(target);p=target;
+    }
+    if(!path.length)continue;
+    const start=120+c.letterIndex*360+((c.localX+c.localY)%4)*35;
+    const events=path.map((point,i)=>({at:start+i*110,...point}));
+    const back=[{x:c.col,y:c.row},...path.slice(0,-1)].reverse();
+    back.forEach((point,i)=>events.push({at:start+(path.length+i)*110+90,...point}));
+    tracks.set(c.id,events);
+  }
+  return tracks;
+}
+const rebuilds=[0,1,2].map(makeRebuild);
+const REBUILD_MS=2400;
+function frameAt(time,sequence=0,still=false){
+  if(still||time>=(sequence===0?PIXEL.assemblyMs:REBUILD_MS))return cells.map(c=>({id:c.id,x:c.col,y:c.row,visible:true}));
+  return cells.map(c=>{
+    const track=sequence===0?assembly[c.id]:null;
+    let p=track?track.origin:{x:c.col,y:c.row};
+    const events=track?track.events:rebuilds[(sequence-1)%3].get(c.id)||[];
+    for(const event of events){if(event.at>time)break;p=event;}
+    return {id:c.id,x:p.x,y:p.y,visible:!track||time>=track.born};
+  });
+}
+
+
+const byId=id=>document.getElementById(id);
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let elapsed=0,sequence=0,playing=!reduced.matches,loop=true,ended=false,view='actual',raf=0,lastNow=null;
+let scaleDpr=0,phaseLabel='';
+const canvases=[{node:byId('pixel-actual'),scale:1},{node:byId('pixel-detail'),scale:3},{node:byId('pixel-static'),scale:1}];
+const layouts=new Map();
+function syncCanvas(){
+  const dpr=Math.max(1,window.devicePixelRatio||1);scaleDpr=dpr;
+  canvases.forEach(({node,scale})=>{
+    const width=Math.ceil(PIXEL.viewport.width*scale*dpr),height=Math.ceil(PIXEL.viewport.height*scale*dpr);
+    node.width=width;node.height=height;
+    node.style.width=(width/dpr)+'px';node.style.height=(height/dpr)+'px';
+    node.style.transform='none';
+    const box=node.getBoundingClientRect();
+    const dx=(Math.round(box.left*dpr)-box.left*dpr)/dpr;
+    const dy=(Math.round(box.top*dpr)-box.top*dpr)/dpr;
+    node.style.transform='translate('+dx+'px,'+dy+'px)';
+    layouts.set(node,{dpr,scale,size:Math.max(1,Math.round(PIXEL.particleSize*scale*dpr))});
+  });
+}
+function draw(node,frame){
+  const layout=layouts.get(node),ctx=node.getContext('2d');
+  if(!ctx)return;
+  node.parentElement.classList.add('is-ready');
+  ctx.clearRect(0,0,node.width,node.height);ctx.imageSmoothingEnabled=false;ctx.fillStyle=PIXEL.ink;
+  for(const cell of frame){
+    if(!cell.visible)continue;
+    const x=Math.round((PIXEL.padding+cell.x*PIXEL.pitch)*layout.scale*layout.dpr);
+    const y=Math.round((PIXEL.padding+cell.y*PIXEL.pitch)*layout.scale*layout.dpr);
+    ctx.fillRect(x,y,layout.size,layout.size);
+  }
+}
+function activeMs(){return sequence===0?PIXEL.assemblyMs:REBUILD_MS;}
+function updateStatus(){
+  const label=reduced.matches?'静态显示':ended?'播放完毕':!playing?'已暂停':elapsed>=activeMs()?'静止欣赏':sequence===0?'逐格构筑':'分批重组';
+  if(phaseLabel!==label){byId('motion-state').textContent=label;phaseLabel=label;}
+  byId('play-label').textContent=reduced.matches?'静态':playing?'暂停':ended?'播放':'继续';
+  byId('play-toggle').setAttribute('aria-label',reduced.matches?'已遵循减少动态效果':playing?'暂停动画':ended?'播放动画':'继续动画');
+  byId('play-icon').setAttribute('d',playing?'M8 5v14M16 5v14':'m9 5 10 7-10 7Z');
+  ['play-toggle','replay','auto-loop'].forEach(id=>byId(id).disabled=reduced.matches);
+  byId('reduced-note').hidden=!reduced.matches;
+}
+function render(){
+  if(scaleDpr!==Math.max(1,window.devicePixelRatio||1))syncCanvas();
+  const frame=frameAt(elapsed,sequence,reduced.matches);
+  draw(byId(view==='actual'?'pixel-actual':'pixel-detail'),frame);
+  draw(byId('pixel-static'),frameAt(0,0,true));updateStatus();
+}
+function advance(delta){
+  if(!playing||reduced.matches)return;
+  elapsed+=Math.max(0,delta);
+  while(elapsed>=activeMs()+PIXEL.holdMs){
+    const duration=activeMs()+PIXEL.holdMs;
+    if(!loop){elapsed=duration;playing=false;ended=true;break;}
+    elapsed-=duration;sequence++;
+  }
+}
+function tick(now){
+  raf=0;
+  if(!playing||reduced.matches||document.hidden){lastNow=null;return;}
+  if(lastNow!==null)advance(now-lastNow);lastNow=now;render();
+  if(playing)raf=requestAnimationFrame(tick);else lastNow=null;
+}
+function schedule(){
+  cancelAnimationFrame(raf);raf=0;lastNow=null;
+  if(playing&&!reduced.matches&&!document.hidden)raf=requestAnimationFrame(tick);
+}
+function replay(){
+  if(reduced.matches)return;
+  elapsed=0;sequence=0;ended=false;playing=true;render();schedule();
+  byId('selection-status').textContent='从 R 开始重新构筑像素字标。';
+}
+function selectView(next){
+  if(next!=='actual'&&next!=='detail')return;
+  view=next;byId('actual-view').hidden=next!=='actual';byId('detail-view').hidden=next!=='detail';
+  document.querySelectorAll('[data-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===next)));
+  byId('size-note').textContent=next==='actual'?'223 × 55 px · 实际尺寸':'669 × 165 px · 精确 3 倍';
+  syncCanvas();render();
+  byId('selection-status').textContent=next==='actual'?'实际尺寸，播放位置保持不变。':'3 倍放大，播放位置保持不变。';
+}
+byId('actual-button').addEventListener('click',()=>selectView('actual'));
+byId('detail-button').addEventListener('click',()=>selectView('detail'));
+byId('play-toggle').addEventListener('click',()=>{
+  if(reduced.matches)return;
+  if(ended){replay();return;}
+  playing=!playing;render();schedule();
+});
+byId('replay').addEventListener('click',replay);
+byId('auto-loop').addEventListener('change',event=>{
+  loop=event.target.checked;
+  if(loop&&ended){sequence++;elapsed=0;ended=false;playing=true;schedule();}
+  render();
+});
+reduced.addEventListener('change',()=>{
+  playing=!reduced.matches;ended=false;
+  if(!reduced.matches){sequence=1;elapsed=0;}
+  render();schedule();
+});
+document.addEventListener('visibilitychange',schedule);
+window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);raf=0;lastNow=null;});
+window.addEventListener('pageshow',schedule);
+window.addEventListener('resize',()=>{syncCanvas();render();});
+let densityQuery;
+function watchDensity(){
+  if(densityQuery)densityQuery.removeEventListener('change',densityChanged);
+  densityQuery=matchMedia('(resolution: '+(window.devicePixelRatio||1)+'dppx)');
+  densityQuery.addEventListener('change',densityChanged);
+}
+function densityChanged(){syncCanvas();render();watchDensity();}
+byId('detail-scroller').addEventListener('scroll',()=>{syncCanvas();render();},{passive:true});
+byId('prompt-input').addEventListener('input',event=>{
+  const value=event.target.value;byId('input-count').textContent=value.length?value.length+' 字':'';
+});
+syncCanvas();render();watchDensity();schedule();
+
+})();
+</script>
+</body>
+</html>

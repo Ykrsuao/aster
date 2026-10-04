@@ -13,6 +13,7 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::Icon;
 
+use crate::assets::icons;
 use crate::chrome::ICON_SIZE;
 
 /// 换枚式动效(folder 开盖)的总时长(毫秒):淡入 + 保持全开 + 淡出。
@@ -184,7 +185,8 @@ pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElemen
             .flex_none()
     };
     let layer = || div().absolute().inset_0();
-    let still_icon = |path: &'static str| Icon::empty().path(path).size(px(ICON_SIZE));
+    // 尺寸从登记表取(装载时按同一个数吸附),盒子取默认的 ICON_SIZE:入口行图标都是默认尺寸
+    let still_icon = |path: &'static str| Icon::empty().path(path).size(px(icons::box_px(path)));
 
     match icon {
         RowIcon::Swap { idle, hover } => {
@@ -212,7 +214,7 @@ pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElemen
             moving,
             motion,
         } => {
-            let moving_icon = Icon::empty().path(moving).size(px(ICON_SIZE));
+            let moving_icon = Icon::empty().path(moving).size(px(icons::box_px(moving)));
             // 动层:悬停时播一次 motion。epoch 必须进**动画 id**——gpui 按动画元素
             // 自身 id 存进度,oneshot 播完即停,id 不变就永不重放(挂内层 div id 上无效)
             let moving_layer = if state.playing {
@@ -266,14 +268,17 @@ fn swap_fade_layer(
     fade_out: bool,
 ) -> impl IntoElement {
     let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
-    Icon::empty().path(path).size(px(ICON_SIZE)).with_animation(
-        layer_anim_id(key, epoch, fade_out),
-        Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
-        move |icon, delta| {
-            let op = swap_fade_opacity(delta, fade);
-            icon.opacity(if fade_out { 1. - op } else { op })
-        },
-    )
+    Icon::empty()
+        .path(path)
+        .size(px(icons::box_px(path)))
+        .with_animation(
+            layer_anim_id(key, epoch, fade_out),
+            Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
+            move |icon, delta| {
+                let op = swap_fade_opacity(delta, fade);
+                icon.opacity(if fade_out { 1. - op } else { op })
+            },
+        )
 }
 
 #[cfg(test)]

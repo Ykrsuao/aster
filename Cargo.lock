@@ -5433,6 +5433,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "raw-window-handle",
+ "resvg 0.46.0",
  "rust-embed",
  "windows 0.61.3",
 ]

@@ -16,10 +16,10 @@ pub fn logo_img() -> impl IntoElement {
 }
 
 /// 窗口控制按钮(— □ ×):自绘以统一进 chrome 的图标灰体系——组件版把颜色
-/// 写死为主题前景色(近黑),与侧栏/底栏图标不一致;图标用自绘 11px 网格
-/// 钉像素一族(icons/window-*.svg),线重一致且直边满实度,组件库自带的
-/// 三枚网格各异、缩小后发虚。点击/悬停命中交给系统窗口控制区
-/// (WindowControlArea),与组件同机制,无需自己处理事件。
+/// 写死为主题前景色(近黑),与侧栏/底栏图标不一致;图标自绘在 Lucide 的 24 网格上
+/// (icons/window-*.svg,描边 2,与栏上其它图标同规格),装载时按 11px 盒做像素吸附
+/// (见 icon_hint.rs),组件库自带的三枚网格各异、缩小后发虚。点击/悬停命中交给系统窗口
+/// 控制区(WindowControlArea),与组件同机制,无需自己处理事件。
 ///
 /// 静置色从 [`IconSurface::Bar`] 取、悬停终点从 [`hover_ink`] 取,与栏上其它图标同一个枚举出
 /// ——以前这里自己引 `theme::ICON` / `ICON_STRONG`,绕开了 `chrome::IconEmphasis`。**两个值
@@ -56,8 +56,14 @@ fn control_button(
         .text_color(rgb(IconSurface::Bar.idle()))
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .window_control_area(area)
-        // 11px 图标盒在 31px 栏居中落半像素、图形略偏上,mt 1px 把墨迹压到栏真中心(y=15)
-        .child(Icon::empty().path(icon_path).size(px(11.)).mt(px(1.)))
+        // 11px 图标盒(尺寸在 assets::icons 登记表上,装载时按它吸附)在 31px 栏居中落半像素、
+        // 图形略偏上,mt 1px 把墨迹压到栏真中心(y=15)
+        .child(
+            Icon::empty()
+                .path(icon_path)
+                .size(px(icons::box_px(icon_path)))
+                .mt(px(1.)),
+        )
 }
 
 /// 顶条(图层1 的一段):高度 31、左内边距 9,钉在图层1 的上缘,纸伸缩时不动。

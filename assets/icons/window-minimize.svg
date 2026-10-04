@@ -1,7 +1,9 @@
+<!-- 窗控一族(自绘,24 网格、描边 2,与 Lucide 同规格;装载时按 11px 盒吸附,见 icon_hint.rs):
+     横线在 y=12,11px 盒的正中恰是第 6 行的中心,吸附不挪它。 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
-  width="11"
-  height="11"
+  width="24"
+  height="24"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
@@ -9,7 +11,5 @@
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <!-- 窗口控制一族(2026-07-15 改抗锯齿软线):形状不变,渲染参数对齐邻居图标
-       (24 网格 · 描边 2 · 圆端圆角),与侧栏/底栏图标同一抗锯齿路径,消除实心线显深。 -->
   <path d="M2.2 12h19.6" />
 </svg>

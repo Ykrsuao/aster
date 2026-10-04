@@ -1,7 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, v_flex};
 
-use crate::ai_input::AiInput;
+use crate::ai_input::{AiInput, INPUT_MIN_WIDTH};
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
@@ -144,11 +144,27 @@ impl Render for RivusApp {
         .absolute()
         .inset_0();
         let right_panel = self.right_panel.clone();
+        let sidebar_panel = self.sidebar_panel.clone();
+        let primary_min_width = match page {
+            Page::Chat => INPUT_MIN_WIDTH,
+            Page::Workbench | Page::Library => 0.,
+        };
         // 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
         let content_bounds = canvas(
             move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                // 仍以实际布局为准,扣过左面板和边栏,不重复推导窗口几何。
+                // 关掉左面板后不自动重开,否则临界宽度附近会来回开合。
+                if primary_min_width > 0.
+                    && width
+                        < right_panel
+                            .read(cx)
+                            .minimum_content_width(primary_min_width)
+                {
+                    sidebar_panel.update(cx, |panel, cx| panel.close_for_space(cx));
+                }
                 right_panel.update(cx, |panel, cx| {
-                    panel.set_content_width(f32::from(bounds.size.width), cx);
+                    panel.set_content_width(width, primary_min_width, cx);
                 });
             },
             |_, _, _, _| {},

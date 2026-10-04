@@ -1,4 +1,5 @@
 use super::{Edge, EdgeSet, RivusApp};
+use crate::ai_input::{CARD_MIN_W, INPUT_MIN_WIDTH};
 use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::reveal::{RevealHost as _, Timing};
 use crate::right_panel::layout::normal_max_width;
@@ -254,6 +255,119 @@ fn drag_right_panel(cx: &mut VisualTestContext, distance: f32) {
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
 }
 
+fn assert_input_fits_beside_right_panel(cx: &mut VisualTestContext) {
+    let card = bounds(cx, "input-card");
+    let content = bounds(cx, "content");
+    let right = bounds(cx, "right-panel");
+    assert!(card.size.width >= px(CARD_MIN_W), "输入卡太窄: {card:?}");
+    assert!(card.origin.x >= content.origin.x, "输入卡越过左边界");
+    assert!(
+        card.origin.x + card.size.width <= right.origin.x,
+        "输入卡被右面板遮挡: card={card:?}, right={right:?}"
+    );
+}
+
+#[gpui::test]
+fn a_small_window_closes_the_left_panel_and_keeps_the_input_usable(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
+    assert!(cx.debug_bounds("sidepanel").is_none(), "空间不足要立即让位");
+    assert_input_fits_beside_right_panel(&mut cx);
+}
+
+#[gpui::test]
+fn a_small_window_limits_right_drag_even_with_the_left_rail_open(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    drag_right_panel(&mut cx, 1000.);
+    assert_input_fits_beside_right_panel(&mut cx);
+    cx.update(|_, cx| {
+        app.read(cx).spacers[Edge::Left.index()]
+            .clone()
+            .update(cx, |spacer, cx| spacer.open(cx));
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_input_fits_beside_right_panel(&mut cx);
+    assert!(bounds(&mut cx, "right-panel").size.width >= px(360.));
+}
+
+#[gpui::test]
+fn automatically_closing_the_left_panel_remembers_width_and_stops_its_drag(
+    cx: &mut TestAppContext,
+) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    let start = begin_panel_drag(&mut cx, "sidepanel-resize-handle", 1.);
+    let wider = point(start.x + px(124.), start.y);
+    cx.simulate_mouse_move(wider, MouseButton::Left, Modifiers::none());
+    let saved = bounds(&mut cx, "sidepanel").size.width;
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.simulate_mouse_move(wider, MouseButton::Left, Modifiers::none());
+    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
+    cx.simulate_mouse_up(wider, MouseButton::Left, Modifiers::none());
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    cx.run_until_parked();
+    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
+    cx.update(|_, cx| {
+        app.read(cx)
+            .sidebar_panel
+            .clone()
+            .update(cx, |panel, cx| panel.toggle(cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(bounds(&mut cx, "sidepanel").size.width, saved);
+}
+
+#[gpui::test]
+fn returning_to_chat_applies_the_small_window_policy(cx: &mut TestAppContext) {
+    use crate::page::Page;
+    let (app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    for page in [Page::Workbench, Page::Library, Page::Chat] {
+        cx.update(|_, cx| {
+            app.read(cx)
+                .router
+                .clone()
+                .update(cx, |router, cx| router.go_to(page, cx));
+        });
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.read(|cx| {
+            assert_eq!(
+                app.read(cx).sidebar_panel.read(cx).is_target_open(),
+                page != Page::Chat
+            )
+        });
+    }
+    assert_input_fits_beside_right_panel(&mut cx);
+}
+
+#[gpui::test]
+fn leaving_fullscreen_in_a_small_window_restores_a_usable_input(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    click_control(&mut cx, "right-panel-fullscreen");
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.read(|cx| assert!(app.read(cx).sidebar_panel.read(cx).is_target_open()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
+    assert_input_fits_beside_right_panel(&mut cx);
+}
+
 fn push_bottom(cx: &mut VisualTestContext, x: f32) {
     for y in [870., 880.] {
         cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::none());
@@ -382,7 +496,7 @@ fn entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first(cx: &mut Tes
 
     // 拖到普通上限——这一步之后「动画端点」与真实宽度就脱钩了。
     let content = bounds(&mut cx, "content");
-    let limit = normal_max_width(f32::from(content.size.width));
+    let limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
     let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
     drag_right_panel(&mut cx, limit - initial + 500.);
     settle(&mut cx);
@@ -421,7 +535,7 @@ fn entering_fullscreen_from_the_widest_panel_fills_the_whole_content(cx: &mut Te
 
         // 拖到普通上限;拖过头也只钉在那里。
         let content = bounds(&mut cx, "content");
-        let limit = normal_max_width(f32::from(content.size.width));
+        let limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
         let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
         drag_right_panel(&mut cx, limit - initial + 500.);
         settle(&mut cx);
@@ -630,6 +744,18 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
     );
 }
 
+/// OD 的外扩画布只服务于归位路径，不能挤占字标与输入卡之间的净距。
+#[gpui::test]
+fn pixel_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
+    let (_app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    let wordmark = bounds(&mut cx, "rivus-wordmark");
+    let card = bounds(&mut cx, "input-card");
+    assert_eq!(wordmark.size, size(px(223.), px(55.)));
+    assert_eq!(card.top() - wordmark.bottom(), px(100.));
+    assert_eq!(wordmark.center().x, card.center().x);
+}
+
 /// 等一档动画走完,再把这一帧画出来。
 fn settle(cx: &mut VisualTestContext) {
     wait(cx, 500);
@@ -713,7 +839,10 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
     let (_, mut cx) = app_with_right_panel(cx);
     let initial_width = bounds(&mut cx, "right-panel").size.width;
     let content = bounds(&mut cx, "content");
-    let normal_limit = px(normal_max_width(f32::from(content.size.width)));
+    let normal_limit = px(normal_max_width(
+        f32::from(content.size.width),
+        INPUT_MIN_WIDTH,
+    ));
     let start = begin_right_panel_drag(&mut cx);
     let overshoot_point = point(start.x - px(800.), start.y);
     let return_point = point(start.x - px(124.), start.y);
@@ -778,7 +907,10 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
         cx.debug_bounds("right-panel-resize-handle").is_some(),
         "拉回后应仍是普通面板的拖拽柄"
     );
-    let normal_limit = normal_max_width(f32::from(bounds(&mut cx, "content").size.width));
+    let normal_limit = normal_max_width(
+        f32::from(bounds(&mut cx, "content").size.width),
+        INPUT_MIN_WIDTH,
+    );
     let current = f32::from(bounds(&mut cx, "right-panel").size.width);
     assert!(current <= normal_limit, "边栏让位不能结束仍按住的拖拽");
     cx.simulate_mouse_up(returned, MouseButton::Left, Modifiers::none());
@@ -788,7 +920,10 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
 fn drag_events_after_button_fullscreen_are_ignored_until_release(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     let content = bounds(&mut cx, "content");
-    let normal_limit = px(normal_max_width(f32::from(content.size.width)));
+    let normal_limit = px(normal_max_width(
+        f32::from(content.size.width),
+        INPUT_MIN_WIDTH,
+    ));
     let start = begin_right_panel_drag(&mut cx);
     // 拖到普通上限钉住;松手后按钮进全屏,随后的移动事件一概无效。
     cx.simulate_mouse_move(
@@ -821,7 +956,7 @@ fn right_panel_resize_limit_uses_main_content_width(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     cx.simulate_resize(size(px(1000.), px(600.)));
     let content = bounds(&mut cx, "content");
-    let normal_limit = normal_max_width(f32::from(content.size.width));
+    let normal_limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
     let initial_width = f32::from(bounds(&mut cx, "right-panel").size.width);
     drag_right_panel(&mut cx, normal_limit - initial_width + 40.);
     assert_eq!(bounds(&mut cx, "right-panel").size.width, px(normal_limit));

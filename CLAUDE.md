@@ -27,7 +27,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找 `#E4E7EC` 竖线的 x → 反推右面板宽度(1600−x),再与 `right_panel::layout::normal_max_width` 对一遍。
 - **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\rivus.exe`),不是命令写错:先关掉 rivus 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests.rs`、`reveal/lifecycle_tests.rs`、`project/workflow_tests.rs` 三处。
-- 当前 240 个测试(238 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、输入卡宽度上限、竖向节奏与主内容越界(`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系与图标强调档方向(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性与字体族↔内嵌字体(`assets.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
+- 当前 263 个测试(261 项 crate 内测试 + 2 项 vendor 护栏)。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与动画 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与动画身份(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、输入卡宽度上限、竖向节奏与主内容越界(`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动效包络/动画 id/播放转移(`row_icon.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移(`sidebar_panel/mode_switch.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性、图标盒尺寸表与「每枚图标是 Lucide 原版且吸附后直线全在像素中心」(`assets.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/rivus.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -48,7 +48,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 ## 架构
 
-单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)` → `text_system().add_fonts` 注册内嵌思源黑体(**必须先于一切文本渲染**)→ `gpui_component::init(cx)`(必须在用任何组件前)→ 覆盖全局主题三槽 → `open_window`,窗口第一层必须是 `Root::new(view, window, cx)`。
+单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)`→ `gpui_component::init(cx)`(必须在用任何组件前)→ 覆盖占位符与光标颜色(字体沿用系统默认) → `open_window`,窗口第一层必须是 `Root::new(view, window, cx)`。
 
 ### 模块地图(详述在 `docs/architecture/`)
 
@@ -75,12 +75,12 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 真机截图放大验证,肉眼和「看起来对齐」都不可靠。
 
-- **优先选轴对齐、有内部分割的图形**:曲线密集(双气泡)会发虚,空心大轮廓(单气泡)会显大。
-- **视觉偏大的图标用 SVG viewBox 加边距内缩补偿**(如 `-1.5 -1.5 27 27`),**不要缩小 Icon 盒子**——非 13px 盒子在 31px 栏里居中会落在半像素上,整枚发虚。
-- **长直边仍发虚的图形,终极解法是按 13px 网格手绘钉像素**:viewBox `0 0 13 13`、描边宽 1、直边的描边中心取 .5 坐标(见 `message-square.svg`、`window-*.svg`)。
-- **图标网格自带光学补偿,别去「对齐」它**:Lucide 的 24 网格里方形占 18 单位、圆形占 20、横矩形宽 20——等外框下正方形比圆形视觉重约 27%,方形本就该更小。看到方形比同排圆形小一圈那是设计意图,**放大它会显大**。分量不齐时改**描边**:线宽按图形比例补(方形 `1.5 × 20/18 = 1.67`),网格不动。
-- **判断粗细别靠肉眼**:选中/未选中行的前景背景色都不同。按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和得等效线宽再比。
-- **整数像素**:31px 是奇数,里面居中的盒子边长也取奇数(13、11)才落整数偏移。文字同理——11px 字要钉 17px 整数行高,默认 φ×11≈17.8 的行盒居中就落半像素。中文字形在几何居中后偏上,常配 1px 下压(`top(px(1.))`)才与文字视觉同线;拉丁字母**行盒**本就居中,文字不加补偿。
+- **图标文件一律 Lucide 原版**(`viewBox 0 0 24 24`、描边 2、坐标一个不动),盒子默认 13px(`chrome::ICON_SIZE`;窗控钮 11、发送箭头 14、模型选择器箭头 12 按枚登记在 `assets::icons` 的表上,渲染尺寸也从那张表取)。**像素对齐由装载时的吸附完成**(`icon_hint.rs`,2026-09-22,与字体 hinting 同源):**只有横平竖直线段的端点与矩形的边**吸到最近的像素中心,斜线、曲线的端点一律不动(第一版把每个端点都吸,square-pen 的笔尖被吸成一团、用户当场看出来——斜线本就靠抗锯齿成形,吸了只改形状不会更清晰);`<circle>` 圆心吸到像素中心、半径取整像素,半径变化超过 1/8 的小圆(git-branch 的圆点)不动(2026-09-23,修「定时任务」表盘四个极点各两列灰),落在圆周上的路径端点跟着圆走(search 的柄);描边改写成 `chrome::ICON_STROKE_PX`(1px,绝对像素、不随盒子缩放)。所以**不要再在 svg 里调描边(1.5/1.4/1.67)、加 viewBox 内缩、按 13 网格手绘钉像素**——那些都是直接栅格化时代的补偿,现在全是无效改动;加新图标 = 把 Lucide 原版放进 `assets/icons/`、在登记表上登记名字(与尺寸)。`assets.rs::every_icon_hints_cleanly` 守「源文件是原版、吸附得了、吸附后直线全在像素中心」。
+- **根因与两条走过的弯路**:13px 盒装 24 网格,每格 0.54px,没有一条直边能落到像素边界上,每条线按各自落点变成一列 70% 灰或两列灰——这是「图标不干净」的全部原因,gpui 管线本身没问题(2× 栅格 + 2×2 盒式降采样,`snap_bounds` 先把盒子对齐物理像素,所以盒子坐不坐整像素不影响 SVG 的清晰度)。同日试过 12px 盒 + 把直线逐枚挪到奇数坐标:干净了,但强迫矩形取偶数格、对称图形挪半格,工作台变稀、文件夹变方,用户否掉。13 是奇数,24 网格的正中正好在第 7 列中心,对称图形的中线天然干净,反而比 12 更适合吸附。
+- **线的分量在 `ICON_STROKE_PX` 里调,不在颜色里调**:吸附后的线以像素中心为轴,不超过 1px 就整条落在一列里;现取 1.0(2026-09-22 晚用户要「1px 绝对笔画」,图标与文字同一分量)。同日早些曾取 0.85(原先 13px 盒里 1.5 描边落成的实际宽度),那时用户嫌 1px 重三成、后来又嫌图标比文字轻一档——实际只有 ≤0.875「轻」与 ≥0.9「重」两档可选。
+- **量覆盖率,别靠肉眼**:`GRID=1 cargo run --example svgsim -- 13 1 assets/icons/*.svg` 复现 gpui 的管线(含吸附)打印每枚的覆盖率网格,轴向直线全是同一档(1px 线打成 9)即合格,`RAW=1` 看不吸附的样子;窗控钮那族把 13 换成 11。选中/未选中行的前景背景色都不同,等效线宽按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和再比。
+- **图标网格自带光学补偿,别去「对齐」它**:Lucide 的 24 网格里方形占 18 单位、圆形占 20、横矩形宽 20——等外框下正方形比圆形视觉重约 27%,方形本就该更小。看到方形比同排圆形小一圈那是设计意图,**放大它会显大**。分量不齐时改网格里的尺寸、**不改描边**:描边一律 2,由吸附统一改写。
+- **整数像素**:31px 是奇数,里面居中的盒子边长也取奇数(13、11)才落整数偏移;SVG 的盒子 gpui 会先对齐物理像素,真正必须整数的是被拿去当 padding 的 `ICON_INSET`。文字同理——11px 字要钉 17px 整数行高,默认 φ×11≈17.8 的行盒居中就落半像素。中文字形在几何居中后偏上,常配 1px 下压(`top(px(1.))`)才与文字视觉同线;拉丁字母**行盒**本就居中,文字不加补偿。
 - **图标与文字并排时对齐 x-height 中心,不是盒子中心**:`items_center` 对齐的是两个盒子的中心,而文字行盒底部要给降部(g/y/p)留空间,一串没有降部字母的文字(如「Selecta Model」)墨迹底就是基线,行盒中心因此高于视觉重心。**对齐目标取 x-height 中心而不是 cap 中心**——大小写混排里小写那条带主导视觉重心;实测两者可差 1.25px,只按 cap 中心补的话屏上仍偏高(2026-08-30 用户报「没变化」)。x-height 中心与墨量加权重心应当吻合,互为验算。这与上一条不冲突:上一条说的是**文字相对图标盒**,这条是**图标相对文字重心**。同类补偿另见 `title_bar.rs` 窗控钮的 `mt(px(1.))`。
 
 ## 仓库现状与约定

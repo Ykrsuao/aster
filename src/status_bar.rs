@@ -49,7 +49,7 @@ fn panel_switch(
 }
 
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
-/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左右两组 + 竖分隔线。
+/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左组三枚 + 右端一枚开关。
 /// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8),无分割线的图标对
 /// 经透明线槽对齐到与有线的相同距离。
 pub fn status_bar(
@@ -87,27 +87,15 @@ pub fn status_bar(
                 .child(divider())
                 .child(chrome_icon(icons::SEARCH, "搜索", Placement::Top)),
         )
-        // 右组:终端 调试 | Git 会话树 | 文件树 右侧面板
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(ICON_GAP_HALF))
-                .child(chrome_icon(icons::SQUARE_TERMINAL, "终端", Placement::Top))
-                .child(slot())
-                .child(chrome_icon(icons::BUG, "调试", Placement::Top))
-                .child(divider())
-                .child(chrome_icon(icons::GIT_BRANCH, "Git", Placement::Top))
-                .child(slot())
-                .child(chrome_icon(icons::LIST_TREE, "会话树", Placement::Top))
-                .child(divider())
-                .child(chrome_icon(icons::FOLDER_TREE, "文件树", Placement::Top))
-                .child(slot())
-                .child(panel_switch(
-                    "status-right-panel-toggle",
-                    right_panel_open,
-                    icons::PANEL_RIGHT_FILLED,
-                    icons::PANEL_RIGHT,
-                    move |window, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(window, cx)),
-                )),
-        )
+        // 右端只剩右侧面板开关。原先是「终端 调试 | Git 会话树 | 文件树 开关」一组六枚,
+        // 2026-09-23 用户要求删除——它们都是没接动作的占位,右面板的快捷入口已覆盖终端;
+        // 要恢复的话四枚图标(bug / git-branch / list-tree / folder-tree)还在 assets 的
+        // RESERVED 清单里,按左组的写法用 chrome_icon + divider/slot 排回来即可。
+        .child(panel_switch(
+            "status-right-panel-toggle",
+            right_panel_open,
+            icons::PANEL_RIGHT_FILLED,
+            icons::PANEL_RIGHT,
+            move |window, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(window, cx)),
+        ))
 }

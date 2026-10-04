@@ -1,7 +1,9 @@
+<!-- 窗控一族(自绘,24 网格、描边 2,与 Lucide 同规格;装载时按 11px 盒吸附,见 icon_hint.rs):
+     还原钮 = 前框 + 右上后框线,前后留空隙(系统惯例)。 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
-  width="11"
-  height="11"
+  width="24"
+  height="24"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
@@ -9,8 +11,6 @@
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <!-- 窗口控制一族(2026-07-15 改抗锯齿软线):还原钮=前框+右上后框线,前后留空隙(系统惯例);
-       渲染参数对齐邻居图标(24 网格 · 描边 2 · 圆端圆角)。 -->
   <rect x="3.5" y="7.5" width="13" height="13" rx="1.5" />
   <path d="M7.5 3.5h11a2 2 0 0 1 2 2v11" />
 </svg>

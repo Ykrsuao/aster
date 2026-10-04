@@ -1,5 +1,6 @@
 <!-- square-pen 的笔层:与 square-pen-box.svg 叠放合成一枚完整图标,单独做「落笔」动效。
      笔身是斜线,本就靠抗锯齿成形,移动不会比静止更糊——方框那种长直边才怕动,
      所以只让这一层参与位移(与 clock-hands.svg 同一套路)。
-     网格/描边跟方框层对齐:viewBox 0 0 24 24、stroke-width 1.67 -->
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.67" stroke-linecap="round" stroke-linejoin="round"><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .505-.853z"/></svg>
+     路径与 vendor 里 Lucide square-pen 的第二条路径逐字相同(2026-09-22 用户要求「就要
+     square-pen 的笔」,此前末尾一个弧差千分位,来自旧版 Lucide);描边 2 也是原版。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>

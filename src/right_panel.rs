@@ -8,7 +8,7 @@ use gpui_component::{h_flex, v_flex, Icon};
 use layout::PanelLayout;
 
 use crate::assets::icons;
-use crate::chrome::{panel_toggle, BAR_SIZE, ICON_SIZE, WINDOW_CONTROL_WIDTH};
+use crate::chrome::{panel_toggle, BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
 use crate::edge_gesture::{Edge, EdgeSet};
 use crate::resize_drag::{ResizeAction, ResizeEdge};
@@ -26,12 +26,16 @@ const CONTROL_GESTURE_MARGIN: f32 = 4.;
 /// 这次是**每侧 8px 的可见台阶**,没再走 1–2px 的微调(那种幅度屏上读不出来,用户会
 /// 合理怀疑改动没生效)。面板被压得比列还窄时,它也仍旧是兜底的最小留白。
 const ENTRY_INSET: f32 = 32.;
-/// **普通模式**下入口列的宽度上限 = 面板能拖到的最宽内宽。
+/// **普通模式**下入口列的宽度上限。
 ///
-/// 取这个值是为了让上限在普通模式里**永不生效**:列跟着面板一起变宽(用户拉宽面板
-/// 就是在要更宽的行,2026-09-18)。早先按「默认宽的内宽」算成 320,拉宽时列被钉死,
-/// 真机上就是「宽度不够」。
-const NORMAL_ENTRY_COLUMN_W: f32 = layout::MAX_WIDTH - ENTRY_INSET * 2.;
+/// 列在默认宽(`layout::MIN_WIDTH` 360,内宽 296)到这个数之间跟着面板变宽,再往外拉就
+/// 停住、在面板里居中。两次反向的用户反馈定出这个区间:2026-09-18 列钉死在默认内宽 320
+/// 时「宽度不够」——列必须跟着拉宽;2026-09-19 起改成上限 = 面板最大内宽(836),普通模式
+/// 里永不生效,2026-09-23 用户又报「拉伸面板时(图标+文字)与快捷键的距离一直在涨」——
+/// 行里文字段 `flex_1`、胶囊贴右缘,列多宽空档就多宽,面板拉到 900 空档能到七百多像素。
+/// 所以上限要真的生效:取 360,比默认内宽多 64px 的跟随余量,之后空档不再涨。
+/// 全屏那档([`FULLSCREEN_ENTRY_COLUMN_W`])是更宽的 560,两档各自独立,互不派生。
+const NORMAL_ENTRY_COLUMN_W: f32 = 360.;
 /// **全屏**下入口列的宽度上限。
 ///
 /// 全屏时面板占满整个主内容(上千像素),入口列在那里不是「一栏列表」而是「一块居中
@@ -48,10 +52,11 @@ const FULLSCREEN_ENTRY_COLUMN_W: f32 = 560.;
 
 /// 入口列的宽度:**按「全屏进度」在两档之间插值**,不是按模式一步切换。
 ///
-/// 两个端点各有用意(普通模式跟着面板走,全屏是固定的一块),但**换档必须是连续的**:
-/// 列是**居中**的,若在翻标志那一帧直接从面板内宽突缩到 480,列宽少了的那部分会**从左右
-/// 两侧等量内收**——左缘因此一下**往右跳**(被裁掉的正是图标),随后面板长大再把它滑回
-/// 左边。屏上读出来就是「图标先向右闪一下、然后再向左」(2026-09-18 用户报的)。
+/// 两个端点各有用意(普通模式跟着面板走到 [`NORMAL_ENTRY_COLUMN_W`] 为止,全屏是固定的
+/// 一块),但**换档必须是连续的**:列是**居中**的,若在翻标志那一帧直接从一档跳到另一档,
+/// 列宽变化的那部分会**从左右两侧等量内收或外扩**——左缘因此一下**往右跳**(被裁掉的正是
+/// 图标),随后面板长大再把它滑回左边。屏上读出来就是「图标先向右闪一下、然后再向左」
+/// (2026-09-18 用户报的)。
 ///
 /// 按进度插值之后,`p` 与面板宽度同步推进:列的**左缘全程只往左走**,那一跳没有了。
 /// 两端相等时(窗口极窄,两档本来就一样)按 0 处理。
@@ -159,8 +164,27 @@ impl RightPanel {
         }
     }
 
-    pub fn set_content_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        if self.layout.set_content_width(width) {
+    /// 全屏有意盖住输入区,只在普通分栏时要求两者都可用。
+    pub(crate) fn minimum_content_width(&self, primary_min_width: f32) -> f32 {
+        if self.is_target_open() && self.layout.is_fullscreen() {
+            0.
+        } else {
+            primary_min_width
+                + if self.is_target_open() {
+                    layout::MIN_WIDTH
+                } else {
+                    0.
+                }
+        }
+    }
+
+    pub fn set_content_width(
+        &mut self,
+        width: f32,
+        primary_min_width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if self.layout.set_content_width(width, primary_min_width) {
             cx.notify();
         }
     }
@@ -272,14 +296,15 @@ impl Render for RightPanel {
                             // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按**全屏进度**
                             // 在两档之间插值(见 `entry_column_width`)——按模式一步切换的话,
                             // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
-                            // `px(ENTRY_INSET)` 是**最小留白**:主内容被窗口压到比列还窄时,
-                            // 兜住两侧不至于贴边。
+                            // `px(ENTRY_INSET - ROW_GUTTER)` 是**最小留白**:主内容被窗口压到比列还窄时,
+                            // 兜住两侧不至于贴边。减掉的 ROW_GUTTER 由每一行自己的内衬补回,
+                            // 内容位置不变,只是悬停底能往两侧多铺 8px(见 `quick_entry_row`)。
                             v_flex()
                                 .flex_1()
                                 .min_h_0()
                                 .justify_center()
                                 .items_center()
-                                .px(px(ENTRY_INSET))
+                                .px(px(ENTRY_INSET - ROW_GUTTER))
                                 .child(quick_entries(entry_column_width(
                                     panel.current_size(now) - ENTRY_INSET * 2.,
                                     panel.fullscreen_progress(now),
@@ -379,14 +404,17 @@ struct QuickEntry {
 
 const QUICK_ENTRIES: [QuickEntry; 3] = [
     QuickEntry {
-        // 共用的 `FOLDER`:这一行试过 `file` 与 `folders` 两枚专属图标,都不如它
-        // (2026-09-18 用户最终拍板回到这一枚),于是不留专属资源。
-        icon: icons::FOLDER,
+        // 专属的 `FOLDERS`(Lucide folders,双文件夹)。2026-09-18 曾试过 `file` 与 `folders`
+        // 后回到共用的 `FOLDER`;2026-09-22 用户点名换成 `folders`,遂留专属资源——
+        // 与左侧「项目」行、输入卡项目托盘的单文件夹不再同枚。
+        icon: icons::FOLDERS,
         label: "文件",
         shortcut: "Ctrl+P",
     },
     QuickEntry {
-        icon: icons::GLOBE,
+        // 自绘的浏览器窗口,与下一行的 square-terminal 同底盘。2026-09-23 前是 Lucide globe,
+        // 13px 下三条线挤成一团灰、又是同排唯一的圆,用户报不协调换掉(见 square-browser.svg)。
+        icon: icons::SQUARE_BROWSER,
         label: "浏览器",
         shortcut: "Ctrl+T",
     },
@@ -398,15 +426,25 @@ const QUICK_ENTRIES: [QuickEntry; 3] = [
 ];
 
 /// 居中的快捷入口列表:遍历 [`QUICK_ENTRIES`],三行之间留 16px。
-/// `w_full` 让列跟着面板变宽,`max_w` 收在调用方算出的宽度里(见 [`entry_column_width`])。
+/// `w_full` 让列跟着面板变宽,`max_w` 收在调用方算出的宽度里(见 [`entry_column_width`])
+/// 再加两侧各 [`ROW_GUTTER`]:`cap` 是**内容**列宽,行的悬停底要比内容宽出一圈。
 fn quick_entries(cap: f32) -> impl IntoElement {
-    let mut list = v_flex().w_full().max_w(px(cap));
+    let mut list = v_flex().w_full().max_w(px(cap + ROW_GUTTER * 2.));
     for entry in &QUICK_ENTRIES {
         list = list.child(quick_entry_row(entry));
     }
     list.gap(px(16.))
 }
 
+/// 悬停底相对行内容向两侧外扩的量,也是行自己的横向内衬。与行内三段之间的 gap(8)同值,
+/// 高亮块四边到内容的呼吸感一致;外层留白减掉它、行内衬补回它,内容位置纹丝不动。
+const ROW_GUTTER: f32 = 8.;
+
+/// 一行 = 图标 + 文字 + 快捷键胶囊,整行是一个悬停组(2026-09-23 用户要求「给图标文字
+/// 快捷键做一个悬停效果」):底色铺 [`theme::ACTION_ROW_BG_HOVER`],图标与胶囊的灰经
+/// `group_hover` 一起从 TEXT_MUTED 加深到 ICON_STRONG,主文字已是最深档不动。走 group 而
+/// 不是各自 `hover`,三段才会同时亮、同时灭——光标在文字上时图标也得亮。
+/// 圆角与会话面板入口行同款 `rounded_md`;不接点击(交互等用户点名再做)。
 fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
     h_flex()
         .w_full()
@@ -414,6 +452,11 @@ fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
         // 27 高:图标上下衬 (27-13)/2=7 为整数,行顶/图标都落整像素,与左侧入口行同节奏。
         .h(px(27.))
         .items_center()
+        .px(px(ROW_GUTTER))
+        .rounded_md()
+        .group("quick-entry")
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(theme::ACTION_ROW_BG_HOVER)))
         // 三段之间的间距 8px。
         //
         // **别拿这里的 gap 去调「(图标+文字) ↔ 快捷键胶囊」那处空档**:`quick_entry_label`
@@ -423,13 +466,19 @@ fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
         // 是改了不相干的地方,已退回。
         .gap_2()
         // 图标下压 1px:中文行盒几何居中后字形偏上,与左侧入口行/项目托盘同款光学补正。
+        // 颜色设在包装层而非 Icon 上:Icon 不设色时继承文字色,group_hover 才能生效。
         .child(
-            div().relative().top(px(1.)).flex_none().child(
-                Icon::empty()
-                    .path(entry.icon)
-                    .size(px(ICON_SIZE))
-                    .text_color(rgb(theme::TEXT_MUTED)),
-            ),
+            div()
+                .relative()
+                .top(px(1.))
+                .flex_none()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .group_hover("quick-entry", |s| s.text_color(rgb(theme::ICON_STRONG)))
+                .child(
+                    Icon::empty()
+                        .path(entry.icon)
+                        .size(px(icons::box_px(entry.icon))),
+                ),
         )
         .child(quick_entry_label(entry.label))
         .child(shortcut_pill(entry.shortcut))
@@ -449,27 +498,39 @@ fn quick_entry_label(text: &'static str) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis_middle()
-        .text_size(px(13.))
-        .line_height(px(19.))
+        // 12px 而不是 13:13px 盒里 Lucide 的图形只有约 11px,13px 中文撑满整格,并排看文字
+        // 压过图标(2026-09-22 用户反馈,与会话面板入口行、项目托盘同一轮改);行高钉 17,
+        // 不取 18:27px 行里偶数行盒居中落半像素,文字发虚、与图标错半格。
+        .text_size(px(12.))
+        .line_height(px(17.))
         .text_color(rgb(theme::PANEL_ACTION_TEXT))
         .child(text)
 }
 
-/// 快捷键胶囊:发丝描边的圆签,11px 字钉 17px 行高(视觉准则)。
-/// 总高 19 = 17 行盒 + 上下各 1px 描边,在 27px 行里上下各衬 4,居中落整像素。
+/// 快捷键胶囊:发丝描边的圆签,10px 字钉 15px 行高。
+/// 总高 17 = 15 行盒 + 上下各 1px 描边,在 27px 行里几何居中上下各衬 5,再**整体下压 1px**:
+/// 入口文字是中文,字形在 17px 行盒里偏上,图标已为此下压 1px 与字形对齐(见
+/// [`quick_entry_row`]);胶囊不跟着压就比图标与文字高 1px——2026-09-23 用户报「图标、文字、
+/// 快捷键和胶囊没对齐」,实测图标与文字墨迹中心在同一行、胶囊高一行。三者要对的是**字形**
+/// 的重心,不是行盒的几何中心。
+/// 2026-09-22 从 11px 字 / 19 高 / 内衬 7 收小一档:入口文字降到 12px 后胶囊只比它小 1px,
+/// 用户反馈「快捷键和胶囊太大」——字比入口文字小 2px、胶囊矮 2px、内衬收 1px。
 /// 白底上不另铺底色,一根控件描边定形,与模式切换器滑块「只用描边」同规矩。
 fn shortcut_pill(shortcut: &'static str) -> impl IntoElement {
     h_flex()
         .flex_none()
-        .h(px(19.))
+        .relative()
+        .top(px(1.))
+        .h(px(17.))
         .items_center()
-        .px(px(7.))
+        .px(px(6.))
         .border_1()
         .border_color(rgb(theme::BORDER_STRONG))
         .rounded_full()
-        .text_size(px(11.))
-        .line_height(px(17.))
+        .text_size(px(10.))
+        .line_height(px(15.))
         .text_color(rgb(theme::TEXT_MUTED))
+        .group_hover("quick-entry", |s| s.text_color(rgb(theme::ICON_STRONG)))
         .child(shortcut)
 }
 
@@ -497,33 +558,47 @@ mod tests {
         );
     }
 
-    /// 普通模式那一档上限必须**正好**是面板最大内宽。
+    /// 普通模式那一档:默认宽以内跟着面板走,到上限停住。
     ///
-    /// 这条等式钉的是「上限在普通模式里永不生效」这个决定:比它小(比如按默认宽算的
-    /// 320)会让面板拉宽时列不肯跟着变宽。手抄任何一个别的数都不会编译失败,只有等式能拦。
+    /// 下界钉的是「默认态不被截」:上限若小于默认内宽(360 − 32×2 = 296),面板一打开
+    /// 列就比面板窄,两侧留白比 `ENTRY_INSET` 还宽。上界钉的是「拉宽真的会停」:
+    /// 上限若又回到面板最大内宽(836),空档就重新随拉伸无限涨(2026-09-23 用户报的)。
+    /// 经函数取而不是拿常量比,免得 clippy 把常量比较当成恒真断言。
     #[test]
-    fn the_normal_entry_column_cap_is_the_widest_panel_inside_its_insets() {
+    fn the_normal_entry_column_follows_the_panel_only_up_to_its_cap() {
+        let default_inner = layout::MIN_WIDTH - ENTRY_INSET * 2.;
+        let widest_inner = layout::MAX_WIDTH - ENTRY_INSET * 2.;
         assert_eq!(
-            NORMAL_ENTRY_COLUMN_W + ENTRY_INSET * 2.,
-            layout::MAX_WIDTH,
-            "普通模式入口列上限({NORMAL_ENTRY_COLUMN_W})加两侧留白({ENTRY_INSET})必须等于\
-             面板的最大宽({}),否则拉宽面板时列不肯跟着变宽",
-            layout::MAX_WIDTH
+            entry_column_width(default_inner, 0.),
+            default_inner,
+            "默认宽下列必须铺满内宽,上限({NORMAL_ENTRY_COLUMN_W})小于默认内宽了"
+        );
+        assert!(
+            entry_column_width(widest_inner, 0.) < widest_inner,
+            "面板拉到最宽时列必须停住,否则空档随拉伸无限涨"
+        );
+        // 停住的点就是上限本身,拉过之后再宽也不动
+        assert_eq!(
+            entry_column_width(widest_inner, 0.),
+            entry_column_width(NORMAL_ENTRY_COLUMN_W + 1., 0.)
         );
     }
 
-    /// 全屏那一档必须真的比普通模式那档窄。
+    /// 全屏那一档必须**独立于面板宽度**:面板铺到上千像素,列还是那一块。
     ///
-    /// 两档取反、或有人把全屏的 480 直接改成普通模式那档,都编译得过——全屏就会退回
-    /// 「铺满一大片」的观感(2026-09-18 用户反馈)。这里**经函数取**,不是拿两个常量
-    /// 比较:常量之间的比较是编译期恒真,clippy 会当成无意义断言直接报错。
+    /// 全屏时面板占满主内容,列若跟着铺就是「铺满一大片」(2026-09-18 用户反馈)。
+    /// 经函数取而不是拿两个常量比较:常量之间的比较是编译期恒真,clippy 会当成无意义断言直接报错。
     #[test]
-    fn the_fullscreen_entry_column_is_narrower_than_the_normal_one() {
-        assert!(
-            entry_column_width(1000., 1.) < entry_column_width(1000., 0.),
-            "全屏入口列({})必须比普通模式那档({})窄",
+    fn the_fullscreen_entry_column_does_not_follow_the_panel() {
+        assert_eq!(
             entry_column_width(1000., 1.),
-            entry_column_width(1000., 0.)
+            entry_column_width(2000., 1.),
+            "全屏入口列随面板宽度变了"
+        );
+        assert!(
+            entry_column_width(2000., 1.) < 2000.,
+            "全屏入口列({})铺满了面板",
+            entry_column_width(2000., 1.)
         );
     }
 
