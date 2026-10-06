@@ -23,7 +23,7 @@ mod icon_hint;
 
 use std::{env, fs, path::Path};
 
-use icon_hint::{hint, HintSpec};
+use icon_hint::{hint, with_stroke_width, HintSpec};
 use resvg::{tiny_skia, usvg};
 
 /// 与 gpui 的 `SMOOTH_SVG_SCALE_FACTOR` 同值。
@@ -35,6 +35,8 @@ fn main() {
     let size: u32 = args.next().and_then(|s| s.parse().ok()).expect(usage);
     let stroke_px: f32 = args.next().and_then(|s| s.parse().ok()).expect(usage);
     let raw = env::var_os("RAW").is_some();
+    // 与发送箭头的资源入口相同:统一描边但保留原始几何。
+    let preserve_geometry = env::var_os("PRESERVE_GEOMETRY").is_some();
     let print_grid = env::var_os("GRID").is_some();
     let options = usvg::Options::default();
     for path in args {
@@ -46,7 +48,12 @@ fn main() {
                 box_px: size as f32,
                 stroke_px,
             };
-            hint(&source, spec).unwrap_or_else(|e| panic!("{path} 吸附失败:{e}"))
+            let result = if preserve_geometry {
+                with_stroke_width(&source, spec)
+            } else {
+                hint(&source, spec)
+            };
+            result.unwrap_or_else(|e| panic!("{path} 吸附失败:{e}"))
         };
         let tree = usvg::Tree::from_data(svg.as_bytes(), &options)
             .unwrap_or_else(|e| panic!("{path} 不是合法 svg:{e}"));

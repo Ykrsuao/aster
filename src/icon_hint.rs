@@ -89,6 +89,19 @@ impl fmt::Display for HintError {
 
 impl std::error::Error for HintError {}
 
+/// 仅统一物理描边宽度,保留原始几何。偶数像素盒的对称中轴落在像素缝上,
+/// 强行吸到单列会偏半像素;这类图标由调用方明确选择以抗锯齿保住对称。
+pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let grid = viewbox_size(svg)?;
+    let root = tags(svg)?
+        .into_iter()
+        .find(|tag| is_element(tag, "svg"))
+        .ok_or(HintError::NoViewBox)?;
+    let rewritten = set_attr(root, "stroke-width", spec.stroke_px * grid / spec.box_px)
+        .ok_or(HintError::NoStrokeWidth)?;
+    Ok(svg.replacen(root, &rewritten, 1))
+}
+
 /// 把一份 svg 文本按 `spec` 吸附,返回新的 svg 文本。
 pub fn hint(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let grid = viewbox_size(svg)?;

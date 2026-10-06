@@ -7,7 +7,6 @@ pub(super) const HEIGHT: f32 = 87.0;
 pub(super) const PADDING: f32 = 16.0;
 pub(super) const BLOCK: f32 = 3.0;
 pub(super) const PITCH: f32 = 4.0;
-const ASSEMBLY_MS: u64 = 2700;
 const REBUILD_MS: u64 = 2400;
 const HOLD_MS: u64 = 5000;
 
@@ -154,19 +153,16 @@ struct Event {
 
 struct Track {
     origin: Pixel,
-    born: u64,
     events: Vec<Event>,
 }
 
 pub(super) struct Frame {
-    /// 未出生的方块直接省略，渲染层无需了解轨迹状态。
     pub(super) cells: Vec<Pixel>,
     pub(super) next_change: Option<Duration>,
 }
 
 pub(super) struct Motion {
     cells: Vec<Cell>,
-    assembly: Vec<Track>,
     rebuilds: [Vec<Track>; 3],
 }
 
@@ -190,13 +186,8 @@ impl Motion {
                 }
             }
         }
-        let assembly = make_assembly(&cells);
         let rebuilds = std::array::from_fn(|round| make_rebuild(&cells, round as i16));
-        Self {
-            cells,
-            assembly,
-            rebuilds,
-        }
+        Self { cells, rebuilds }
     }
 
     pub(super) fn frame_at(&self, elapsed: Duration, still: bool) -> Frame {
@@ -208,28 +199,24 @@ impl Motion {
         }
         // 用整数时间直接定位，长期运行或系统睡眠后也不逐轮追赶。
         let total = elapsed.as_millis();
-        let (tracks, phase_ms, active_ms) = if total < (ASSEMBLY_MS + HOLD_MS) as u128 {
-            (&self.assembly, total as u64, ASSEMBLY_MS)
+        // 启动首帧即完整显示，先停留五秒，再轮播原有的三组局部重组。
+        let (tracks, phase_ms) = if total < HOLD_MS as u128 {
+            (&self.rebuilds[0], REBUILD_MS + total as u64)
         } else {
-            let since_intro = total - (ASSEMBLY_MS + HOLD_MS) as u128;
+            let since_hold = total - HOLD_MS as u128;
             let cycle = (REBUILD_MS + HOLD_MS) as u128;
             (
-                &self.rebuilds[(since_intro / cycle % 3) as usize],
-                (since_intro % cycle) as u64,
-                REBUILD_MS,
+                &self.rebuilds[(since_hold / cycle % 3) as usize],
+                (since_hold % cycle) as u64,
             )
         };
-        let mut next = active_ms + HOLD_MS;
-        let cells = if phase_ms >= active_ms {
+        let mut next = REBUILD_MS + HOLD_MS;
+        let cells = if phase_ms >= REBUILD_MS {
             self.cells.iter().map(|cell| cell.position).collect()
         } else {
             tracks
                 .iter()
-                .filter_map(|track| {
-                    if track.born > phase_ms {
-                        next = next.min(track.born);
-                        return None;
-                    }
+                .map(|track| {
                     let mut position = track.origin;
                     for event in &track.events {
                         if event.at > phase_ms {
@@ -238,7 +225,7 @@ impl Motion {
                         }
                         position = event.position;
                     }
-                    Some(position)
+                    position
                 })
                 .collect()
         };
@@ -252,72 +239,6 @@ impl Motion {
     }
 }
 
-fn make_assembly(cells: &[Cell]) -> Vec<Track> {
-    let mut positions: Vec<_> = cells.iter().map(|cell| cell.position).collect();
-    let mut occupied: HashSet<_> = positions.iter().copied().collect();
-    let mut distance = vec![0_i16; cells.len()];
-    let mut order: Vec<_> = (0..cells.len()).collect();
-    order.sort_by_key(|&id| {
-        let cell = &cells[id];
-        std::cmp::Reverse((cell.letter, cell.local_y, cell.local_x))
-    });
-    let mut ticks = Vec::new();
-    for tick in 0..28 {
-        let mut moves = Vec::new();
-        for &id in &order {
-            let cell = &cells[id];
-            let desired = 1 + (cell.local_y + 2 * cell.local_x) % 4;
-            let begin = (4 - cell.letter) as i16 * 3 + cell.local_y % 3 + cell.local_x % 2;
-            if tick < begin || distance[id] >= desired {
-                continue;
-            }
-            for delta in cell.preferences() {
-                let target = positions[id].offset(delta);
-                if !target.allowed()
-                    || occupied.contains(&target)
-                    || target.distance(cell.position) != distance[id] + 1
-                {
-                    continue;
-                }
-                moves.push((id, positions[id]));
-                occupied.remove(&positions[id]);
-                occupied.insert(target);
-                positions[id] = target;
-                distance[id] += 1;
-                break;
-            }
-        }
-        ticks.push(moves);
-    }
-    while ticks.last().is_some_and(Vec::is_empty) {
-        ticks.pop();
-    }
-    let mut tracks: Vec<_> = positions
-        .into_iter()
-        .map(|origin| Track {
-            origin,
-            born: 0,
-            events: Vec::new(),
-        })
-        .collect();
-    for (k, moves) in ticks.into_iter().rev().enumerate() {
-        let denominator = moves.len().saturating_sub(1).max(1) as f64;
-        for (j, (id, position)) in moves.into_iter().rev().enumerate() {
-            // 保留 JS 先除后乘再 floor 的顺序，少数时间点与整数比例相差 1ms。
-            let at = 120 + k as u64 * 130 + (j as f64 / denominator * 80.0).floor() as u64;
-            tracks[id].events.push(Event { at, position });
-        }
-    }
-    for (id, track) in tracks.iter_mut().enumerate() {
-        track.born = track
-            .events
-            .first()
-            .map_or(cells[id].letter as u64 * 340 + 100, |event| event.at)
-            .saturating_sub(100);
-    }
-    tracks
-}
-
 fn make_rebuild(cells: &[Cell], round: i16) -> Vec<Track> {
     let mut reserved: HashSet<_> = cells.iter().map(|cell| cell.position).collect();
     cells
@@ -325,7 +246,6 @@ fn make_rebuild(cells: &[Cell], round: i16) -> Vec<Track> {
         .map(|cell| {
             let mut track = Track {
                 origin: cell.position,
-                born: 0,
                 events: Vec::new(),
             };
             if (cell.local_x + cell.local_y) % 3 != round {

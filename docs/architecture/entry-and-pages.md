@@ -9,9 +9,9 @@
 
 - **规格与状态分开**:`RowIcon` 只描述「图标是什么」(编译期常量),`RowMotion` 是每帧在变的状态。两者曾塞在同一个 enum 变体里,后果是四行入口的每个构造点都要把状态元组拆开写进图标定义中间。
 - **`RowMotion` 的两个字段是私有的**,只能经 `start(icon)` / `finish(ticket)` 转移。原先是 `pub`,调用方得记住「置 `playing` 的同时必须递增 `epoch`」——只置前者的话 `layer_anim_id` 算出的 id 不变,oneshot 播完即停就永不重放,而类型拦不住那种写法。熄灯余量 `EXTINGUISH_MARGIN_MS` 也搬进本模块:它以前在 `sidebar_panel` 里实现(`hold_ms + 20`)、在这里注释,一个决定两个文件。
-- **`RowIcon` 两形态**:`Swap`(folder → folder-open 换枚,全程不带 transform)、`Layered`(静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形)。扩展行同样拆层:方块和圆静止,只让三角形上浮。
+- **`RowIcon` 两形态**:`Lid` 用于“归档”入口,Lucide Archive 原版拆成静止盒体与盒盖,盒盖在原位和上抬 1px 两个固定姿态间交叉淡化。资源入口在吸附后裁去箱体顶端与闭合盖底重合的一行,使全开时留出 1px 空隙,不增加抬升高度;闭合合成与原版一致。120ms 抬起、220ms 停顿、120ms 合回;直边不经过分数像素位移。`Layered` 是静止层 + 动层,**只让斜线那层动**——13px 下直边一动就落半像素发虚,斜线本就靠抗锯齿成形。扩展行同样拆层:方块和圆静止,只让三角形上浮。系统开启减少动态效果时,悬停不启动入口行动画。
 - **位移类动效共用 `half_wave` 半波正弦包络**,「终点回原位」这条不变量因此只需守一次;它单独成函数也是为了能测——`Transformation` 的字段与 `into_matrix` 都是私有的,拿到变换值之后反而验不了。
-- **换枚两层的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
+- **盒盖两姿态的动画 id 把层号折进整数位**(`layer_anim_id`),走 `(&'static str, usize)` 这一路的 `ElementId` 不分配;`format!` 拼名字与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
 
 ### 页面路由 `page.rs`
 

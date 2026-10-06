@@ -13,8 +13,7 @@ fn divider() -> impl IntoElement {
     div().w(px(DIVIDER_W)).h(px(14.)).bg(rgb(theme::BORDER))
 }
 
-/// 无分割线处的等宽透明「线槽」:让无线的相邻图标与有线的共用同一目视距
-/// (gap8 + 槽1 + gap8 = 17px),分割线只是给槽上色,距离不变。
+/// 透明线槽与两侧间距合为 17px,保持底栏相邻图标的既有节奏。
 fn slot() -> impl IntoElement {
     div().w(px(DIVIDER_W)).h(px(14.))
 }
@@ -50,8 +49,7 @@ fn panel_switch(
 
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左组三枚 + 右端一枚开关。
-/// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8),无分割线的图标对
-/// 经透明线槽对齐到与有线的相同距离。
+/// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8)。
 pub fn status_bar(
     panel: &Entity<SidebarPanel>,
     right_panel: &Entity<RightPanel>,
@@ -69,8 +67,7 @@ pub fn status_bar(
         .items_center()
         .justify_between()
         .px(px(ICON_INSET))
-        // 左组:侧栏开关 (空槽) Agent | 搜索——开关与 Agent 间的分割线暂不需要
-        // (2026-08-16 用户要求),先用等宽线槽保住 17px 目视距;要恢复把 slot 换回 divider。
+        // 左组:侧栏开关 (空槽) Agent | 搜索。
         .child(
             h_flex()
                 .items_center()
@@ -90,7 +87,7 @@ pub fn status_bar(
         // 右端只剩右侧面板开关。原先是「终端 调试 | Git 会话树 | 文件树 开关」一组六枚,
         // 2026-09-23 用户要求删除——它们都是没接动作的占位,右面板的快捷入口已覆盖终端;
         // 要恢复的话四枚图标(bug / git-branch / list-tree / folder-tree)还在 assets 的
-        // RESERVED 清单里,按左组的写法用 chrome_icon + divider/slot 排回来即可。
+        // RESERVED 清单里,按左组的写法用 chrome_icon + slot 排回来即可。
         .child(panel_switch(
             "status-right-panel-toggle",
             right_panel_open,

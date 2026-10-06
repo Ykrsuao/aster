@@ -10,6 +10,7 @@ mod folder_picker;
 // 图标装载时的像素吸附(Lucide 原版 → 13px 像素网格),见该文件头注释
 mod icon_hint;
 mod page;
+mod pane_header;
 mod project;
 mod resize_drag;
 mod reveal;

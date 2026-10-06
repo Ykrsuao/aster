@@ -7,6 +7,7 @@ use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
+use crate::pane_header;
 // `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
 use crate::reveal::RevealHost as _;
 use crate::right_panel::{RightPanel, DRAW_PRIORITY as RIGHT_PANEL_PRIORITY};
@@ -116,6 +117,7 @@ impl RivusApp {
 impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
+        let show_title_bar = self.right_panel.read(cx).is_target_open();
         // 右面板的让位宽度要读「此刻占着行的那部分」,与它这一帧渲染的尺寸同源,
         // 所以这里也把时钟取出来。
         let now = cx.background_executor().now();
@@ -275,9 +277,23 @@ impl Render for RivusApp {
                                                     .min_w_0()
                                                     .h_full()
                                                     .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .children(paper),
+                                                    .flex_col()
+                                                    .children(
+                                                        show_title_bar.then(pane_header::title_bar),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .debug_selector(|| {
+                                                                "primary-body".into()
+                                                            })
+                                                            .flex_1()
+                                                            .min_h_0()
+                                                            .min_w_0()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .children(paper),
+                                                    ),
                                             )
                                             .child(
                                                 // 右面板的**让位块**:面板本身是绝对定位的

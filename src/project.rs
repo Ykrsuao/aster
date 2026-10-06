@@ -14,8 +14,8 @@ use crate::folder_picker::{pick_folder, PickOutcome};
 type FolderPicker =
     Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
 
-/// 当前工作文件夹:点输入卡下的项目托盘直接弹系统目录选择框,选定后路径
-/// 回显在托盘上;托盘图标此时变 ×,点它清空回默认引导语。
+/// 当前工作文件夹:点输入卡上方的项目托盘直接弹系统目录选择框,选定后文件夹名称
+/// 显示在托盘上;托盘图标此时变 ×,点它清空回默认引导语。
 /// 没有「项目」这层概念,也没有弹窗——一次点击 = 一次文件夹选择。
 pub struct Project {
     folder: Option<PathBuf>,
@@ -39,12 +39,13 @@ impl Project {
         }
     }
 
-    /// 托盘显示文本:选定后为完整路径(托盘文本做了中段省略,长路径两头都保得住),
-    /// 未选定返回 None(托盘显示默认引导语)。
+    /// 托盘只显示末级文件夹名称;完整路径保留在状态中,供下次打开选择器使用。
+    /// 根目录没有末级名称时保留根标识;未选定返回 None(托盘显示默认引导语)。
     pub fn label(&self) -> Option<SharedString> {
-        self.folder
-            .as_ref()
-            .map(|p| SharedString::from(p.display().to_string()))
+        self.folder.as_ref().map(|path| {
+            let name = path.file_name().unwrap_or_else(|| path.as_os_str());
+            SharedString::from(name.to_string_lossy().into_owned())
+        })
     }
 
     /// 弹系统目录选择框(单选);选定即替换当前文件夹,取消/出错保持原状。

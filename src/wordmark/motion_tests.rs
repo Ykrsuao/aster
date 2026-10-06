@@ -1,48 +1,31 @@
 use std::{collections::HashSet, time::Duration};
 
-use super::{
-    Motion, Pixel, Track, ASSEMBLY_MS, BLOCK, HEIGHT, HOLD_MS, PADDING, PITCH, REBUILD_MS, WIDTH,
-};
+use super::{Motion, Pixel, Track, BLOCK, HEIGHT, HOLD_MS, PADDING, PITCH, REBUILD_MS, WIDTH};
 
 fn reference_hash(motion: &Motion, time: u64, sequence: usize) -> u32 {
-    let tracks = if sequence == 0 {
-        &motion.assembly
-    } else {
-        &motion.rebuilds[sequence - 1]
-    };
-    let active = if sequence == 0 {
-        ASSEMBLY_MS
-    } else {
-        REBUILD_MS
-    };
+    let tracks = &motion.rebuilds[sequence];
     let mut hash = 2_166_136_261_u32;
     for (cell, track) in motion.cells.iter().zip(tracks) {
-        let (position, visible) = if time >= active {
-            (cell.position, true)
+        let position = if time >= REBUILD_MS {
+            cell.position
         } else {
-            let position = track
+            track
                 .events
                 .iter()
                 .take_while(|event| event.at <= time)
                 .last()
-                .map_or(track.origin, |event| event.position);
-            (position, time >= track.born)
+                .map_or(track.origin, |event| event.position)
         };
-        for value in [
-            (position.x + 4) as u32,
-            (position.y + 4) as u32,
-            u32::from(visible),
-        ] {
+        for value in [(position.x + 4) as u32, (position.y + 4) as u32, 1] {
             hash = (hash ^ value).wrapping_mul(16_777_619);
         }
     }
     hash
 }
 
-fn boundaries(tracks: &[Track], active: u64) -> Vec<u64> {
-    let mut result = vec![0, active];
+fn boundaries(tracks: &[Track]) -> Vec<u64> {
+    let mut result = vec![0, REBUILD_MS];
     for track in tracks {
-        result.push(track.born);
         result.extend(track.events.iter().map(|event| event.at));
     }
     result.sort_unstable();
@@ -55,27 +38,10 @@ fn every_event_matches_the_approved_javascript_reference() {
     let motion = Motion::new();
     assert_eq!(motion.cells.len(), 254);
     // 独立执行已确认 HTML 得到的全轨迹校验值，包含每个事件时刻、每颗方块位置及可见性。
-    // 变异：交换同 tick 的逆序，或把 preferences 中线改为整数除法，都会改变这些值。
-    let expected = [
-        (807, 2_332_740_440),
-        (58, 2_594_566_820),
-        (62, 349_127_210),
-        (62, 1_915_835_119),
-    ];
+    // 变异：修改重建事件时刻，或把 preferences 中线改为整数除法，都会改变这些值。
+    let expected = [(58, 2_594_566_820), (62, 349_127_210), (62, 1_915_835_119)];
     for (sequence, &(count, expected_hash)) in expected.iter().enumerate() {
-        let tracks = if sequence == 0 {
-            &motion.assembly
-        } else {
-            &motion.rebuilds[sequence - 1]
-        };
-        let times = boundaries(
-            tracks,
-            if sequence == 0 {
-                ASSEMBLY_MS
-            } else {
-                REBUILD_MS
-            },
-        );
+        let times = boundaries(&motion.rebuilds[sequence]);
         assert_eq!(times.len(), count);
         let mut hash = 2_166_136_261_u32;
         for time in times {
@@ -89,23 +55,9 @@ fn every_event_matches_the_approved_javascript_reference() {
 #[test]
 fn pixels_stay_distinct_and_inside_the_animated_canvas_at_every_change() {
     let motion = Motion::new();
-    for sequence in 0..4 {
-        let tracks = if sequence == 0 {
-            &motion.assembly
-        } else {
-            &motion.rebuilds[sequence - 1]
-        };
-        let active = if sequence == 0 {
-            ASSEMBLY_MS
-        } else {
-            REBUILD_MS
-        };
-        let start = if sequence == 0 {
-            0
-        } else {
-            ASSEMBLY_MS + HOLD_MS + (sequence as u64 - 1) * (REBUILD_MS + HOLD_MS)
-        };
-        for time in boundaries(tracks, active) {
+    for (sequence, tracks) in motion.rebuilds.iter().enumerate() {
+        let start = HOLD_MS + sequence as u64 * (REBUILD_MS + HOLD_MS);
+        for time in boundaries(tracks) {
             for time in [time.saturating_sub(1), time] {
                 let frame = motion.frame_at(Duration::from_millis(start + time), false);
                 assert_eq!(
@@ -125,11 +77,16 @@ fn pixels_stay_distinct_and_inside_the_animated_canvas_at_every_change() {
 }
 
 #[test]
-fn construction_holds_then_rotates_the_three_rebuilds() {
+fn starts_complete_holds_then_rotates_the_three_rebuilds() {
+    assert_eq!((HOLD_MS, REBUILD_MS), (5000, 2400));
     let motion = Motion::new();
     let settled: Vec<Pixel> = motion.cells.iter().map(|cell| cell.position).collect();
-    assert!(motion.frame_at(Duration::ZERO, false).cells.is_empty());
-    for start in [ASSEMBLY_MS, ASSEMBLY_MS + HOLD_MS + REBUILD_MS] {
+    for start in [
+        0,
+        HOLD_MS + REBUILD_MS,
+        HOLD_MS + (REBUILD_MS + HOLD_MS) + REBUILD_MS,
+        HOLD_MS + 2 * (REBUILD_MS + HOLD_MS) + REBUILD_MS,
+    ] {
         for offset in [0, HOLD_MS - 1] {
             let frame = motion.frame_at(Duration::from_millis(start + offset), false);
             assert_eq!(frame.cells, settled);
@@ -140,7 +97,7 @@ fn construction_holds_then_rotates_the_three_rebuilds() {
         }
     }
     for round in 0..3_u64 {
-        let start = ASSEMBLY_MS + HOLD_MS + round * (REBUILD_MS + HOLD_MS);
+        let start = HOLD_MS + round * (REBUILD_MS + HOLD_MS);
         let a = motion.frame_at(Duration::from_millis(start + 500), false);
         let b = motion.frame_at(
             Duration::from_millis(start + 500 + 3 * (REBUILD_MS + HOLD_MS)),
@@ -158,7 +115,7 @@ fn construction_holds_then_rotates_the_three_rebuilds() {
 fn reduced_motion_is_complete_and_has_no_wakeup() {
     let motion = Motion::new();
     let settled: Vec<_> = motion.cells.iter().map(|cell| cell.position).collect();
-    for time in [0, 100, 1000, 2700, 7700, 8500, 30_000] {
+    for time in [0, 100, HOLD_MS - 1, HOLD_MS, HOLD_MS + 500, 30_000] {
         let frame = motion.frame_at(Duration::from_millis(time), true);
         assert_eq!(frame.cells, settled);
         assert_eq!(frame.next_change, None);
@@ -168,11 +125,13 @@ fn reduced_motion_is_complete_and_has_no_wakeup() {
 #[test]
 fn submillisecond_sampling_keeps_the_same_deadline() {
     let motion = Motion::new();
-    let start = Duration::from_millis(ASSEMBLY_MS + 100);
-    let next = motion.frame_at(start, false).next_change.unwrap();
-    let later = start + Duration::from_micros(750);
-    assert_eq!(
-        start + next,
-        later + motion.frame_at(later, false).next_change.unwrap()
-    );
+    for time in [100, HOLD_MS + 100, HOLD_MS + REBUILD_MS + 100] {
+        let start = Duration::from_millis(time);
+        let next = motion.frame_at(start, false).next_change.unwrap();
+        let later = start + Duration::from_micros(750);
+        assert_eq!(
+            start + next,
+            later + motion.frame_at(later, false).next_change.unwrap()
+        );
+    }
 }

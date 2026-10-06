@@ -336,7 +336,7 @@ fn retargeting_keeps_the_panel_on_screen_and_redraws(cx: &mut TestAppContext) {
     // 「顺序由本模块管」这句钉住——采样若挪到 `change` 之后,起点会等于终点、动画静默失效。
     assert_eq!(
         host.read_with(cx, |host, _| host.reveal_controller().animation_from),
-        31.,
+        Some(31.),
         "重定的起点必须是翻转之前采到的宽度"
     );
     assert!(renders.get() > settled);

@@ -5,7 +5,7 @@ use gpui::{AssetSource, SharedString};
 use rust_embed::RustEmbed;
 
 use crate::chrome::ICON_STROKE_PX;
-use crate::icon_hint::{hint, HintSpec};
+use crate::icon_hint::{hint, with_stroke_width, HintSpec};
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -20,6 +20,7 @@ pub(crate) struct Embedded;
 /// 放在这一层是因为 gpui 只在这里问「这个路径的字节是什么」,按 (路径, 尺寸) 缓存
 /// 栅格结果,每枚只吸附一次;代价是吸附尺寸只能按路径查表,同一枚图标画两种尺寸
 /// 就只有一种是准的——登记表上一枚一个尺寸,渲染侧从同一张表取,两边对不上没有机会。
+/// 发送箭头例外:偶数像素盒的中轴落在像素缝,只统一描边,保留几何对称。
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -49,11 +50,35 @@ fn hinted(path: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     let svg = std::str::from_utf8(bytes).with_context(|| format!("{path} 不是 UTF-8"))?;
     let spec = HintSpec {
         box_px: icons::box_px(path),
-        stroke_px: ICON_STROKE_PX,
+        // 以搜索为视觉基准:小圆减轻墨迹,加号取 1.2px 并保留静置透明度。
+        stroke_px: match path {
+            icons::ELLIPSIS => 0.9,
+            icons::PLUS => 1.2,
+            _ => ICON_STROKE_PX,
+        },
     };
-    hint(svg, spec)
-        .map(String::into_bytes)
-        .map_err(|e| anyhow::anyhow!("{path} 吸附失败:{e}"))
+    // 14px 发送箭头的中轴在像素缝上:单列吸附会把杆右移半像素,头部却仍居中。
+    // 只统一 1px 描边,保留原版几何;圆钮与图标尺寸都不变。
+    let result = if path == icons::ARROW_UP {
+        with_stroke_width(svg, spec)
+    } else {
+        hint(svg, spec)
+    };
+    let mut result = result.map_err(|e| anyhow::anyhow!("{path} 吸附失败:{e}"))?;
+    if path == icons::ARCHIVE_BOX {
+        // 原版箱体从 y=8 起笔,吸附后顶部一行与闭合盖底重合。只保留该行以下的
+        // 箱体,盖子仍轻抬 1px 就能分开;闭合时由盖底补齐,原始轮廓不变。
+        // 裁切在吸附后追加,不改 Lucide 坐标,也不让裁切边界再吸到半像素。
+        let top = ((8. * spec.box_px / 24.).floor() + 1.) * 24. / spec.box_px;
+        let root = result.find("<svg ").context("归档箱体缺少 svg 根元素")?;
+        let body = root + result[root..].find('>').context("归档箱体根元素未闭合")? + 1;
+        let clip = format!(
+            r#"<defs><clipPath id="archive-body-clip"><rect x="0" y="{top}" width="24" height="24"/></clipPath></defs><g clip-path="url(#archive-body-clip)">"#,
+        );
+        result.insert_str(body, &clip);
+        result = result.replace("</svg>", "</g></svg>");
+    }
+    Ok(result.into_bytes())
 }
 
 /// 顶栏 Logo 位图:图层1 左上角唯一一枚(见 `title_bar::logo_img`)。
@@ -142,7 +167,7 @@ pub mod icons {
         WINDOW_RESTORE = "window-restore" @ 11.;
         WINDOW_CLOSE = "window-close" @ 11.;
 
-        // ── 右面板:全屏按钮按状态换枚(maximize 进 / minimize 还原) ──
+        // ── 右面板:完整视图恢复原来的四角展开/收回图标 ──
         MAXIMIZE = "maximize";
         MINIMIZE = "minimize";
 
@@ -163,9 +188,16 @@ pub mod icons {
         LIST_TODO = "list-todo";
         CODE_XML = "code-xml";
 
-        // ── 会话面板入口行的分层/换枚动效(规格见 row_icon.rs) ──
+        // 17px 盒内的加号墨迹为 11px,与工作区 12px 中文的实际字形高度一致。
+        PLUS = "plus" @ 17.;
+        // 同组的三点与加号共用盒高,保持垂直中心一致。
+        ELLIPSIS = "ellipsis" @ 17.;
+
+        // ── 会话面板入口行的分层动效(规格见 row_icon.rs) ──
         SQUARE_PEN_BOX = "square-pen-box";
         SQUARE_PEN_NIB = "square-pen-nib";
+        ARCHIVE_BOX = "archive-box";
+        ARCHIVE_LID = "archive-lid";
         CLOCK_DIAL = "clock-dial";
         CLOCK_HANDS = "clock-hands";
         SHAPES = "shapes";
@@ -174,7 +206,7 @@ pub mod icons {
         // ── 多处共用 ──
         // 下拉箭头:输入卡的模型选择器,比 chrome 图标小一号
         CHEVRON_DOWN = "chevron-down" @ 12.;
-        // folder 两枚:项目托盘悬停换脸 + 面板「项目」行的换枚动效
+        // folder 两枚:输入卡项目托盘悬停换脸
         FOLDER = "folder";
         FOLDER_OPEN = "folder-open";
         // 清除:项目托盘已选文件夹时图标变 ×
@@ -230,10 +262,12 @@ mod tests {
     /// **要用其中一枚:把它从这里搬进 `declare_icons!`,渲染侧引名字。** 反过来,
     /// 某枚图标以后不再渲染了,`dead_code` 会先响一声,那时再搬回来。
     ///
+    /// archive 保留原版作拆层依据;归档入口分别渲染 archive-box 与 archive-lid。
     /// globe 是右面板「浏览器」行 2026-09-23 前用的那枚,13px 下太密被自绘的
     /// square-browser 换下(理由记在那个 svg 的头注释里),留着备查。
     /// bug / git-branch / list-tree / folder-tree 是同日删掉的底栏右组(调试 / Git /
     /// 会话树 / 文件树,都是没接动作的占位),见 `status_bar.rs` 右端那条注释。
+    /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查,当前恢复 maximize / minimize。
     const RESERVED: &[&str] = &[
         "icons/archive.svg",
         "icons/user-round.svg",
@@ -242,6 +276,14 @@ mod tests {
         "icons/git-branch.svg",
         "icons/list-tree.svg",
         "icons/folder-tree.svg",
+        "icons/maximize-2.svg",
+        "icons/minimize-2.svg",
+        "icons/square.svg",
+        "icons/copy.svg",
+        "icons/fullscreen.svg",
+        "icons/picture-in-picture-2.svg",
+        "icons/corners-expand.svg",
+        "icons/corners-collapse.svg",
     ];
 
     /// `assets/` 里应当有的全部文件 = 代码引用的 + 备而未渲的。
@@ -293,20 +335,50 @@ mod tests {
         assert_eq!(sorted, deduped, "资源登记表有重复项");
     }
 
-    /// 每枚打包进来的图标都必须是 Lucide 原版规格、能被吸附,且吸附后每一段轴向直线
-    /// 都以像素中心为轴。
+    /// 拆层只能改变元素归属,不能改 Lucide 的轮廓、坐标与根样式;原版留作独立依据。
+    #[test]
+    fn archive_layers_reassemble_the_original_lucide_geometry() {
+        let parts = |path| {
+            let file = Embedded::get(path).expect("archive 资源必须存在");
+            let svg = std::str::from_utf8(&file.data).expect("svg 不是 UTF-8");
+            let root = svg.find("<svg ").expect("缺少 svg 根元素");
+            let body = root + svg[root..].find('>').expect("根元素未闭合") + 1;
+            let end = svg.rfind("</svg>").expect("缺少 svg 结束标签");
+            let shapes: Vec<String> = svg[body..end]
+                .split_inclusive('>')
+                .map(str::trim)
+                .filter(|shape| !shape.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (svg[root..body].to_owned(), shapes)
+        };
+        let (root, mut original) = parts("icons/archive.svg");
+        let mut assembled = Vec::new();
+        for path in [icons::ARCHIVE_BOX, icons::ARCHIVE_LID] {
+            let (layer_root, shapes) = parts(path);
+            assert_eq!(layer_root, root, "{path} 改变了根样式");
+            assembled.extend(shapes);
+        }
+        original.sort_unstable();
+        assembled.sort_unstable();
+        assert_eq!(assembled, original, "拆层改变了 Lucide archive 的几何");
+    }
+
+    /// 每枚打包进来的图标都必须是 Lucide 原版规格、能加载,且吸附后每一段轴向直线
+    /// 都以像素中心为轴。发送箭头保留居中的几何,由下方栅格对称测试守住。
     ///
     /// 三件事一起守(2026-09-22,推导见 `icon_hint.rs` 头注释):
     /// - **源文件是原版**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
     ///   1.5 / 1.4 / 1.67 之间调描边、加 viewBox 内缩,全是 13px 盒里直接栅格化时代的
-    ///   补偿,吸附之后统统没有意义;线宽只由 `chrome::ICON_STROKE_PX` 决定。
+    ///   补偿,吸附之后统统没有意义;默认线宽由 `chrome::ICON_STROKE_PX` 决定,
+    ///   工作区三点与加号在资源入口分别校正线宽。
     /// - **吸附得了**:不认识的元素会让 `hint` 报错,运行时装载也报错,别等到屏上
     ///   看见一枚灰的才知道。
-    /// - **吸附得对**:直线不在像素中心就是两列灰,这条是整个方案的验收线,按登记表
-    ///   上的盒子尺寸算(窗控钮 11、发送箭头 14、其余 13)。
+    /// - **吸附得对**:按登记表核对直线的像素中心;发送箭头为保持对称采用抗锯齿中轴,
+    ///   单独核对中轴居中,并由栅格镜像测试核对墨量。
     #[test]
     fn every_icon_hints_cleanly() {
-        use crate::icon_hint::{axis_aligned_segments, hint, HintSpec};
+        use crate::icon_hint::axis_aligned_segments;
 
         for path in Embedded::iter().filter(|p| icons::is_icon(p)) {
             let file = Embedded::get(&path).expect("iter 给出的路径必然能 get");
@@ -321,14 +393,14 @@ mod tests {
             );
 
             let box_px = icons::box_px(&path);
-            let spec = HintSpec {
-                box_px,
-                stroke_px: crate::chrome::ICON_STROKE_PX,
-            };
-            let hinted = hint(svg, spec).unwrap_or_else(|e| panic!("{path} 吸附失败:{e}"));
+            let hinted = String::from_utf8(super::hinted(&path, &file.data).unwrap()).unwrap();
             let k = box_px / 24.;
             for d in path_data(&hinted) {
                 for (coordinate, length) in axis_aligned_segments(&d) {
+                    if path == icons::ARROW_UP {
+                        assert!((coordinate * k - box_px / 2.).abs() < 1e-3);
+                        continue;
+                    }
                     let p = coordinate * k - 0.5;
                     assert!(
                         (p - p.round()).abs() < 1e-3,
@@ -338,6 +410,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 从实际资源入口取图,复现 GPUI 的 2 倍栅格化与降采样,守住圆钮内箭头的左右对称。
+    /// 只量布局盒抓不到这个问题:14px 盒中原先只有箭杆被吸到右半边。
+    #[test]
+    fn the_send_arrow_has_equal_ink_on_both_sides() {
+        use gpui::AssetSource as _;
+        use resvg::{tiny_skia, usvg};
+
+        let data = super::Assets.load(icons::ARROW_UP).unwrap().unwrap();
+        let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
+        let size = icons::box_px(icons::ARROW_UP) as u32;
+        let hi = size * 2;
+        let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
+        let scale = hi as f32 / tree.size().width();
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut raster.as_mut(),
+        );
+        let coverage = |x: u32, y: u32| {
+            let mut sum = 0.;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    sum += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
+                }
+            }
+            sum / (4. * 255.)
+        };
+        let mut total_ink = 0.;
+        let mut weighted_x = 0.;
+        for y in 0..size {
+            for x in 0..size {
+                let ink = coverage(x, y);
+                let mirrored = coverage(size - 1 - x, y);
+                assert!(
+                    (ink - mirrored).abs() < 0.02,
+                    "箭头左右墨量不对称:({x},{y}) 为 {ink},镜像侧为 {mirrored}"
+                );
+                total_ink += ink;
+                weighted_x += ink * (x as f32 + 0.5);
+            }
+        }
+        assert!(total_ink > 1., "箭头不能通过空白图满足对称");
+        assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
     }
 
     /// 取出 svg 里每个 `<path>` 的 `d`。只认本仓库图标的写法(`d="…"` 前有空白)。

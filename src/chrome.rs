@@ -25,8 +25,8 @@ pub const BAR_SIZE: f32 = 31.;
 /// 窗控钮与面板全屏钮共用列宽,让上下两枚图标的中心落在同一条竖线上。
 pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
 
-/// 左侧会话面板的初始展开宽度;右侧尺寸策略在 right_panel/layout.rs。
-pub const DEFAULT_PANEL_WIDTH: f32 = 280.;
+/// 左侧会话面板启动即按最小宽度展开,与拖拽下限同源;右侧尺寸策略独立。
+pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
 
 #[derive(Clone, Copy)]
 pub enum SurfaceLevel {
@@ -190,7 +190,7 @@ impl IconEmphasis {
 /// 凡走 [`IconEmphasis`] 的着色点共用一个,不随表面变(见 [`icon_shell`])。
 ///
 /// **是枚举而不是直接传 `u32`**:静置色只有两个合法值,裸 u32 让调用方能传进
-/// `theme::BORDER` 之类,编译照过、测试照绿,只有肉眼能发现——同 CLAUDE.md 里
+/// `theme::BORDER_STRONG` 之类,编译照过、测试照绿,只有肉眼能发现——同 CLAUDE.md 里
 /// `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型参数调换编译照过)。
 ///
 /// 也是**「卡上用哪一档」这个决定的唯一编码处**:输入卡底那一行有三个着色点

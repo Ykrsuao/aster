@@ -11,6 +11,7 @@ use crate::assets::icons;
 use crate::chrome::{panel_toggle, BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
 use crate::edge_gesture::{Edge, EdgeSet};
+use crate::pane_header;
 use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
@@ -112,7 +113,7 @@ impl RightPanel {
 
     /// 本面板的控件要护住哪些边,不让边缘手势在鼠标去点它时把栏唤出来。
     ///
-    /// **策略与数据同住**(2026-09-20 从 `app.rs` 搬来):当前只有全屏按钮,它贴着顶缘,
+    /// **策略与数据同住**(2026-09-20 从 `app.rs` 搬来):当前只有全屏按钮,它靠近顶缘,
     /// 所以只护顶边——不护的话鼠标去点它就会把顶栏唤出来、按钮当场移位。以前「只护 Top、
     /// 只看右面板」那句写在根视图的 mouse-move 里,而按钮范围在这里:本面板再护一个控件要动
     /// 两个文件。**只管本面板**:`app.rs` 仍把右面板写死为唯一供边者,别的面板要护边得在那里
@@ -265,7 +266,7 @@ fn panel_surface(fullscreen: bool) -> Div {
         })
         .h_full()
         .max_w_full()
-        .bg(rgb(theme::CONTENT_BG))
+        .bg(rgb(theme::RIGHT_PANEL_BG))
         .occlude()
 }
 
@@ -290,9 +291,9 @@ impl Render for RightPanel {
                                 cx.stop_propagation();
                             }
                         })
-                        .child(panel_controls(&entity, fullscreen))
+                        .child(pane_header::tab_bar(panel_controls(&entity, fullscreen)))
                         .child(
-                            // 控制条以下的剩余空间里**十字居中**:纵向 `justify_center`,
+                            // 标签栏以下的剩余空间里**十字居中**:纵向 `justify_center`,
                             // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按**全屏进度**
                             // 在两档之间插值(见 `entry_column_width`)——按模式一步切换的话,
                             // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
@@ -367,7 +368,7 @@ fn panel_controls(entity: &Entity<RightPanel>, fullscreen: bool) -> impl IntoEle
         )
 }
 
-/// 全屏按钮的图枚:普通态给「进全屏」,全屏态给「还原面板」。
+/// 完整视图按钮恢复原来的四角展开/收回图标,提示保留完整视图的命名。
 ///
 /// **两枚必须是不同的两枚**——相同的话按钮看着没变化,读不出「再点一下就还原」
 /// (2026-09-18 用户报的正是这个:全屏后图标没换)。有测试守这条。
@@ -379,13 +380,12 @@ fn fullscreen_button_icon(fullscreen: bool) -> &'static str {
     }
 }
 
-/// 全屏按钮的提示,跟着**这一下点下去会发生什么**翻转(同底栏两个面板开关的规矩):
-/// 普通态点下去进全屏,全屏态点下去退出全屏。
+/// 提示按用户命名为「进入完整视图」与「退出完整视图」,状态仍沿用内部 fullscreen 模式。
 fn fullscreen_button_tooltip(fullscreen: bool) -> &'static str {
     if fullscreen {
-        "退出全屏"
+        "退出完整视图"
     } else {
-        "全屏"
+        "进入完整视图"
     }
 }
 

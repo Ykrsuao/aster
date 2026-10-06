@@ -36,7 +36,7 @@ use crate::theme;
 /// 准则强行取奇数——那条讲的是 31px 栏里的居中盒子,卡这种「容器与边距都偶数」的居中不适用。
 pub(crate) const CARD_MAX_W: f32 = 680.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
-/// 窗口尺寸下限就是按「面板默认开 280 时卡仍有 ~400 宽」定的(见 [`MIN_WINDOW_W`])。
+/// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
 const WORDMARK_CARD_GAP: f32 = 68.;
 // 上下边距等量补偿，只抬高字标，保持输入卡和整体居中占位不变。
@@ -61,8 +61,11 @@ const _: () = assert!(
     MIN_WINDOW_W - DEFAULT_PANEL_WIDTH - CARD_MARGIN * 2. >= CARD_COMFORT_W,
     "窗口下限装不下「默认面板 + 两侧边距 + 舒适宽度的卡」,缩到最小时卡会被挤扁"
 );
-/// 裁切盒只给上方与两侧阴影留空间,负边距抵消留白,不改变卡片占位。
+/// 裁切盒只给下方与两侧阴影留空间,负边距抵消留白,不改变卡片占位。
 const CARD_SHADOW_ROOM: f32 = 16.;
+/// 卡面与项目托盘共用横向内衬。
+const CARD_HORIZONTAL_PAD: f32 = 14.;
+const CARD_BORDER_W: f32 = 1.;
 
 /// 卡内容区的竖向节奏(自上而下,px)。总高 = 上下 1px 描边 + 这几段 + 托盘。
 ///
@@ -91,10 +94,10 @@ pub(crate) const CARD_LINE_H: f32 = 23.;
 /// 小步并不矛盾:大步是因为当时用户只说「矮一点点」没有任何量、小步读不出来;
 /// 这次他给了确切的 135。
 pub(crate) const CARD_TEXT_SLACK: f32 = 29.;
-/// 卡底到托盘之间的留白。
+/// 底部图标行到卡底之间的留白。
 pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 
-/// 用户点名的**总高**(px,含描边与卡底托盘)。
+/// 用户点名的**总高**(px,含描边与项目托盘)。
 ///
 /// 2026-09-19 用户直接报了这个数(「135」),所以它不是从哪段推出来的、也不能被
 /// 哪一段的单独调整悄悄改掉——这条是需求本身。上一档是 132(来自「矮一点点」),
@@ -155,7 +158,7 @@ pub struct AiInput {
     state: Entity<TextareaState>,
     /// 当前工作文件夹(纯状态 Entity,不渲染;规则见 `project.rs`)。
     ///
-    /// 由本卡持有而不是根视图:当前唯一的读者与写者都是卡底那条项目托盘。
+    /// 由本卡持有而不是根视图:当前唯一的读者与写者都是卡顶那条项目托盘。
     /// 后端接上来若要读工作文件夹,那时再往上提——让编译器逼着做一次明确的搬迁,
     /// 好过现在先放在根视图上当一个没人读的字段。
     project: Entity<Project>,
@@ -213,24 +216,25 @@ impl Render for AiInput {
             // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
             //
             // **已知行为,本次刻意不动**:「卡外」对图层1 那些栏图标同样成立——点一下
-            // 底栏搜索钮,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
+            // 底栏 Agent 图标,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
             // 是行为变更而不是搬家,不在本次范围内。
             .on_mouse_down_out(|_, window, cx| window.blur(cx))
-            // 裁切盒的底边与卡底重合,不让阴影落到托盘;上方与两侧留足绘制空间。
+            .child(project_tray(&self.project, project_label))
+            // 托盘放在卡片上方;裁切盒的顶边与卡顶重合,不让阴影落到托盘。
+            // 下方与两侧留足绘制空间,负边距抵消留白,总占位不变。
             // 整体仍在独立层(1),提示保持在最上层(2),不会被这层裁切。
             .child(
                 deferred(
                     div()
-                        .mt(px(-CARD_SHADOW_ROOM))
+                        .mb(px(-CARD_SHADOW_ROOM))
                         .mx(px(-CARD_SHADOW_ROOM))
-                        .pt(px(CARD_SHADOW_ROOM))
+                        .pb(px(CARD_SHADOW_ROOM))
                         .px(px(CARD_SHADOW_ROOM))
                         .overflow_hidden()
                         .child(input_card(&self.state, has_text)),
                 )
                 .with_priority(1),
-            )
-            .child(project_tray(&self.project, project_label));
+            );
 
         let content = v_flex()
             .flex_1()
@@ -250,8 +254,8 @@ impl Render for AiInput {
 
 /// 模型选择(文字 + 下拉箭头):整体 hover 加深 + 手型;下拉菜单是后续工作。
 ///
-/// 静置色与同排的附件图标同源:都走 `IconSurface::Card`——卡底这一行三个着色点
-/// (附件图标、本控件、卡底托盘)要同一档静置灰,各写一份 `theme::TEXT_MUTED`
+/// 静置色与同排的附件图标同源:都走 `IconSurface::Card`——输入卡三个着色点
+/// (附件图标、本控件、项目托盘)要同一档静置灰,各写一份 `theme::TEXT_MUTED`
 /// 就是同一个决定三处编码。加深终点仍与 chrome 一族同为 `ICON_STRONG`。
 fn model_selector() -> impl IntoElement {
     h_flex()
@@ -266,24 +270,8 @@ fn model_selector() -> impl IntoElement {
             div().text_size(px(12.)).child("Selecta Model"),
         )
         .child(
-            // 箭头与文字**视觉**居中,不是盒子居中——`items_center` 对齐两个盒子的中心,
-            // 而文字行盒底部要给降部(g/y/p)留空间,「Selecta Model」没有降部字母、墨迹底
-            // 就是基线,行盒中心因此高于文字实际的视觉重心。
-            //
-            // **对齐目标是 x-height 中心,不是 cap 中心**:11 个字母里只有 S/M 两个大写,
-            // 视觉重心由小写那条带主导。真机实测(2026-08-30):基线 y=477.5、x-height 顶
-            // y=471 → x-height 中心 474.25,墨量加权重心 474.19(两者吻合,可互验),而
-            // cap 中心只有 473.0。先按 cap 中心补过 1px,屏上仍偏高、用户报「没变化」;
-            // 补到 2px 才落在重心上(箭头中心 471.75 → 473.75,距 x-height 中心剩 0.5px)。
-            //
-            // **取整像素而不是 1.5**:半像素会让 1px 描边的箭头整枚发虚(见 CLAUDE.md
-            // 视觉准则)。也**不能靠调 `line_height` 解决**——行盒中心永远落在
-            // (ascent+descent)/2,与 x-height 中心无论怎么设行高都不重合。
-            //
-            // 同类补偿在 `title_bar.rs` 的窗控钮上已有先例(11px 图标盒 mt 1px 压到栏真
-            // 中心)。CLAUDE.md 视觉准则里「拉丁字母行盒本就居中,不加补偿」说的是**文字
-            // 相对图标盒**那个方向,与这里(图标相对文字重心)不是同一件事。
-            div().relative().top(px(2.)).child(
+            // 当前工具行已按中心对齐;旧的下移 2px 补偿会使下拉符号低于文字视觉中心。
+            div().child(
                 Icon::empty()
                     .path(icons::CHEVRON_DOWN)
                     .size(px(icons::box_px(icons::CHEVRON_DOWN))),
@@ -338,7 +326,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
             theme::BORDER_STRONG
         }))
         .child(
-            // 尺寸在 assets::icons 登记表上(比 chrome 图标大一号),装载时按它吸附
+            // 尺寸在 assets::icons 登记表上;资源入口保留箭头几何,避免箭杆被吸偏半像素。
             Icon::empty()
                 .path(icons::ARROW_UP)
                 .size(px(icons::box_px(icons::ARROW_UP)))
@@ -353,8 +341,8 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
         })
 }
 
-/// 卡底托盘条:视觉上从输入卡底下探出的第二层纸——左右比卡各收 8px、
-/// 顶边平(被卡压住)、只留底部圆角,浅灰底 + 发丝边与卡分层,托盘本身不加阴影。
+/// 卡顶项目托盘:保留浅灰底和顶部圆角,让容器本身清楚可见。
+/// 底边贴住输入卡,不加描边或阴影,也不承接卡片投影。
 /// 条本身不可点;可点区只有里面的「图标+文字」组(悬停加深 + 手型,点击直接
 /// 弹系统文件夹选择框)。图标与文字着色路径不同,悬停联动用 group + 子元素带 id。
 fn project_tray(
@@ -362,24 +350,21 @@ fn project_tray(
     project_label: Option<SharedString>,
 ) -> impl IntoElement {
     let project = project.clone();
-    // 已选文件夹 → 显示完整路径,悬停图标变 × 可清掉;
+    // 已选文件夹 → 只显示文件夹名称,悬停图标变 × 可清掉;
     // 未选 → 默认引导语,悬停图标开盖;点击(除 ×)都弹文件夹选择框
     let has_project = project_label.is_some();
-    let label = project_label.unwrap_or_else(|| "在项目或文件夹中工作".into());
+    let label = project_label.unwrap_or_else(|| "选择工作文件夹".into());
     h_flex()
-        // 不定死宽:随卡收窄;mx(8) 让托盘两侧各比卡收 8px(第二层纸的探出感)
+        // 左右各收 8px,宽度随输入卡伸缩。
         .mx(px(8.))
         // 与底栏同规格的横条(13px 图标的横条,且 (31-13)/2=9 落整像素);
         // 原 40 偏松,2026-08-16 随输入卡一起收紧。
         .h(px(BAR_SIZE))
         .flex_none()
         .items_center()
-        .px(px(14.))
+        .px(px(CARD_HORIZONTAL_PAD))
         .bg(rgb(theme::PANEL_SIDE_BG))
-        .border_1()
-        .border_t_0()
-        .border_color(rgba(theme::CARD_BORDER))
-        .rounded_b(px(10.))
+        .rounded_t(px(10.))
         .child(
             h_flex()
                 .id("project-tray-hit")
@@ -412,9 +397,8 @@ fn project_tray(
                         .items_center()
                         .relative()
                         .top(px(1.))
-                        // 静置色走 `IconSurface::Card`,与卡底那一行同档。托盘底是
-                        // `PANEL_SIDE_BG`——就是会话面板那个底色,所以「卡上静置图标 =
-                        // 面板未选中行图标」这条对它比对附件图标更直接成立。
+                        // 静置色走 `IconSurface::Card`,与卡底那一行同档;
+                        // 托盘底色沿用 `PANEL_SIDE_BG`。
                         // 2026-08-30 之前它留在 `theme::ICON` 中性灰,而隔 8px 的托盘文字
                         // 已是 `TEXT_MUTED` 蓝灰,同一条托盘里两个色族。
                         .text_color(rgb(IconSurface::Card.idle()))
@@ -458,8 +442,8 @@ fn project_tray(
                 .child(
                     div()
                         .id("project-tray-text")
-                        // 长路径不换行、超宽在中段打点(…):保住盘符与末级
-                        // 文件夹名两头,不画出托盘右缘;短文本不受影响
+                        // 长文件夹名不换行、超宽在中段打点(…),保留名称两头,
+                        // 不画出托盘右缘;短文本不受影响。
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -483,10 +467,10 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
         .w_full()
         .rounded(px(12.))
         .bg(rgb(theme::INPUT_BG))
-        .border_1()
+        .border(px(CARD_BORDER_W))
         // 聚焦只显示光标,不加深卡片边框。
         .border_color(rgba(theme::CARD_BORDER))
-        .px(px(14.))
+        .px(px(CARD_HORIZONTAL_PAD))
         .pb(px(CARD_BOTTOM_PAD))
         // 文本输入区:appearance(false) 走生输入框(vendor 补丁保证引擎内边距为零,
         // 见 CLAUDE.md 依赖铁律),留白全由卡片统一控制;行高补回 23px(引擎默认
@@ -519,11 +503,11 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
                     }
                 }),
         )
-        // 底部一行:左附件 · 弹性留白 · 右(模型选择 + 发送)
+        // 底部一行按中心对齐,让不同高度的附件、模型选择器与发送钮水平齐平。
         .child(
             h_flex()
                 .w_full()
-                .items_end()
+                .items_center()
                 .gap(px(16.))
                 // 附件图标走 card_icon(卡上静置色浅一档,见 chrome::IconSurface)。
                 //

@@ -25,7 +25,7 @@ futures = "0.3"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.6", features = ["test-support"] }
-# 只给 examples/svgsim.rs 用:复现 gpui 的 SVG 栅格化管线量图标覆盖率(见 CLAUDE.md 视觉准则)。
+# 给 examples/svgsim.rs 与图标对称回归测试用:复现 gpui 的 SVG 栅格化管线量覆盖率。
 # gpui 自己就依赖这一版 resvg(它 re-export 了 usvg 与 tiny-skia),不引入新的下载。
 resvg = "0.46"
 

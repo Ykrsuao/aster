@@ -1,4 +1,4 @@
-//! 入口行图标的动效子系统:两种形态(换枚 / 分层位移)+ 一次性播放的状态。
+//! 入口行图标的动效子系统:两种形态(盒盖淡化 / 分层位移)+ 一次性播放的状态。
 //!
 //! 从 `sidebar_panel.rs` 抽出来的两条理由:
 //! - 它与「会话面板」这个概念零耦合——输入图标规格与播放状态,输出一个元素。
@@ -16,12 +16,13 @@ use gpui_component::Icon;
 use crate::assets::icons;
 use crate::chrome::ICON_SIZE;
 
-/// 换枚式动效(folder 开盖)的总时长(毫秒):淡入 + 保持全开 + 淡出。
-/// **取 Spin 同值,由它派生**,三行的节奏落在同一档——以前两处各写 700、靠注释说相等。
-const SWAP_MS: u64 = Motion::Spin.ms();
-/// 换枚式动效两端淡入/淡出的时长(毫秒)。硬切没有中间帧,13px 下像闪屏;
-/// 90ms 足够读出过渡又不拖节奏,剩下的时长全部留给「开盖」本身。
-const SWAP_FADE_MS: u64 = 90;
+/// 盒盖两端各用 120ms 交叉淡化,中间保持 220ms:轻抬的幅度虽小,仍留出看清的时间。
+const LID_FADE_MS: u64 = 120;
+const LID_HOLD_MS: u64 = 220;
+/// 动画与熄灯定时器从分段节奏派生总长,避免保持期被全程 easing 拉长或压短。
+const LID_MS: u64 = LID_FADE_MS * 2 + LID_HOLD_MS;
+/// 保留 1px 轻抬幅度,整像素位移保住直边清晰。
+const LID_LIFT_PX: f32 = 1.;
 /// 「落笔」动效的位移峰值(像素):13px 图标上约 9%,看得见又不越出图标盒。
 const DIP_PX: f32 = 1.2;
 /// 扩展三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
@@ -40,7 +41,6 @@ pub enum Motion {
 
 impl Motion {
     /// 一次动效的时长(毫秒):渲染动画与熄灯定时器共用同一个值。
-    /// `const fn`:[`SWAP_MS`] 在编译期从 `Spin` 这一档派生。
     const fn ms(self) -> u64 {
         match self {
             Self::Spin => 700,
@@ -138,17 +138,15 @@ impl RowMotion {
 /// 入口行图标的两种形态,一律只在 hover 时发生(见 `panel_entry_row`)。
 #[derive(Clone, Copy)]
 pub enum RowIcon {
-    /// 悬停时换另一枚(folder → folder-open 的开盖),保持 [`SWAP_MS`] 后自动换回。
+    /// 盒体常显,盒盖轻抬后合回:同一 lid 在原位与上方 1px 处交叉淡化。
     ///
-    /// 闭合的 folder 拆不出动层——唯一的非轴对齐段是折角那一小截斜线,动它会把轮廓
-    /// 撕开,所以这一行做不成 [`Self::Layered`] 的位移动效,改走换枚。两枚同为 Lucide
-    /// 24 网格、描边 1.4(2026-08-16 自 1.5 下调:folder 等效线宽实测同排最粗,大实底
-    /// 轮廓 + 长直边落整像素行,1.5 视觉超重;依据记在 folder.svg 头注释);换枚靠透明度
-    /// 交叉淡化出中间帧,全程不带 transform,直边不会在动效中途被劈进两列。
-    /// 节奏与 Layered 一致:同样是 hover 点火、定时器熄灯、回落原样。
-    Swap {
-        idle: &'static str,
-        hover: &'static str,
+    /// Lucide archive 可沿现有元素拆开,不用改原坐标。盖子全是轴向直边,不能像
+    /// [`Self::Layered`] 那样连续平移——13px 下会落半像素发虚。两个姿态都固定在
+    /// 整像素位置,只动画透明度;盒体与把手全程不动,合回后与静态图一致。
+    /// 资源入口裁去箱体上端与闭合盖底重合的一行,留出开盖空隙而不增加抬升。
+    Lid {
+        still: &'static str,
+        lid: &'static str,
     },
     /// 两层叠放:still 层静止,moving 层悬停时做一次 motion 动效。
     ///
@@ -163,11 +161,11 @@ pub enum RowIcon {
 }
 
 impl RowIcon {
-    /// 本形态一次动效的时长(毫秒)。位移动效取动画时长,换枚取开盖的保持时长,
+    /// 本形态一次动效的时长(毫秒)。盒盖包含抬起、保持与合回三段,
     /// 两者共用同一条熄灯路径,所以时长也从同一个出口拿。
     pub fn hold_ms(self) -> u64 {
         match self {
-            Self::Swap { .. } => SWAP_MS,
+            Self::Lid { .. } => LID_MS,
             Self::Layered { motion, .. } => motion.ms(),
         }
     }
@@ -189,24 +187,24 @@ pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElemen
     let still_icon = |path: &'static str| Icon::empty().path(path).size(px(icons::box_px(path)));
 
     match icon {
-        RowIcon::Swap { idle, hover } => {
-            // 两枚叠放、对向同步交叉淡化(静止层 1→0 的同时悬停层 0→1):
-            // 只淡一枚、另一枚常显会把两副轮廓叠在一起,看起来加粗加黑;
-            // 保持期静止层完全不可见,悬停层独占。全程不动像素、直边不落
-            // 半像素——换枚硬切在 13px 上像闪屏,交叉淡化是这行唯一能出
-            // 中间帧又不糊像素的走法(具体淡法见 swap_fade_layer)。
-            let root = icon_box().child(layer().child(if state.playing {
-                swap_fade_layer(key, idle, state.epoch, true).into_any_element()
-            } else {
-                still_icon(idle).into_any_element()
-            }));
-            // 悬停层只在播放时入树;熄灯时静止层回到常显、画面无跳变
-            // (与 Layered「动画以原位收尾」同式)。
+        RowIcon::Lid { still, lid } => {
+            let root = icon_box().child(layer().child(still_icon(still)));
             if state.playing {
-                root.child(layer().child(swap_fade_layer(key, hover, state.epoch, false)))
+                // 同一盖子两处固定位置,原位层 1-op、抬起层 op。位移不随 delta 变化,
+                // 所有直边始终落在吸附后的像素中心上。
+                root.child(layer().child(lid_fade_layer(key, lid, state.epoch, false)))
+                    .child(layer().child(
+                        div().relative().top(px(-LID_LIFT_PX)).child(lid_fade_layer(
+                            key,
+                            lid,
+                            state.epoch,
+                            true,
+                        )),
+                    ))
                     .into_any_element()
             } else {
-                root.into_any_element()
+                root.child(layer().child(still_icon(lid)))
+                    .into_any_element()
             }
         }
         RowIcon::Layered {
@@ -237,46 +235,43 @@ pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElemen
     }
 }
 
-/// 换枚两层的动画 id。两层必须互不相同、又各自随 epoch 重放,于是把层号折进
+/// 盒盖两层的动画 id。两层必须互不相同、又各自随 epoch 重放,于是把层号折进
 /// 整数位而不是拼字符串:`(&'static str, usize)` 这一路的 `ElementId` 走
 /// `NamedInteger` + `SharedString::new_static`,**不分配**;而 `format!` 拼名字
 /// 与 `(ElementId, &str)` 的 `NamedChild` 都要在动画的每一帧上堆分配一次。
-fn layer_anim_id(key: &'static str, epoch: usize, fade_out: bool) -> (&'static str, usize) {
-    (key, epoch * 2 + usize::from(fade_out))
+fn layer_anim_id(key: &'static str, epoch: usize, raised: bool) -> (&'static str, usize) {
+    (key, epoch * 2 + usize::from(raised))
 }
 
-/// 换枚淡化的进度→不透明度映射:淡入(0→1)、保持全开、淡出(1→0)。
-/// 总时长 = SWAP_MS,与熄灯定时器同拍(定时器晚 20ms,见 play_row_motion);
-/// 静止层取 1-op、悬停层取 op,两枚对向同步,互不叠影。
-fn swap_fade_opacity(delta: f32, fade: f32) -> f32 {
+/// 线性时间进度→抬起层不透明度。缓动分别落在两个 120ms 过渡内,
+/// 中间 220ms 确实保持全开;若先对全程 easing,三个时段就不再是声明的时长。
+fn lid_opacity(delta: f32) -> f32 {
+    let fade = LID_FADE_MS as f32 / LID_MS as f32;
     if delta < fade {
-        delta / fade
+        ease_in_out(delta / fade)
     } else if delta > 1. - fade {
-        (1. - delta) / fade
+        ease_in_out((1. - delta) / fade)
     } else {
         1.
     }
 }
 
-/// 换枚淡化的一层:path 图标按 `fade_out` 方向随 SWAP_MS 动画走,
-/// 与另一层对向同步(fade_out 层取 1-op、fade_in 层取 op),互不叠影。
-/// 动画以「本层回到原位」收尾,熄灯换分支时画面无跳变。
-fn swap_fade_layer(
+/// 盒盖的两个姿态共用时间映射,终点回到原位常显、抬起层全隐,熄灯时无跳变。
+fn lid_fade_layer(
     key: &'static str,
     path: &'static str,
     epoch: usize,
-    fade_out: bool,
+    raised: bool,
 ) -> impl IntoElement {
-    let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
     Icon::empty()
         .path(path)
         .size(px(icons::box_px(path)))
         .with_animation(
-            layer_anim_id(key, epoch, fade_out),
-            Animation::new(Duration::from_millis(SWAP_MS)).with_easing(ease_in_out),
+            layer_anim_id(key, epoch, raised),
+            Animation::new(Duration::from_millis(LID_MS)).with_easing(linear),
             move |icon, delta| {
-                let op = swap_fade_opacity(delta, fade);
-                icon.opacity(if fade_out { 1. - op } else { op })
+                let op = lid_opacity(delta);
+                icon.opacity(if raised { op } else { 1. - op })
             },
         )
 }
@@ -284,28 +279,114 @@ fn swap_fade_layer(
 #[cfg(test)]
 mod tests {
     use super::{
-        half_wave, layer_anim_id, swap_fade_opacity, Motion, RowIcon, RowMotion, DIP_PX,
-        EXTINGUISH_MARGIN_MS, LIFT_PX, SWAP_FADE_MS, SWAP_MS,
+        half_wave, layer_anim_id, lid_opacity, Motion, RowIcon, RowMotion, DIP_PX,
+        EXTINGUISH_MARGIN_MS, LID_FADE_MS, LID_HOLD_MS, LID_LIFT_PX, LID_MS, LIFT_PX,
     };
+
+    /// 从实际资源入口取吸附后的图层,按 GPUI 的 2 倍栅格化量全开状态。
+    /// 只检查位移是整数抓不到描边仍相接的问题;盖底和箱顶之间应完整空出一行。
+    #[test]
+    fn the_open_archive_lid_has_a_clean_pixel_gap_above_the_box() {
+        use crate::assets::{icons, Assets};
+        use gpui::AssetSource as _;
+        use resvg::{tiny_skia, usvg};
+
+        let size = icons::box_px(icons::ARCHIVE_BOX) as u32;
+        assert_eq!(icons::box_px(icons::ARCHIVE_LID), size as f32);
+        // 留出运动余量,避免越出图标盒的盖子被测试画布裁掉后误判为空白。
+        let padding = LID_LIFT_PX.ceil() as u32 + 1;
+        let height = size + padding * 2;
+        let rasterize = |path, offset: f32| {
+            let data = Assets.load(path).unwrap().unwrap();
+            let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
+            let scale = size as f32 * 2. / tree.size().width();
+            let mut raster = tiny_skia::Pixmap::new(size * 2, height * 2).unwrap();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_row(
+                    scale,
+                    0.,
+                    0.,
+                    scale,
+                    0.,
+                    (padding as f32 + offset) * 2.,
+                ),
+                &mut raster.as_mut(),
+            );
+            (0..height)
+                .map(|y| {
+                    (0..size)
+                        .map(|x| {
+                            let mut sum = 0.;
+                            for dy in 0..2 {
+                                for dx in 0..2 {
+                                    sum += f32::from(
+                                        raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha(),
+                                    );
+                                }
+                            }
+                            sum / (4. * 255.)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let body = rasterize(icons::ARCHIVE_BOX, 0.);
+        let closed = rasterize(icons::ARCHIVE_LID, 0.);
+        let raised = rasterize(icons::ARCHIVE_LID, -LID_LIFT_PX);
+        let original = rasterize("icons/archive.svg", 0.);
+        // 裁去的只能是盖底已覆盖的箱体描边,闭合后的每一像素都应保留原版外观。
+        for y in 0..height as usize {
+            for x in 0..size as usize {
+                let composed = closed[y][x] + body[y][x] * (1. - closed[y][x]);
+                assert!(
+                    (composed - original[y][x]).abs() < 0.02,
+                    "闭合轮廓在 ({x},{y}) 改变:原版 {},拆层后 {composed}",
+                    original[y][x],
+                );
+            }
+        }
+        let hold = (LID_FADE_MS + LID_HOLD_MS / 2) as f32 / LID_MS as f32;
+        let opacity = lid_opacity(hold);
+        let body_top = body
+            .iter()
+            .position(|row| row.iter().any(|&ink| ink > 0.02))
+            .expect("箱体不能为空白");
+        let lid_bottom = (0..height as usize)
+            .rfind(|&y| {
+                (0..size as usize).any(|x| {
+                    let raised_ink = raised[y][x] * opacity;
+                    let closed_ink = closed[y][x] * (1. - opacity);
+                    raised_ink + closed_ink * (1. - raised_ink) > 0.02
+                })
+            })
+            .expect("全开的盖子不能为空白");
+        let gap = body_top as i32 - lid_bottom as i32 - 1;
+        assert!(
+            gap >= 1,
+            "全开盖底在第 {} 行,箱顶在第 {} 行,仅有 {gap}px 留白;抬升为 {LID_LIFT_PX}px",
+            lid_bottom as i32 - padding as i32,
+            body_top as i32 - padding as i32,
+        );
+    }
 
     /// 淡化映射的数学性质:端点归零、保持期全开、任意时刻两层之和恒为 1
     /// (互补是「互不叠影」的前提——各取一半时重合描边只到 75% 有效浓度,
     /// 不会出现双线加粗)。
     #[test]
-    fn swap_fade_opacity_is_complementary_and_holds() {
-        let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
+    fn lid_opacity_is_complementary_and_holds() {
+        let fade = LID_FADE_MS as f32 / LID_MS as f32;
         // 端点与保持期
-        assert_eq!(swap_fade_opacity(0., fade), 0.);
-        assert_eq!(swap_fade_opacity(1., fade), 0.);
-        assert_eq!(swap_fade_opacity(0.5, fade), 1.);
-        // 淡入中段线性:delta = fade/2 时恰好半透明
-        assert!((swap_fade_opacity(fade / 2., fade) - 0.5).abs() < 1e-6);
-        // 淡出中段线性:delta = 1 - fade/2 时恰好半透明
-        assert!((swap_fade_opacity(1. - fade / 2., fade) - 0.5).abs() < 1e-6);
+        assert_eq!(lid_opacity(0.), 0.);
+        assert_eq!(lid_opacity(1.), 0.);
+        assert_eq!(lid_opacity(0.5), 1.);
+        // 两端的缓动在各自 120ms 中点恰好半透明。
+        assert!((lid_opacity(fade / 2.) - 0.5).abs() < 1e-6);
+        assert!((lid_opacity(1. - fade / 2.) - 0.5).abs() < 1e-6);
         // 全程互补且不越界
         for i in 0..=1000 {
             let d = i as f32 / 1000.;
-            let op = swap_fade_opacity(d, fade);
+            let op = lid_opacity(d);
             assert!((0.0..=1.0).contains(&op), "opacity out of range at {d}");
             assert!((op + (1. - op) - 1.).abs() < 1e-6);
         }
@@ -314,20 +395,44 @@ mod tests {
     /// 淡出与淡入关于中点镜像对称:op(d) == op(1 - d),合回路径与掀开路径同形,
     /// 动画回到端点时恰好回到原样(熄灯换分支无跳变的前提)。
     #[test]
-    fn swap_fade_out_mirrors_fade_in() {
-        let fade = SWAP_FADE_MS as f32 / SWAP_MS as f32;
+    fn lid_close_mirrors_open() {
         for i in 0..=1000 {
             let d = i as f32 / 1000.;
-            let l = swap_fade_opacity(d, fade);
-            let r = swap_fade_opacity(1. - d, fade);
+            let l = lid_opacity(d);
+            let r = lid_opacity(1. - d);
             assert!((l - r).abs() < 1e-4, "asymmetry at {d}: {l} vs {r}");
         }
     }
 
-    /// 换枚两层的动画 id 必须互不相同(否则两层共用一份进度,交叉淡化塌成单层),
+    /// 开合只各占 120ms,保持必须完整覆盖中间 220ms;缓动只影响过渡内部。
+    #[test]
+    fn lid_timing_keeps_the_hold_between_two_eased_transitions() {
+        let opacity_at = |ms: u64| lid_opacity(ms as f32 / LID_MS as f32);
+        for ms in LID_FADE_MS..=LID_FADE_MS + LID_HOLD_MS {
+            assert!((opacity_at(ms) - 1.).abs() < 1e-6, "{ms}ms 未保持全开");
+        }
+        assert!(opacity_at(LID_FADE_MS - 1) < 1.);
+        assert!(opacity_at(LID_FADE_MS + LID_HOLD_MS + 1) < 1.);
+        // 区分缓动与线性硬推:开头慢于线性,末段快于线性,回落与之镜像。
+        assert!(opacity_at(LID_FADE_MS / 4) < 0.25);
+        assert!(opacity_at(LID_FADE_MS * 3 / 4) > 0.75);
+    }
+
+    /// 整像素抬起保住直边,保留用户指定的轻抬幅度,盖顶不越出图标盒。
+    #[test]
+    fn the_lid_lift_preserves_pixel_alignment_and_stays_inside_the_box() {
+        const {
+            assert!(LID_LIFT_PX > 0.);
+            assert!(1.5 - LID_LIFT_PX - crate::chrome::ICON_STROKE_PX / 2. >= 0.);
+        }
+        assert_eq!(LID_LIFT_PX.fract(), 0.);
+        assert_eq!(LID_LIFT_PX, 1.);
+    }
+
+    /// 盒盖两层的动画 id 必须互不相同(否则两层共用一份进度,交叉淡化塌成单层),
     /// 且每层都随 epoch 变化(否则 oneshot 播完即停、永不重放)。
     #[test]
-    fn swap_layers_get_distinct_ids_that_advance_with_the_epoch() {
+    fn lid_layers_get_distinct_ids_that_advance_with_the_epoch() {
         for epoch in 0..8 {
             let (out, into) = (
                 layer_anim_id("row", epoch, true),
@@ -352,12 +457,12 @@ mod tests {
     #[test]
     fn hold_matches_the_animation_length() {
         assert_eq!(
-            RowIcon::Swap {
-                idle: "a",
-                hover: "b"
+            RowIcon::Lid {
+                still: "a",
+                lid: "b"
             }
             .hold_ms(),
-            SWAP_MS
+            LID_MS
         );
         for motion in [Motion::Spin, Motion::Dip, Motion::Lift] {
             let icon = RowIcon::Layered {

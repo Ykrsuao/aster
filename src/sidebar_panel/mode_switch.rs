@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn switching_updates_mode_selection_and_animation_together() {
         let mut mode_switch = ModeSwitch::new();
-        assert!(mode_switch.select_entry(Some(PanelEntry::Project)));
+        assert!(mode_switch.select_entry(Some(PanelEntry::Schedule)));
         assert!(mode_switch.set_mode(Mode::Code));
 
         let view = mode_switch.view();
@@ -153,17 +153,19 @@ mod tests {
 
     #[test]
     fn selection_falls_back_when_the_row_leaves_the_new_mode() {
-        for entry in [PanelEntry::Project, PanelEntry::Schedule] {
-            let mut mode_switch = ModeSwitch::new();
-            mode_switch.select_entry(Some(entry));
-            mode_switch.set_mode(Mode::Code);
-            assert_eq!(mode_switch.view().selected, Some(PanelEntry::NewTask));
-        }
+        let mut mode_switch = ModeSwitch::new();
+        mode_switch.select_entry(Some(PanelEntry::Schedule));
+        mode_switch.set_mode(Mode::Code);
+        assert_eq!(mode_switch.view().selected, Some(PanelEntry::NewTask));
     }
 
     #[test]
     fn selection_survives_when_the_row_exists_in_both_modes() {
-        for entry in [PanelEntry::NewTask, PanelEntry::Extensions] {
+        for entry in [
+            PanelEntry::NewTask,
+            PanelEntry::Archive,
+            PanelEntry::Extensions,
+        ] {
             let mut mode_switch = ModeSwitch::new();
             mode_switch.select_entry(Some(entry));
             for mode in [Mode::Code, Mode::Work] {
@@ -175,13 +177,11 @@ mod tests {
 
     #[test]
     fn falling_back_is_not_undone_by_switching_back() {
-        for entry in [PanelEntry::Project, PanelEntry::Schedule] {
-            let mut mode_switch = ModeSwitch::new();
-            mode_switch.select_entry(Some(entry));
-            mode_switch.set_mode(Mode::Code);
-            mode_switch.set_mode(Mode::Work);
-            assert_eq!(mode_switch.view().selected, Some(PanelEntry::NewTask));
-        }
+        let mut mode_switch = ModeSwitch::new();
+        mode_switch.select_entry(Some(PanelEntry::Schedule));
+        mode_switch.set_mode(Mode::Code);
+        mode_switch.set_mode(Mode::Work);
+        assert_eq!(mode_switch.view().selected, Some(PanelEntry::NewTask));
     }
 
     #[test]

@@ -9,14 +9,16 @@ pub const APP_BG: u32 = 0xECECEC;
 pub const CHROME_BG: u32 = APP_BG;
 /// 最上层主内容白纸必须为纯白,不再使用偏暖的近白色。
 pub const CONTENT_BG: u32 = 0xFFFFFF;
-/// 连续中间纸的浅灰底色;两侧展开区域露出这张纸。
+/// 右面板比主区深一小档,用中性浅灰区分内部区域,不增加纸面层级。
+pub const RIGHT_PANEL_BG: u32 = 0xFAFAFA;
+/// 连续中间纸的浅灰底色;左侧展开区域露出这张纸。
 pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
-/// 分隔线/栏边线:2026-07-15 灰阶收敛并入冷灰族 gray-300(原中性 #DDDDDD)。
-/// 与 BORDER_STRONG 同值不同角色:这条是结构分隔线,后者是控件描边,允许日后分开调。
-pub const BORDER: u32 = 0xD0D5DD;
+/// 控件描边使用冷灰族 gray-300。
 pub const BORDER_STRONG: u32 = 0xD0D5DD;
-/// 主内容内部的面板分隔线,比外围结构边线轻一档,不使用浮层阴影。
-pub const PANEL_DIVIDER: u32 = 0xE4E7EC;
+/// 底栏结构分隔线与控件描边同色,分开命名以保留各自语义。
+pub const BORDER: u32 = 0xD0D5DD;
+/// 主内容内部的 1px 分隔线用浅中性灰,减轻视觉粗重感,不使用浮层阴影。
+pub const PANEL_DIVIDER: u32 = 0xEEEEEE;
 /// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
 /// 实线灰边是"工具感"来源,浮起感交给阴影,边只留一根极淡的定形线。
 pub const CARD_BORDER: u32 = 0x10182812;
@@ -57,7 +59,7 @@ pub const WORDMARK_INK: u32 = 0x2E3945;
 pub const ICON_CURRENT: u32 = 0x101828;
 /// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。共用**同一个令牌**:
 /// 会话面板未选中行的图标与文字、输入卡卡底那一行(附件图标 +
-/// 模型选择器)与卡底托盘的静置色。
+/// 模型选择器)与项目托盘的静置色。
 ///
 /// 卡上与栏上的静置图标继续分档;纯白背景上的附件图标取较浅一档,避免常亮感。
 /// 要「卡上 = 面板未选中行」这条关系由编译期保证,
@@ -96,18 +98,16 @@ pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
 
 // ── 右面板快捷入口 ─────────────────────────────────────────────────────
 /// 入口行的主文字(gray-900)。与 ICON_CURRENT 同值不同角色:那边是左柱
-/// 「当前所在页」的图标档,这边是白纸上的行主文字,允许日后分开调
-/// (同 BORDER / BORDER_STRONG 的先例)。图标与快捷键胶囊取次级的 TEXT_MUTED,
+/// 「当前所在页」的图标档,这边是右面板上的行主文字,允许日后分开调
+/// 图标与快捷键胶囊取次级的 TEXT_MUTED,
 /// 「主文字必须比次级灰深」由本文件末尾的测试守。
 pub const PANEL_ACTION_TEXT: u32 = 0x101828;
 /// 入口行的悬停底(2026-09-23 用户要求「给图标文字快捷键做一个悬停效果」)。
-/// 右面板是纯白纸(CONTENT_BG),不能直接借会话面板的 ROW_BG_HOVER——那档是按灰纸
-/// PANEL_SIDE_BG 减 6 定的,搬到白纸上就是 Δ15,比左边那套重一倍多。起初按同一条规矩
-/// 从白纸减 6(G=249),同日用户两次嫌它「不够明显」,先减 8、再减 10(G=245):大片白纸上
-/// 同样的 Δ 读起来比灰纸上淡,右边重于左边是有意的,但仍轻于直接借 ROW_BG_HOVER。
-/// 上下界由 `action_row_hover_sits_between_left_hover_and_borrowed_hover` 守。
+/// 起初在纯白底上减 6,用户两次嫌不够明显后加深到 Δ10。
+/// 2026-10-05 右面板底改为 FAFAFA,悬停底同步加深到 F0F0F0,保留 Δ10 的辨识度。
+/// 与左侧悬停色现为同值不同角色,右侧仍按 RIGHT_PANEL_BG 独立校验亮度差。
 /// 悬停时图标与胶囊的灰从 TEXT_MUTED 加深到 ICON_STRONG,主文字已是最深档、不再动。
-pub const ACTION_ROW_BG_HOVER: u32 = 0xF5F5F5;
+pub const ACTION_ROW_BG_HOVER: u32 = 0xF0F0F0;
 
 // 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
 // 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn internal_panel_divider_is_lighter_than_outer_borders() {
-        assert!(luminance(PANEL_DIVIDER) > luminance(BORDER));
+        assert!(luminance(PANEL_DIVIDER) > luminance(BORDER_STRONG));
         assert!(luminance(PANEL_DIVIDER) < luminance(CONTENT_BG));
     }
 
@@ -298,23 +298,16 @@ mod tests {
         }
     }
 
-    /// 右面板入口行的悬停底相对白纸的 Δ 要**大于**会话面板悬停底相对灰纸的 Δ(用户嫌
-    /// 与左边等 Δ 时白纸上不够明显),又要**明显小于**直接借 ROW_BG_HOVER 在白纸上的 Δ15
-    /// (那会比左边重一倍多)。
-    /// 变异验证:改回 0xF9F9F9(与左边等 Δ)下界红;换成 ROW_BG_HOVER 上界红。
+    /// 右面板底色变化时保留用户选定的悬停 Δ10,继续强于左侧的 Δ6。
     #[test]
-    fn action_row_hover_sits_between_left_hover_and_borrowed_hover() {
-        let right = g(CONTENT_BG) - g(ACTION_ROW_BG_HOVER);
+    fn action_row_hover_tracks_right_panel_bg() {
+        let right = g(RIGHT_PANEL_BG) - g(ACTION_ROW_BG_HOVER);
         let left = g(PANEL_SIDE_BG) - g(ROW_BG_HOVER);
-        let borrowed = g(CONTENT_BG) - g(ROW_BG_HOVER);
         assert!(
             right > left,
-            "右面板悬停底相对白纸的 Δ({right})应大于会话面板那档的 Δ({left})"
+            "右面板悬停底相对面板底的 Δ({right})应大于会话面板那档的 Δ({left})"
         );
-        assert!(
-            right < borrowed,
-            "右面板悬停底相对白纸的 Δ({right})应小于直接借 ROW_BG_HOVER 的 Δ({borrowed})"
-        );
+        assert_eq!(right, 10, "右面板底色变化时,悬停底应同步保留 Δ10");
     }
 
     #[test]
@@ -327,8 +320,8 @@ mod tests {
             ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
             ("选中入口", ICON_STRONG, ROW_BG_SELECTED),
             ("按下入口", ICON_STRONG, ROW_BG_ACTIVE),
-            ("右面板入口主文字", PANEL_ACTION_TEXT, CONTENT_BG),
-            ("右面板入口图标", TEXT_MUTED, CONTENT_BG),
+            ("右面板入口主文字", PANEL_ACTION_TEXT, RIGHT_PANEL_BG),
+            ("右面板入口图标", TEXT_MUTED, RIGHT_PANEL_BG),
             (
                 "右面板悬停入口主文字",
                 PANEL_ACTION_TEXT,

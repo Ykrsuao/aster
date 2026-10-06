@@ -472,10 +472,20 @@ fn right_panel_resize_handle_covers_the_divider(cx: &mut TestAppContext) {
 fn right_panel_toggle_preserves_main_content_bounds(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
     let open = bounds(&mut cx, "content");
+    assert_eq!(
+        bounds(&mut cx, "primary-body").top(),
+        bounds(&mut cx, "content-title-bar").bottom()
+    );
     toggle_right_panel(&app, &mut cx);
     assert_eq!(bounds(&mut cx, "content"), open);
+    assert!(cx.debug_bounds("content-title-bar").is_none());
+    assert_eq!(bounds(&mut cx, "primary-body").top(), open.top());
     toggle_right_panel(&app, &mut cx);
     assert_eq!(bounds(&mut cx, "content"), open);
+    assert_eq!(
+        bounds(&mut cx, "primary-body").top(),
+        bounds(&mut cx, "content-title-bar").bottom()
+    );
 }
 
 /// **拖到最宽之后再进全屏,面板不许先缩回去**(2026-09-18 用户报的:进全屏时面板看着
@@ -678,7 +688,7 @@ fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
 /// 加起来,改完也没人告诉你总高变了多少。横向的上限早有常量 + 测试,竖向一直裸着。
 ///
 /// 加法逐项:顶留白 + 文本行 + **文本下方余量**(唯一的弹性段)+ 图标行 + 卡底留白,
-/// 再各加一条上下 1px 描边,最后接上卡底托盘(`BAR_SIZE`,与底栏同规格)。
+/// 再各加一条上下 1px 描边,加上卡顶托盘(`BAR_SIZE`,与底栏同规格)。
 /// 每一段都从 `ai_input` 的常量取,"2" 是上下两条描边。
 ///
 /// 这里**不再**重复断言「加法 == `CARD_TOTAL_H`」:那条已由 `ai_input.rs` 的
@@ -1013,20 +1023,26 @@ fn approaching_the_panel_button_does_not_expand_the_top_bar(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn the_panel_only_has_a_large_fullscreen_button_at_its_top_edge(cx: &mut TestAppContext) {
+fn the_panel_fullscreen_button_is_centered_in_its_tab_bar(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     let panel = bounds(&mut cx, "right-panel");
+    let tab_bar = bounds(&mut cx, "right-panel-tab-bar");
     let button = bounds(&mut cx, "right-panel-fullscreen");
     // 按钮的命中盒与顶栏窗控钮同源:列宽 `WINDOW_CONTROL_WIDTH`、高 `BAR_SIZE`
     // (见 `chrome::panel_toggle`)。引常量而不抄 34×31,改列宽时这里跟着变。
     assert_eq!(button.size, size(px(WINDOW_CONTROL_WIDTH), px(BAR_SIZE)));
-    assert_eq!(button.origin.y, panel.origin.y);
+    // 标签栏最底下的 1px 是分隔线,按钮居中于其上的内容行。
+    assert_eq!(button.center().y, tab_bar.center().y - px(0.5));
     assert_eq!(
         button.origin.x + button.size.width,
         panel.origin.x + panel.size.width
     );
     assert!(cx.debug_bounds("right-panel-close").is_none());
     click_control(&mut cx, "right-panel-fullscreen");
+    assert_eq!(
+        bounds(&mut cx, "right-panel-fullscreen").center().y,
+        bounds(&mut cx, "right-panel-tab-bar").center().y - px(0.5)
+    );
     assert!(cx.debug_bounds("right-panel-close").is_none());
 }
 
@@ -1255,4 +1271,181 @@ fn the_panel_button_holds_only_the_top_edge(cx: &mut TestAppContext) {
             "按钮之外一条都不该护"
         );
     });
+}
+
+/// 启动时按最小宽度直接展开，不应重播一次从零展开的动画。
+#[gpui::test]
+fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let mut app = None;
+    let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| RivusApp::new(window, cx));
+        app = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let app = app.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let expected = px(crate::resize_drag::MIN_W);
+    assert_eq!(
+        bounds(&mut cx, "sidepanel").size.width,
+        expected,
+        "正常动画模式下，启动首帧就应按最小宽度完全展开"
+    );
+    wait(&mut cx, 200);
+    assert_eq!(
+        bounds(&mut cx, "sidepanel").size.width,
+        expected,
+        "启动后左面板不应自行改变宽度"
+    );
+
+    // 首帧直接到位不能靠关闭全局动画实现，用户随后开合仍须经过中间宽度。
+    app.update(&mut cx, |app, cx| {
+        app.sidebar_panel.update(cx, |panel, cx| panel.toggle(cx));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, 200);
+    let closing = bounds(&mut cx, "sidepanel").size.width;
+    assert!(closing > px(0.) && closing < expected, "手动关闭仍应有动画");
+    wait(&mut cx, 250);
+    assert!(cx.debug_bounds("sidepanel").is_none());
+
+    app.update(&mut cx, |app, cx| {
+        app.sidebar_panel.update(cx, |panel, cx| panel.toggle(cx));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, 200);
+    let opening = bounds(&mut cx, "sidepanel").size.width;
+    assert!(opening > px(0.) && opening < expected, "手动展开仍应有动画");
+    wait(&mut cx, 250);
+    assert_eq!(bounds(&mut cx, "sidepanel").size.width, expected);
+}
+
+/// 文字、箭头和中间空隙必须是同一块命中区域，不能只给箭头接点击。
+#[gpui::test]
+fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut TestAppContext) {
+    let (_, mut cx) = app_with_right_panel(cx);
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        click_control(&mut cx, mode);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (label, chevron, empty, other_empty) in [
+            (
+                "workspace-section-label",
+                "workspace-section-chevron",
+                "workspace-section-empty",
+                "recent-section-empty",
+            ),
+            (
+                "recent-section-label",
+                "recent-section-chevron",
+                "recent-section-empty",
+                "workspace-section-empty",
+            ),
+        ] {
+            for part in ["文字", "箭头", "间隙"] {
+                let label_bounds = bounds(&mut cx, label);
+                let chevron_bounds = bounds(&mut cx, chevron);
+                assert_eq!(label_bounds.center().y, chevron_bounds.center().y);
+                assert!(chevron_bounds.left() > label_bounds.right());
+                let click = match part {
+                    "文字" => label_bounds.center(),
+                    "箭头" => chevron_bounds.center(),
+                    _ => point(
+                        (label_bounds.right() + chevron_bounds.left()) / 2.,
+                        label_bounds.center().y,
+                    ),
+                };
+                let recent_top = bounds(&mut cx, "recent-section-toggle").top();
+                // 测试字体的“最近”字宽较窄，文字中心可能落在左柱手势区。
+                // 从主区瞬移进入，不给无关的边缘展开手势累计横向位移。
+                let approach = point(bounds(&mut cx, "content").center().x, click.y);
+                cx.simulate_mouse_move(approach, None, Modifiers::none());
+                cx.simulate_mouse_move(click, None, Modifiers::none());
+                assert_eq!(
+                    bounds(&mut cx, label),
+                    label_bounds,
+                    "{mode}/{label}/{part}: 点击前标题不应因边栏手势移动"
+                );
+                cx.simulate_click(click, Modifiers::none());
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert!(
+                    cx.debug_bounds(empty).is_none(),
+                    "{mode}/{label}/{part}: 点击 {click:?} 后分组应收起"
+                );
+                assert!(cx.debug_bounds(other_empty).is_some(), "另一个分组保持展开");
+                let recent_after = bounds(&mut cx, "recent-section-toggle").top();
+                assert_eq!(
+                    recent_top - recent_after,
+                    px(if empty == "workspace-section-empty" {
+                        30.
+                    } else {
+                        0.
+                    }),
+                    "收起工作区应移除 18px 空态及 12px 间距，不能留下空白占位"
+                );
+
+                cx.simulate_click(click, Modifiers::none());
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert!(
+                    cx.debug_bounds(empty).is_some(),
+                    "{mode}/{label}/{part}: 再次点击应恢复空态"
+                );
+                assert_eq!(bounds(&mut cx, "recent-section-toggle").top(), recent_top);
+            }
+        }
+    }
+}
+
+/// 操作按钮不属于折叠命中区；隐藏内容不能因切模式或重开面板而复位。
+#[gpui::test]
+fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_it(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = app_with_right_panel(cx);
+    click_control(&mut cx, "workspace-section-toggle");
+    click_control(&mut cx, "panel-mode-code");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("workspace-section-empty").is_none());
+    assert!(cx.debug_bounds("recent-section-empty").is_some());
+
+    click_control(&mut cx, "recent-section-toggle");
+    click_control(&mut cx, "panel-mode-work");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("workspace-section-empty").is_none());
+    assert!(cx.debug_bounds("recent-section-empty").is_none());
+
+    click_control(&mut cx, "workspace-section-toggle");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let actions = bounds(&mut cx, "workspace-section-actions");
+    let toggle = bounds(&mut cx, "workspace-section-toggle");
+    assert!(actions.left() > toggle.right(), "折叠区域不得铺满整行");
+    let half_icon = px(crate::assets::icons::box_px(crate::assets::icons::PLUS)) / 2.;
+    for x in [actions.left() + half_icon, actions.right() - half_icon] {
+        let click = point(x, actions.center().y);
+        // 操作图标先通过标题行 hover 显示，再发送实际点击。
+        cx.simulate_mouse_move(click, None, Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(click, Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("workspace-section-empty").is_some());
+        assert!(cx.debug_bounds("recent-section-empty").is_none());
+    }
+
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.executor()
+        .advance_clock(Duration::from_millis(panel_close_ms()));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("sidepanel").is_none());
+
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("workspace-section-empty").is_some());
+    assert!(cx.debug_bounds("recent-section-empty").is_none());
 }

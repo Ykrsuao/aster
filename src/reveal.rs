@@ -98,9 +98,9 @@ pub(crate) enum RevealDimension {
 ///
 /// **随控制器构造进来,不由 host 每帧交出**(2026-09-19):以前 spec 还带着实时 `extent`,
 /// host 每次被问都 new 一个,控制器于是在 `new` 时拿不到它——只好把 `animation_timing`
-/// 钉成 `Timing::Spacer` 再等第一次转移来纠正。以 Open 构造的会话面板从没做过那次转移,
-/// 开机第一帧的采样与渲染因此走的是让位块那档(150ms quint),不是它声明的 400ms;而
-/// 没有一条测试量启动那一帧。实时的 `extent` 才是 host 的活([`RevealHost::reveal_extent`])。
+/// 钉成 `Timing::Spacer` 再等第一次转移来纠正。档位随构造进来后,第一次手动开合就能
+/// 使用正确时长;初始目标态直接落定,不播放动画。实时的 `extent` 才是 host 的活
+/// ([`RevealHost::reveal_extent`])。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RevealSpec {
     key: &'static str,
@@ -209,7 +209,8 @@ pub(crate) struct RevealController {
     occupancy: OccupancyState,
     direction: RevealDirection,
     epoch: usize,
-    animation_from: f32,
+    /// 初始目标态已经落定,没有转场起点;只有显式开合或端点重定才建立动画。
+    animation_from: Option<f32>,
     animation_started: Instant,
     /// 本轮收回的占用释放时刻。**占用到期即视为已释放,不等票据**——
     /// 释放曾经只由 [`set_target`] 里 `.detach()` 出去的定时器兑现,那个 task 一旦
@@ -239,7 +240,7 @@ impl RevealController {
             occupancy,
             direction,
             epoch: 0,
-            animation_from: 0.,
+            animation_from: None,
             animation_started: now,
             release_due: None,
             release_task: None,
@@ -259,7 +260,7 @@ impl RevealController {
         self.occupancy = OccupancyState::Released;
         self.direction = RevealDirection::Closing;
         self.epoch += 1;
-        self.animation_from = 0.;
+        self.animation_from = None;
         self.animation_started = now;
         self.release_due = None;
         self.release_task = None;
@@ -285,10 +286,11 @@ impl RevealController {
     }
 
     fn animation_at(&self, now: Instant) -> Option<RevealAnimation> {
+        let from = self.animation_from?;
         (self.occupancy_at(now) == OccupancyState::Occupied).then_some(RevealAnimation {
             direction: self.direction,
             epoch: self.epoch,
-            from: self.animation_from,
+            from,
             timing: self.timing(),
         })
     }
@@ -298,7 +300,7 @@ impl RevealController {
             return TargetChange::UNCHANGED;
         }
 
-        self.animation_from = self.size_now(extent, now);
+        self.animation_from = Some(self.size_now(extent, now));
         self.animation_started = now;
         self.target = target;
         self.epoch += 1;
@@ -362,7 +364,7 @@ impl RevealController {
             return false;
         }
 
-        self.animation_from = from;
+        self.animation_from = Some(from);
         self.animation_started = now;
         self.direction = RevealDirection::Opening;
         // 递增 epoch 换一条动画身份,oneshot 才会重放(同 set_target_at)。
@@ -384,15 +386,13 @@ impl RevealController {
         if self.occupancy_at(now) == OccupancyState::Released {
             return 0.;
         }
+        let Some(from) = self.animation_from else {
+            return extent;
+        };
         let elapsed = now.saturating_duration_since(self.animation_started);
         let timing = self.timing();
         let t = (elapsed.as_secs_f32() / timing.duration().as_secs_f32()).min(1.);
-        lerp_size(
-            self.direction,
-            self.animation_from,
-            timing.sample(t),
-            extent,
-        )
+        lerp_size(self.direction, from, timing.sample(t), extent)
     }
 }
 
@@ -536,11 +536,20 @@ pub(crate) fn render<T: RevealHost>(
     element: impl FnOnce(&T) -> Div,
 ) -> AnyElement {
     let controller = host.reveal_controller();
-    let Some(animation) = controller.animation_at(now) else {
+    if controller.occupancy_at(now) == OccupancyState::Released {
         return div().into_any_element();
+    }
+    let extent = host.reveal_extent();
+    let Some(animation) = controller.animation_at(now) else {
+        let element = element(host);
+        return match controller.dimension() {
+            RevealDimension::Width => element.w(px(extent)),
+            RevealDimension::Height => element.h(px(extent)),
+        }
+        .into_any_element();
     };
     animation
-        .animate(element(host), controller.spec, host.reveal_extent())
+        .animate(element(host), controller.spec, extent)
         .into_any_element()
 }
 
@@ -630,29 +639,27 @@ mod tests {
         assert_eq!(host.current_size(now + HIDE_DELAY), TEST_EXTENT);
     }
 
-    /// **档位随构造进来,开机就展开的 host 第一帧就按自己那档采样。**
-    ///
-    /// 2026-09-19 的回归:以前控制器 `new` 时拿不到 spec,把档位钉成让位块那档、等第一次
-    /// `set_target` 再纠正;会话面板以 Open 构造、从没做过那次转移,启动那一帧的采样与渲染
-    /// 因此走 150ms quint 而不是它声明的 400ms。这里量 150ms 那一刻:按面板档它还在半路,
-    /// 按让位块档已经到头了。
+    /// 初始展开直接占满实时宽度,不能把构造当成一次从零开始的展开指令。
     #[test]
-    fn a_host_born_open_samples_with_its_own_tempo_from_the_first_frame() {
+    fn a_host_born_open_is_settled_until_its_first_transition() {
         let now = Instant::now();
-        let host = TestHost::with_timing(TargetState::Open, Timing::Panel, now);
-        let at_spacer_end = now + ANIMATION_DURATION;
-
-        let size = host.current_size(at_spacer_end);
-        assert!(
-            size < TEST_EXTENT,
-            "面板档 400ms 在 150ms 处不该已经到头(采到 {size}),那是让位块档的进度"
-        );
+        let mut host = TestHost::with_timing(TargetState::Open, Timing::Panel, now);
+        assert_eq!(host.current_size(now), TEST_EXTENT);
+        assert_eq!(host.current_size(now + PANEL_DURATION), TEST_EXTENT);
+        assert!(host.reveal_controller().animation_at(now).is_none());
+        // 拖拽改宽不创建动画,初始静态尺寸也必须读取实时端点。
+        host.extent = 280.;
+        assert_eq!(host.current_size(now), 280.);
+        transition_at(&mut host, TargetState::Closed, now);
+        assert_eq!(host.current_size(now), 280.);
+        let halfway = host.current_size(now + PANEL_DURATION / 2);
+        assert!(halfway > 0. && halfway < 280.);
         assert_eq!(
             host.reveal_controller().animation_at(now).unwrap().timing,
             Timing::Panel,
-            "渲染那一侧交给 gpui 的也必须是构造时声明的档"
+            "首次手动开合仍使用面板档"
         );
-        assert_eq!(host.current_size(now + PANEL_DURATION), TEST_EXTENT);
+        assert_eq!(host.current_size(now + PANEL_DURATION), 0.);
     }
 
     /// 重定的准入在**本模块**:已释放与收起途中都拒。`retarget_extent` 拿它在执行
@@ -807,7 +814,7 @@ mod tests {
         assert!(retarget_at(&mut host, 137., settled));
         assert_eq!(
             host.reveal_controller().animation_from,
-            137.,
+            Some(137.),
             "起点必须原样采用传进来的宽度(那正是「现在画面多宽」)"
         );
     }

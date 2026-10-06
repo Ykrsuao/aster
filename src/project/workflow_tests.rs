@@ -117,13 +117,13 @@ fn clearing_is_ignored_until_the_pending_pick_finishes(cx: &mut TestAppContext) 
     assert_eq!(pending.initial_folder, Some(previous.clone()));
     cx.run_until_parked();
     project.update(cx, |project, cx| project.clear(cx));
-    assert_eq!(label(&project, cx), Some(previous.display().to_string()));
+    assert_eq!(label(&project, cx), Some("rivus-previous-workspace".into()));
     assert_eq!(notifications.next().now_or_never(), None);
     assert!(!picker.has_request());
 
     pending.finish(PickOutcome::Cancelled);
     cx.run_until_parked();
-    assert_eq!(label(&project, cx), Some(previous.display().to_string()));
+    assert_eq!(label(&project, cx), Some("rivus-previous-workspace".into()));
     assert_eq!(notifications.next().now_or_never(), None);
 
     project.update(cx, |project, cx| project.clear(cx));
@@ -171,8 +171,19 @@ fn choosing_and_clearing_refresh_the_rendered_folder_label(cx: &mut TestAppConte
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(rendered.borrow().len(), empty_renders);
 
+    // 名字单独给出,避免断言与标签实现一起退回完整路径。根目录没有末级名,
+    // 保留根标识;重新选择仍须收到原来的完整目录,包括末尾分隔符。
+    let root_label = if cfg!(windows) { r"C:\" } else { "/" };
     let mut previous = None;
-    for name in ["rivus-workspace-one", "rivus workspace two"] {
+    for (chosen, name) in [
+        (folder("rivus-workspace-one"), "rivus-workspace-one"),
+        (folder("rivus workspace two"), "rivus workspace two"),
+        (
+            folder("rivus-parent").join("项目 资料").join(""),
+            "项目 资料",
+        ),
+        (PathBuf::from(root_label), root_label),
+    ] {
         let before = rendered.borrow().len();
         pick(&project, &mut visual);
         let pending = picker.next_request();
@@ -181,10 +192,9 @@ fn choosing_and_clearing_refresh_the_rendered_folder_label(cx: &mut TestAppConte
         assert_eq!(notifications.next().now_or_never(), None);
         assert_eq!(rendered.borrow().len(), before);
 
-        let chosen = folder(name);
         pending.finish(PickOutcome::Chosen(chosen.clone()));
         cx.run_until_parked();
-        let expected = Some(chosen.display().to_string());
+        let expected = Some(name.to_string());
         assert_eq!(label(&project, cx), expected);
         assert_eq!(notifications.next().now_or_never(), Some(Some(())));
         assert!(rendered.borrow().len() > before);
@@ -229,7 +239,9 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
                     cx.run_until_parked();
                     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
                 }
-                let expected = previous.as_ref().map(|path| path.display().to_string());
+                let expected = previous
+                    .as_ref()
+                    .map(|_| "rivus-retained-workspace".to_string());
 
                 pick(&project, &mut visual);
                 let pending = picker.next_request();

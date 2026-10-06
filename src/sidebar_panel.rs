@@ -7,7 +7,7 @@ use gpui_component::{h_flex, v_flex, Icon};
 use mode_switch::{Mode, ModeSwitch, ModeView};
 
 use crate::assets::icons;
-use crate::chrome::DEFAULT_PANEL_WIDTH;
+use crate::chrome::{hover_ink, DEFAULT_PANEL_WIDTH};
 use crate::drag_session::{self, ResizeHost};
 use crate::page::{Page, Router};
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
@@ -21,11 +21,48 @@ const REVEAL_KEY: &str = "sidepanel-reveal";
 const PANEL_GUTTER: f32 = 12.;
 const PANEL_CONTENT_INSET: f32 = 20.;
 
+/// 两个列表分组共用折叠交互,各自保留展开状态。
+#[derive(Clone, Copy)]
+enum ListSection {
+    Workspace,
+    Recent,
+}
+
+impl ListSection {
+    fn idx(self) -> usize {
+        match self {
+            Self::Workspace => 0,
+            Self::Recent => 1,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace-section",
+            Self::Recent => "recent-section",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Workspace => "工作区",
+            Self::Recent => "最近",
+        }
+    }
+
+    fn empty(self) -> &'static str {
+        match self {
+            Self::Workspace => "暂无工作区",
+            Self::Recent => "暂无聊天",
+        }
+    }
+}
+
 /// 面板入口行标识:同组单选,同一时间至多一行选中。
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum PanelEntry {
     NewTask,
-    Project,
+    Archive,
     Schedule,
     Extensions,
 }
@@ -41,7 +78,7 @@ impl PanelEntry {
     /// 由 [`tests::idx_is_a_bijection_over_all_entries`] 兜底。
     const ALL: [Self; Self::COUNT] = [
         Self::NewTask,
-        Self::Project,
+        Self::Archive,
         Self::Schedule,
         Self::Extensions,
     ];
@@ -50,7 +87,7 @@ impl PanelEntry {
     fn idx(self) -> usize {
         match self {
             Self::NewTask => 0,
-            Self::Project => 1,
+            Self::Archive => 1,
             Self::Schedule => 2,
             Self::Extensions => 3,
         }
@@ -61,13 +98,14 @@ impl PanelEntry {
     fn key(self) -> &'static str {
         match self {
             Self::NewTask => "panel-entry-new-task",
-            Self::Project => "panel-entry-project",
+            // 沿用原入口身份,改文案不重置 hover 与动效状态。
+            Self::Archive => "panel-entry-project",
             Self::Schedule => "panel-entry-schedule",
             Self::Extensions => "panel-entry-extensions",
         }
     }
 
-    /// 本入口在给定模式下是否出现:Code 模式不带项目管理与调度入口。
+    /// 本入口在给定模式下是否出现:归档两种模式共用,定时任务仅 Work 可见。
     /// 兼作切模式时选中态是否需要回落的判据(回落规则在 [`ModeSwitch::set_mode`])。
     ///
     /// **这是「哪几行出现」的唯一判据**——渲染侧 [`entry_rows`] 直接拿它过滤。
@@ -75,8 +113,8 @@ impl PanelEntry {
     /// 内容的那个谓词(2026-08-26 收口)。
     fn visible_in(self, mode: Mode) -> bool {
         match self {
-            Self::Project | Self::Schedule => mode == Mode::Work,
-            Self::NewTask | Self::Extensions => true,
+            Self::Schedule => mode == Mode::Work,
+            Self::NewTask | Self::Archive | Self::Extensions => true,
         }
     }
 
@@ -90,10 +128,10 @@ impl PanelEntry {
                 moving: icons::SQUARE_PEN_NIB,
                 motion: Motion::Dip,
             },
-            // hover 时 folder 掀盖成 folder-open,保持一段后自动合回
-            Self::Project => RowIcon::Swap {
-                idle: icons::FOLDER,
-                hover: icons::FOLDER_OPEN,
+            // 盒体静止,盒盖轻抬并停顿后合回;原版路径拆层,不改图形比例。
+            Self::Archive => RowIcon::Lid {
+                still: icons::ARCHIVE_BOX,
+                lid: icons::ARCHIVE_LID,
             },
             // hover 时指针顺时针转一圈(表盘静止、只转指针,保住圆环清晰度)
             Self::Schedule => RowIcon::Layered {
@@ -110,17 +148,11 @@ impl PanelEntry {
         }
     }
 
-    /// 本行在给定模式下的文案。
-    ///
-    /// 「新建任务」在 Code 模式叫「新建会话」:**改 label 而不新增变体**——两种模式下
-    /// 它是同一个入口(同图标、同落笔动效、选中态跨模式保持),只有叫法随模式变。
-    fn label(self, mode: Mode) -> &'static str {
+    /// 两种模式共用入口文案,新建入口统一叫「新建聊天」。
+    fn label(self) -> &'static str {
         match self {
-            Self::NewTask => match mode {
-                Mode::Work => "新建任务",
-                Mode::Code => "新建会话",
-            },
-            Self::Project => "项目",
+            Self::NewTask => "新建聊天",
+            Self::Archive => "归档",
             Self::Schedule => "定时任务",
             Self::Extensions => "扩展",
         }
@@ -128,7 +160,7 @@ impl PanelEntry {
 }
 
 /// 会话列表面板(图层2"纸"上的真实面板,非三栏那种透明垫片):
-/// 由底栏 panel-left 点击开合(默认开),展开时宽 0→280 把主区 content 往右挤,
+/// 由底栏 panel-left 点击开合(默认以最小宽度展开),展开时把主区 content 往右挤,
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
 ///
 /// **壳三页共用、内容随页变**(2026-09-01):宽度、用户拖出的值、开合动画状态都在
@@ -151,6 +183,8 @@ pub struct SidebarPanel {
     /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
     /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
     row_motion: [RowMotion; PanelEntry::COUNT],
+    /// 默认展开;切换 Work/Code 或开合面板不重置列表分组。
+    sections_expanded: [bool; 2],
 }
 
 impl RevealHost for SidebarPanel {
@@ -192,9 +226,8 @@ impl ResizeHost for SidebarPanel {
 
 impl SidebarPanel {
     pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
-        // 面板是几百像素级的位移,走慢那一档(与右侧面板同一档)。**档位在构造时就定下**:
-        // 本面板开机即展开,从没经过一次 `set_target`,以前控制器在那之前只认让位块那档,
-        // 启动那一帧的采样与渲染都走 150ms quint,而不是这里声明的 400ms。
+        // 本面板初始即展开,首帧直接使用完整宽度,不播放启动展开动画。
+        // 手动开合仍走 400ms 缓入缓出(与右侧面板同一档),档位在构造时就定下。
         let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
         Self {
             reveal: RevealController::new(spec, TargetState::Open, cx),
@@ -202,6 +235,7 @@ impl SidebarPanel {
             router,
             mode_switch: ModeSwitch::new(),
             row_motion: [RowMotion::default(); PanelEntry::COUNT],
+            sections_expanded: [true; 2],
         }
     }
 
@@ -232,6 +266,12 @@ impl SidebarPanel {
         }
     }
 
+    fn toggle_section(&mut self, section: ListSection, cx: &mut Context<Self>) {
+        let expanded = &mut self.sections_expanded[section.idx()];
+        *expanded = !*expanded;
+        cx.notify();
+    }
+
     /// 选中一项入口。与 [`Self::set_mode`] 同一个形状:转移在 `ModeSwitch` 里,「要不要
     /// 重绘」的判据在这里。原先渲染侧的点击回调直接改 `p.mode_switch` + 自己 notify,
     /// 于是同一条规矩(改了才重绘)在界面一侧又写了一遍——`ModeSwitch` 的字段不该从
@@ -248,6 +288,9 @@ impl SidebarPanel {
     /// 已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。这里只剩
     /// 「起个定时器、到点回来问一句」——`cx.spawn` 是接线,不是规则。
     fn play_row_motion(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
         let i = entry.idx();
         let Some(wait) = self.row_motion[i].start(entry.icon()) else {
             return;
@@ -276,6 +319,7 @@ impl SidebarPanel {
             page,
             mode: self.mode_switch.view(),
             row_motion: self.row_motion,
+            sections_expanded: self.sections_expanded,
         }
     }
 }
@@ -293,6 +337,7 @@ struct PanelView {
     page: Page,
     mode: ModeView,
     row_motion: [RowMotion; PanelEntry::COUNT],
+    sections_expanded: [bool; 2],
 }
 
 /// 切换器的一项:图标 + 文字,选中侧着深色。
@@ -317,6 +362,10 @@ fn mode_item(
         .id(match mode {
             Mode::Work => "panel-mode-work",
             Mode::Code => "panel-mode-code",
+        })
+        .debug_selector(move || match mode {
+            Mode::Work => "panel-mode-work".into(),
+            Mode::Code => "panel-mode-code".into(),
         })
         .flex_1()
         .min_w_0()
@@ -454,13 +503,9 @@ fn panel_entry_row(
         }
     });
     row.on_click(move |_, _, cx| e.update(cx, |p, cx| p.select_entry(entry, cx)))
-        // 图标 13px 与左柱同规格;下移 1px 光学补正——与输入卡项目托盘同款:
-        // 图标盒/文字行盒各自几何居中后中文字形偏上,压 1px 才与文字视觉同线
-        .child(div().relative().top(px(1.)).flex_none().child(row_icon(
-            entry.key(),
-            icon,
-            v.row_motion[entry.idx()],
-        )))
+        // 13px 图标盒与 17px 文字行盒直接居中。12px 中文下实测四行图标墨迹
+        // 原先都比文字低 1px,因此不再给图标额外下移;动画只作用于图标内部图层。
+        .child(row_icon(entry.key(), icon, v.row_motion[entry.idx()]))
         // 文字 12px 而不是 13:Lucide 四周留 1 格白,13 盒里图形只有约 12px、扁图标更小,
         // 13px 中文撑满整格,并排看文字压过图标(2026-09-22 用户反馈「文字比图标大」;
         // 放大图标到 15 的方案没选)。行高钉 17,不取 18:27px 行里偶数行盒居中落半像素
@@ -474,45 +519,147 @@ fn panel_entry_row(
                 } else {
                     FontWeight::NORMAL
                 })
-                .child(entry.label(v.mode.current)),
+                .child(entry.label()),
         )
 }
 
 /// 列表区的一个分组:小号实字标题 + 可读的次级空态。
 ///
-/// 文字左缘 20px,与入口行**图标**同列——项目/会话条目是与入口行并列的另一组,
-/// 不是它们的子项,不缩进到入口行文字那一列(280 宽的窄柱也省不起那 21px)。
-/// 标题不可点、不需要底色矩形,直接引用入口行的内容内缩。
+/// 文字左缘 20px,与入口行**图标**同列——工作区/会话条目是与入口行并列的另一组,
+/// 不是它们的子项,不缩进到入口行文字那一列(窄面板也省不起那 21px)。
+/// 标题文字与箭头共用连续点击区域,右侧操作按钮独立;不需要底色矩形。
 /// 灰纸上的空态与白色输入卡占位符分档,避免状态文字在灰底上过淡。
 /// 分组之间不画分隔线(与「面板和纸靠色差分界」同规矩)。
-fn list_section(title: &'static str, empty: &'static str, mt: f32) -> impl IntoElement {
-    v_flex()
+fn list_section(
+    section: ListSection,
+    expanded: bool,
+    entity: &Entity<SidebarPanel>,
+) -> impl IntoElement {
+    let root = v_flex()
         .w_full()
         .flex_none()
-        .mt(px(mt))
+        .mt(px(24.))
         .px(px(PANEL_CONTENT_INSET))
-        .gap(px(8.))
+        .gap(px(12.))
         .child(
             div()
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(theme::PANEL_LABEL))
-                .child(title),
-        )
-        .child(
+                .child(section_header(section, expanded, entity)),
+        );
+    // 空态卸载后 gap 也随之消失,后面的分组自然上移。
+    if expanded {
+        root.child(
             div()
+                .debug_selector(move || format!("{}-empty", section.key()))
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .text_color(rgb(theme::PANEL_EMPTY_TEXT))
-                .child(empty),
+                .child(section.empty()),
         )
+    } else {
+        root
+    }
+}
+
+/// 显隐由标题行控制,悬停加深只作用于鼠标下的这一枚。
+fn workspace_icon(path: &'static str) -> Stateful<Div> {
+    div()
+        .id(path)
+        .group(path)
+        // 三点与加号共用 17px 命中盒,保持中心和间距一致。
+        .size(px(icons::box_px(icons::PLUS)))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        // 常态保留加号的分量校正;悬停恢复不透明,达到左栏相同的加深色。
+        .opacity(if path == icons::PLUS { 0.85 } else { 1. })
+        .hover(|s| s.text_color(rgb(hover_ink())).opacity(1.))
+        // 直接在绘制时取悬停色,避免刚从隐藏转显示时 Icon 提前捕获了常态色。
+        .child(
+            svg()
+                .path(path)
+                .size(px(icons::box_px(path)))
+                .text_color(rgb(theme::PANEL_EMPTY_TEXT))
+                .group_hover(path, |s| s.text_color(rgb(hover_ink()))),
+        )
+}
+
+fn section_header(
+    section: ListSection,
+    expanded: bool,
+    entity: &Entity<SidebarPanel>,
+) -> impl IntoElement {
+    let e = entity.clone();
+    let toggle = h_flex()
+        .id(section.key())
+        .debug_selector(move || format!("{}-toggle", section.key()))
+        .flex_none()
+        .h(px(18.))
+        .items_center()
+        .gap(px(4.))
+        .cursor_pointer()
+        .on_click(move |_, _, cx| e.update(cx, |panel, cx| panel.toggle_section(section, cx)))
+        .child(
+            div()
+                .debug_selector(move || format!("{}-label", section.key()))
+                .child(section.label()),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("{}-chevron", section.key()))
+                .size(px(icons::box_px(icons::CHEVRON_DOWN)))
+                .flex_none()
+                .child(
+                    Icon::empty()
+                        .path(icons::CHEVRON_DOWN)
+                        .size(px(icons::box_px(icons::CHEVRON_DOWN)))
+                        // 展开向下,收起向右;仅翻转方向,不增加开合动画。
+                        .transform(Transformation::rotate(percentage(if expanded {
+                            0.
+                        } else {
+                            0.75
+                        }))),
+                ),
+        );
+    let header = h_flex()
+        .id((section.key(), 0_usize))
+        .group(section.key())
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(toggle);
+    if matches!(section, ListSection::Workspace) {
+        header.child(
+            // 隐藏时保留位置,悬停只改变可见性,不挤动标题或下方空态。
+            div()
+                .debug_selector(|| "workspace-section-actions".into())
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(10.))
+                // 18px 行盒内的奇数图标吸附后偏上 1px,补齐中文字形的视觉中心。
+                .relative()
+                .top(px(1.))
+                .text_color(rgb(theme::PANEL_EMPTY_TEXT))
+                .invisible()
+                .group_hover(ListSection::Workspace.key(), |s| s.visible())
+                .child(workspace_icon(icons::ELLIPSIS))
+                .child(workspace_icon(icons::PLUS)),
+        )
+    } else {
+        header
+    }
 }
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
 ///
-/// Work 四行(新建任务 / 项目 / 定时任务 / 扩展);Code 两行——编码模式不带项目管理
-/// 与调度入口。图标规格与文案都向 entry 自己要(`icon()` / `label(mode)`),这里不再
+/// Work 四行(新建聊天 / 归档 / 定时任务 / 扩展);Code 三行(新建聊天 / 归档 / 扩展)。
+/// 图标规格与文案都向 entry 自己要(`icon()` / `label()`),这里不再
 /// 复述一遍——**曾经这里另写了一份 `match v.mode`,与有测试守着的 `visible_in` 各说
 /// 一套,而决定屏上内容的是这里那份**(2026-08-26 收口)。
 /// 切模式时选中态的回落见 [`SidebarPanel::set_mode`]。
@@ -525,8 +672,8 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
         }
         // 首行 mt12,与切换器拉开一档;
         // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
-        // 取「首个可见行」而非「首个变体」——Code 模式下 NewTask 之后直接接扩展行,
-        // 中间那两行不占位,间距不该跟着漏。
+        // 取「首个可见行」而非「首个变体」——Code 模式跳过定时任务,
+        // 隐藏行不占位,间距不该跟着漏。
         let mt = if first { 12. } else { 3. };
         first = false;
         rows = rows.child(panel_entry_row(v, mt, entry, entity));
@@ -550,21 +697,21 @@ fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
         Page::Chat => body
             .child(mode_switcher(v, entity))
             .child(entry_rows(v, entity))
-            // 列表区:两组两个模式都有,只有「最近」的空态文案随模式变——
-            // Code 模式里躺的是会话而非任务(「新建任务」在那边叫「新建会话」)。
+            // 列表区:两组在 Work/Code 模式下共用标题、空态文案与组内间距。
             // 暂无后端,只出空态文案;有数据时的条目排布等接上数据再定。
             .child(
                 v_flex()
                     .flex_1()
                     .w_full()
-                    .child(list_section("项目", "没有项目", 24.))
                     .child(list_section(
-                        "最近",
-                        match v.mode.current {
-                            Mode::Work => "无任务",
-                            Mode::Code => "无会话",
-                        },
-                        24.,
+                        ListSection::Workspace,
+                        v.sections_expanded[ListSection::Workspace.idx()],
+                        entity,
+                    ))
+                    .child(list_section(
+                        ListSection::Recent,
+                        v.sections_expanded[ListSection::Recent.idx()],
+                        entity,
                     )),
             ),
         Page::Workbench | Page::Library => body,
@@ -667,7 +814,7 @@ mod tests {
             visible(Mode::Work),
             vec![
                 PanelEntry::NewTask,
-                PanelEntry::Project,
+                PanelEntry::Archive,
                 PanelEntry::Schedule,
                 PanelEntry::Extensions,
             ],
@@ -675,27 +822,13 @@ mod tests {
         );
         assert_eq!(
             visible(Mode::Code),
-            vec![PanelEntry::NewTask, PanelEntry::Extensions],
-            "Code 只留新建与扩展两行"
+            vec![
+                PanelEntry::NewTask,
+                PanelEntry::Archive,
+                PanelEntry::Extensions,
+            ],
+            "Code 显示新建聊天、归档与扩展三行"
         );
-    }
-
-    /// 「新建」行的文案随模式变(Work 任务 / Code 会话),其余行不变——
-    /// 这是「改 label 而不新增变体」那条决定的落点。
-    #[test]
-    fn only_the_new_entry_is_relabelled_per_mode() {
-        assert_eq!(PanelEntry::NewTask.label(Mode::Work), "新建任务");
-        assert_eq!(PanelEntry::NewTask.label(Mode::Code), "新建会话");
-        for entry in PanelEntry::ALL {
-            if entry == PanelEntry::NewTask {
-                continue;
-            }
-            assert_eq!(
-                entry.label(Mode::Work),
-                entry.label(Mode::Code),
-                "{entry:?} 的文案不该随模式变"
-            );
-        }
     }
 
     /// 每行的元素 id 必须互不相同:同 id 会让 hover 态与图标动画进度串台。
