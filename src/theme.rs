@@ -15,8 +15,6 @@ pub const RIGHT_PANEL_BG: u32 = 0xFAFAFA;
 pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
 /// 控件描边使用冷灰族 gray-300。
 pub const BORDER_STRONG: u32 = 0xD0D5DD;
-/// 底栏结构分隔线与控件描边同色,分开命名以保留各自语义。
-pub const BORDER: u32 = 0xD0D5DD;
 /// 主内容内部的 1px 分隔线用浅中性灰,减轻视觉粗重感,不使用浮层阴影。
 pub const PANEL_DIVIDER: u32 = 0xEEEEEE;
 /// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
@@ -97,6 +95,8 @@ pub const PANEL_LABEL: u32 = 0x535862;
 pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
 
 // ── 右面板快捷入口 ─────────────────────────────────────────────────────
+/// 每条快捷入口常驻白底,由右面板的浅灰底和行间留白分隔。
+pub const ACTION_ROW_BG: u32 = CONTENT_BG;
 /// 入口行的主文字(gray-900)。与 ICON_CURRENT 同值不同角色:那边是左柱
 /// 「当前所在页」的图标档,这边是右面板上的行主文字,允许日后分开调
 /// 图标与快捷键胶囊取次级的 TEXT_MUTED,
@@ -120,7 +120,7 @@ pub const ROW_BG_SELECTED: u32 = 0xE9EBED;
 /// 按压:瞬间再深一档,点击有落点感,松手即转选中态。
 pub const ROW_BG_ACTIVE: u32 = 0xE3E5E7;
 
-// ── 模式切换器(Work / Code)─────────────────────────────────────────
+// ── 模式切换器(Work / Chat)─────────────────────────────────────────
 /// 槽底:中性灰,比中间纸深半档(G=238,Δ8),显形但不抢眼。
 pub const SWITCH_TRACK_BG: u32 = 0xEEEEEE;
 /// 滑块:纯白,只用发丝描边定形,不再叠一层阴影。

@@ -1324,7 +1324,7 @@ fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     assert_eq!(bounds(&mut cx, "sidepanel").size.width, expected);
 }
 
-/// 文字、箭头和中间空隙必须是同一块命中区域，不能只给箭头接点击。
+/// 标题的文字、箭头及右侧空白都能折叠，操作区前不能留点击死区。
 #[gpui::test]
 fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
@@ -1345,18 +1345,30 @@ fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut 
                 "workspace-section-empty",
             ),
         ] {
-            for part in ["文字", "箭头", "间隙"] {
+            for part in ["文字", "箭头", "间隙", "右侧空白", "右侧边缘"] {
                 let label_bounds = bounds(&mut cx, label);
                 let chevron_bounds = bounds(&mut cx, chevron);
                 assert_eq!(label_bounds.center().y, chevron_bounds.center().y);
                 assert!(chevron_bounds.left() > label_bounds.right());
+                // 取操作区的实际边界，不拿 toggle 自身的宽度推导应可点击的空白。
+                let actions = bounds(&mut cx, "workspace-section-actions");
+                let right = if empty == "workspace-section-empty" {
+                    actions.left()
+                } else {
+                    actions.right()
+                };
                 let click = match part {
                     "文字" => label_bounds.center(),
                     "箭头" => chevron_bounds.center(),
-                    _ => point(
+                    "间隙" => point(
                         (label_bounds.right() + chevron_bounds.left()) / 2.,
                         label_bounds.center().y,
                     ),
+                    "右侧空白" => point(
+                        (chevron_bounds.right() + right) / 2.,
+                        label_bounds.center().y,
+                    ),
+                    _ => point(right - px(1.), label_bounds.center().y),
                 };
                 let recent_top = bounds(&mut cx, "recent-section-toggle").top();
                 // 测试字体的“最近”字宽较窄，文字中心可能落在左柱手势区。
@@ -1421,7 +1433,7 @@ fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_i
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let actions = bounds(&mut cx, "workspace-section-actions");
     let toggle = bounds(&mut cx, "workspace-section-toggle");
-    assert!(actions.left() > toggle.right(), "折叠区域不得铺满整行");
+    assert_eq!(actions.left(), toggle.right(), "折叠区域应延伸到操作区前");
     let half_icon = px(crate::assets::icons::box_px(crate::assets::icons::PLUS)) / 2.;
     for x in [actions.left() + half_icon, actions.right() - half_icon] {
         let click = point(x, actions.center().y);

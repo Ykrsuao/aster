@@ -2,7 +2,7 @@ mod mode_switch;
 
 use std::time::Duration;
 
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 use gpui_component::{h_flex, v_flex, Icon};
 use mode_switch::{Mode, ModeSwitch, ModeView};
 
@@ -183,7 +183,7 @@ pub struct SidebarPanel {
     /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
     /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
     row_motion: [RowMotion; PanelEntry::COUNT],
-    /// 默认展开;切换 Work/Code 或开合面板不重置列表分组。
+    /// 默认展开;切换 Work/Chat 或开合面板不重置列表分组。
     sections_expanded: [bool; 2],
 }
 
@@ -443,8 +443,8 @@ fn mode_switcher(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElemen
         .child(mode_item(
             Mode::Code,
             current,
-            icons::CODE_XML,
-            "Code",
+            icons::MESSAGES_SQUARE,
+            "Chat",
             entity,
         ))
 }
@@ -598,7 +598,8 @@ fn section_header(
     let toggle = h_flex()
         .id(section.key())
         .debug_selector(move || format!("{}-toggle", section.key()))
-        .flex_none()
+        // 填满标题右侧空白,操作按钮仍在独立的兄弟元素内。
+        .flex_1()
         .h(px(18.))
         .items_center()
         .gap(px(4.))
@@ -614,10 +615,17 @@ fn section_header(
                 .debug_selector(move || format!("{}-chevron", section.key()))
                 .size(px(icons::box_px(icons::CHEVRON_DOWN)))
                 .flex_none()
+                // 展开时只在标题行悬停显示;收起时常显,隐藏仍保留占位。
+                .when(expanded, |el| {
+                    el.invisible().group_hover(section.key(), |s| s.visible())
+                })
                 .child(
                     Icon::empty()
                         .path(icons::CHEVRON_DOWN)
                         .size(px(icons::box_px(icons::CHEVRON_DOWN)))
+                        // 中文字形中心略低于行盒中心,只下移绘制层,保持命中盒居中。
+                        .relative()
+                        .top(px(1.))
                         // 展开向下,收起向右;仅翻转方向,不增加开合动画。
                         .transform(Transformation::rotate(percentage(if expanded {
                             0.
@@ -658,7 +666,7 @@ fn section_header(
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
 ///
-/// Work 四行(新建聊天 / 归档 / 定时任务 / 扩展);Code 三行(新建聊天 / 归档 / 扩展)。
+/// Work 四行(新建聊天 / 归档 / 定时任务 / 扩展);Chat 三行(新建聊天 / 归档 / 扩展)。
 /// 图标规格与文案都向 entry 自己要(`icon()` / `label()`),这里不再
 /// 复述一遍——**曾经这里另写了一份 `match v.mode`,与有测试守着的 `visible_in` 各说
 /// 一套,而决定屏上内容的是这里那份**(2026-08-26 收口)。
@@ -672,7 +680,7 @@ fn entry_rows(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
         }
         // 首行 mt12,与切换器拉开一档;
         // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
-        // 取「首个可见行」而非「首个变体」——Code 模式跳过定时任务,
+        // 取「首个可见行」而非「首个变体」——Chat 模式跳过定时任务,
         // 隐藏行不占位,间距不该跟着漏。
         let mt = if first { 12. } else { 3. };
         first = false;
@@ -697,7 +705,7 @@ fn panel_body(v: PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
         Page::Chat => body
             .child(mode_switcher(v, entity))
             .child(entry_rows(v, entity))
-            // 列表区:两组在 Work/Code 模式下共用标题、空态文案与组内间距。
+            // 列表区:两组在 Work/Chat 模式下共用标题、空态文案与组内间距。
             // 暂无后端,只出空态文案;有数据时的条目排布等接上数据再定。
             .child(
                 v_flex()
@@ -827,7 +835,7 @@ mod tests {
                 PanelEntry::Archive,
                 PanelEntry::Extensions,
             ],
-            "Code 显示新建聊天、归档与扩展三行"
+            "Chat 显示新建聊天、归档与扩展三行"
         );
     }
 

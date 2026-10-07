@@ -1,4 +1,4 @@
-//! 入口行图标的动效子系统:两种形态(盒盖淡化 / 分层位移)+ 一次性播放的状态。
+//! 图标的动效子系统:盒盖淡化 / 分层位移 / 镜圈沿手柄轴翻转 + 一次性播放的状态。
 //!
 //! 从 `sidebar_panel.rs` 抽出来的两条理由:
 //! - 它与「会话面板」这个概念零耦合——输入图标规格与播放状态,输出一个元素。
@@ -27,8 +27,13 @@ const LID_LIFT_PX: f32 = 1.;
 const DIP_PX: f32 = 1.2;
 /// 扩展三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
 const LIFT_PX: f32 = 1.4;
+/// 镜圈只翻半圈,视觉上收窄再展开一次;播放与状态收尾共用时长。
+const HANDLE_FLIP_MS: u64 = 400;
 
-/// 分层图标里动层的运动方式。
+#[cfg(test)]
+mod flip_tests;
+
+/// 分层图标的动层或整枚图标的运动方式。
 #[derive(Clone, Copy)]
 pub enum Motion {
     /// 顺时针整圈:时钟指针,停在 360° 即回到原位。
@@ -49,7 +54,7 @@ impl Motion {
         }
     }
 
-    /// 进度 delta(0→1)处的变换。三种动效都以原位收尾,播完不留位移——
+    /// 进度 delta(0→1)处的变换。所有动效都以原位收尾,播完不留位移——
     /// 这是「让它自然播完」能无跳变的前提(见 `SidebarPanel::play_row_motion`)。
     fn at(self, delta: f32) -> Transformation {
         match self {
@@ -106,7 +111,7 @@ impl RowMotion {
     ///
     /// **熄灯必须交给定时器,不能用 hover 的 false 边沿**,这是两个坑换来的:
     /// - 半程撤走鼠标,原先立刻切回静止分支,动层从当前位置瞬跳回原位;
-    ///   改成让它自然播完(三种 [`Motion`] 都以原位收尾),收尾无跳变。
+    ///   改成让它自然播完(所有 [`Motion`] 都以原位收尾),收尾无跳变。
     /// - 面板收回时整行卸载,hover 的 false 边沿再也发不出来,状态会永久卡在
     ///   播放中,重开后首次悬停不动(得先移出行一次才恢复);定时器不依赖 hover 事件。
     pub fn start(&mut self, icon: RowIcon) -> Option<Duration> {
@@ -135,7 +140,7 @@ impl RowMotion {
     }
 }
 
-/// 入口行图标的两种形态,一律只在 hover 时发生(见 `panel_entry_row`)。
+/// 图标的动效形态,一律只在 hover 时发生。
 #[derive(Clone, Copy)]
 pub enum RowIcon {
     /// 盒体常显,盒盖轻抬后合回:同一 lid 在原位与上方 1px 处交叉淡化。
@@ -158,15 +163,22 @@ pub enum RowIcon {
         moving: &'static str,
         motion: Motion,
     },
+    /// 手柄整根静止,镜圈绕手柄所在的对角轴立体翻转。拆层保住手柄的描边,
+    /// 否则投影压缩到侧面时,手柄也会变细甚至消失。
+    HandleFlip {
+        handle: &'static str,
+        lens: &'static str,
+    },
 }
 
 impl RowIcon {
     /// 本形态一次动效的时长(毫秒)。盒盖包含抬起、保持与合回三段,
-    /// 两者共用同一条熄灯路径,所以时长也从同一个出口拿。
+    /// 各形态共用同一条熄灯路径,所以时长也从同一个出口拿。
     pub fn hold_ms(self) -> u64 {
         match self {
             Self::Lid { .. } => LID_MS,
             Self::Layered { motion, .. } => motion.ms(),
+            Self::HandleFlip { .. } => HANDLE_FLIP_MS,
         }
     }
 }
@@ -174,7 +186,7 @@ impl RowIcon {
 /// 渲染一枚入口行图标。`key` 是本行的稳定标识(不拿中文 label 当 id——改文案
 /// 等于换掉元素身份,hover 态与动画进度会被连带重置),用作动画 id 前缀。
 pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElement {
-    // 图标盒与叠放层:两种形态同一套骨架,盒子定尺寸、层各自吸满
+    // 图标盒与叠放层:各形态同一套骨架,盒子定尺寸、层各自吸满
     let icon_box = || {
         div()
             .relative()
@@ -211,28 +223,93 @@ pub fn row_icon(key: &'static str, icon: RowIcon, state: RowMotion) -> AnyElemen
             still,
             moving,
             motion,
-        } => {
-            let moving_icon = Icon::empty().path(moving).size(px(icons::box_px(moving)));
-            // 动层:悬停时播一次 motion。epoch 必须进**动画 id**——gpui 按动画元素
-            // 自身 id 存进度,oneshot 播完即停,id 不变就永不重放(挂内层 div id 上无效)
-            let moving_layer = if state.playing {
-                layer()
-                    .child(moving_icon.with_animation(
-                        (key, state.epoch),
-                        Animation::new(Duration::from_millis(motion.ms())).with_easing(ease_in_out),
-                        move |icon, delta| icon.transform(motion.at(delta)),
-                    ))
-                    .into_any_element()
-            } else {
-                layer().child(moving_icon).into_any_element()
-            };
-            icon_box()
-                // 静止层:永不参与动效,直边的像素实度不受影响
-                .child(layer().child(still_icon(still)))
-                .child(moving_layer)
-                .into_any_element()
-        }
+        } => icon_box()
+            // 静止层:永不参与动效,直边的像素实度不受影响
+            .child(layer().child(still_icon(still)))
+            .child(layer().child(moving_icon(key, moving, motion, state)))
+            .into_any_element(),
+        RowIcon::HandleFlip { handle, lens } => icon_box()
+            .child(layer().child(flipping_lens(key, lens, state)))
+            .child(layer().child(still_icon(handle)))
+            .into_any_element(),
     }
+}
+
+/// 分层图标的动层;起播身份随 epoch 更新,保证离开再进入能重播。
+fn moving_icon(
+    key: &'static str,
+    path: &'static str,
+    motion: Motion,
+    state: RowMotion,
+) -> AnyElement {
+    let icon = Icon::empty().path(path).size(px(icons::box_px(path)));
+    if state.playing {
+        // epoch 必须进动画元素自身的 id,挂内层 div 上不能让 oneshot 重放。
+        icon.with_animation(
+            (key, state.epoch),
+            Animation::new(Duration::from_millis(motion.ms())).with_easing(ease_in_out),
+            move |icon, delta| icon.transform(motion.at(delta)),
+        )
+        .into_any_element()
+    } else {
+        icon.into_any_element()
+    }
+}
+
+/// 绕 y=x 轴翻半圈的正交投影:只经过一次侧面,避免整圈看起来连转两下。
+/// 圆环关于手柄轴对称,180° 背面的轮廓与静态相同;轴上连接点全程固定。
+fn handle_flip_matrix(delta: f32) -> TransformationMatrix {
+    let projected = (delta.clamp(0., 1.) * std::f32::consts::PI).cos();
+    let along = (1. + projected) / 2.;
+    let across = (1. - projected) / 2.;
+    TransformationMatrix {
+        rotation_scale: [[along, across], [across, along]],
+        translation: [0., 0.],
+    }
+}
+
+fn flipping_lens(key: &'static str, path: &'static str, state: RowMotion) -> AnyElement {
+    if !state.playing {
+        return Icon::empty()
+            .path(path)
+            .size(px(icons::box_px(path)))
+            .into_any_element();
+    }
+    div()
+        .size_full()
+        .with_animation(
+            (key, state.epoch),
+            Animation::new(Duration::from_millis(HANDLE_FLIP_MS)).with_easing(ease_in_out),
+            move |frame, delta| {
+                frame.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, cx| {
+                            let center = bounds.center();
+                            let scale = window.scale_factor();
+                            // GPUI 的普通 Transformation 不能表达绕对角轴的投影;
+                            // 这里仍走它的 SVG 资源、栅格缓存与继承色,只提供投影矩阵。
+                            let transform = TransformationMatrix::unit()
+                                .translate(center.scale(scale))
+                                .compose(handle_flip_matrix(delta))
+                                .translate(center.scale(-scale));
+                            if let Err(error) = window.paint_svg(
+                                bounds,
+                                path.into(),
+                                None,
+                                transform,
+                                window.text_style().color,
+                                cx,
+                            ) {
+                                eprintln!("搜索镜圈绘制失败:{error}");
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+            },
+        )
+        .into_any_element()
 }
 
 /// 盒盖两层的动画 id。两层必须互不相同、又各自随 epoch 重放,于是把层号折进
@@ -280,7 +357,8 @@ fn lid_fade_layer(
 mod tests {
     use super::{
         half_wave, layer_anim_id, lid_opacity, Motion, RowIcon, RowMotion, DIP_PX,
-        EXTINGUISH_MARGIN_MS, LID_FADE_MS, LID_HOLD_MS, LID_LIFT_PX, LID_MS, LIFT_PX,
+        EXTINGUISH_MARGIN_MS, HANDLE_FLIP_MS, LID_FADE_MS, LID_HOLD_MS, LID_LIFT_PX, LID_MS,
+        LIFT_PX,
     };
 
     /// 从实际资源入口取吸附后的图层,按 GPUI 的 2 倍栅格化量全开状态。
@@ -474,6 +552,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn search_waits_for_the_whole_motion_before_replaying() {
+        let icon = RowIcon::HandleFlip {
+            handle: crate::assets::icons::SEARCH_HANDLE,
+            lens: crate::assets::icons::SEARCH_LENS,
+        };
+        assert_eq!(icon.hold_ms(), HANDLE_FLIP_MS);
+        let mut state = RowMotion::default();
+        let wait = state.start(icon).unwrap();
+        assert_eq!(
+            wait.as_millis(),
+            u128::from(HANDLE_FLIP_MS + EXTINGUISH_MARGIN_MS)
+        );
+        let first = state.epoch();
+        assert!(state.start(icon).is_none());
+        assert!(state.finish(first));
+        assert!(state.start(icon).is_some());
+        assert!(state.epoch() > first);
+    }
+
     /// 位移类动效的包络必须**以原位收尾**——「让它自然播完」能无跳变的全部前提。
     /// 收尾若不归零,鼠标半程撤走后动层会停在偏移处,熄灯瞬间跳回。
     ///
@@ -593,7 +691,7 @@ mod tests {
     }
 
     /// 熄灯余量必须为正:等于动画时长的话,熄灯可能落在最后一帧之前,
-    /// 收尾定格被切掉——三种 Motion 都以原位收尾,切掉就看得见跳一下。
+    /// 收尾定格被切掉——所有 Motion 都以原位收尾,切掉就看得见跳一下。
     #[test]
     fn the_extinguish_margin_outlasts_the_animation() {
         const { assert!(EXTINGUISH_MARGIN_MS > 0, "余量为 0 时熄灯可能切掉收尾帧") };

@@ -14,7 +14,7 @@ pub(crate) struct Embedded;
 /// 资源加载:先查本 crate 打包的 `assets/`,未命中回退组件库内置资源
 /// (`gpui-kit-assets`,2026-09-21 随上游改名前叫 `gpui-component-assets`)。
 ///
-/// **图标在这里做像素吸附**(2026-09-22):`icons/*.svg` 在磁盘上是 Lucide 原版,
+/// **图标在这里做像素吸附**(2026-09-22):`icons/*.svg` 在磁盘上保留原始几何,
 /// 交给 gpui 之前按登记表上的盒子尺寸([`icons::box_px`])与 [`ICON_STROKE_PX`]
 /// 吸附一遍(`icon_hint.rs`),渲染侧仍旧 `Icon::empty().path(icons::X)`、一行不改。
 /// 放在这一层是因为 gpui 只在这里问「这个路径的字节是什么」,按 (路径, 尺寸) 缓存
@@ -47,18 +47,36 @@ impl AssetSource for Assets {
 /// 一枚图标吸附后的字节。失败即错误而不是静默回退原文件:回退了屏上就是灰线,
 /// 而每枚打包进来的图标都由 [`tests::every_icon_hints_cleanly`] 先跑过一遍。
 fn hinted(path: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    if matches!(path, icons::SEARCH_HANDLE | icons::SEARCH_LENS) {
+        // 柄的内端落在镜圈上,吸附时必须跟着圆心与半径一起动。先吸完整原图再拆层,
+        // 否则单独吸附的柄看不到圆,仍停在原坐标,翻转前后都会与镜圈脱节。
+        let source = Embedded::get(icons::SEARCH).context("缺少搜索原图")?;
+        let mut result = String::from_utf8(hinted(icons::SEARCH, &source.data)?)?;
+        let omitted = if path == icons::SEARCH_HANDLE {
+            "<circle "
+        } else {
+            "<path "
+        };
+        let start = result.find(omitted).context("搜索原图缺少拆层元素")?;
+        let end = start + result[start..].find('>').context("搜索元素未闭合")? + 1;
+        result.replace_range(start..end, "");
+        return Ok(result.into_bytes());
+    }
     let svg = std::str::from_utf8(bytes).with_context(|| format!("{path} 不是 UTF-8"))?;
     let spec = HintSpec {
         box_px: icons::box_px(path),
-        // 以搜索为视觉基准:小圆减轻墨迹,加号取 1.2px 并保留静置透明度。
+        // 按图形校正分量:小圆减轻墨迹,加号保留静置透明度。
         stroke_px: match path {
             icons::ELLIPSIS => 0.9,
             icons::PLUS => 1.2,
+            // 13px house 的斜屋顶易显淡;1.1px 增强覆盖率,再加粗会让直边洇出灰边。
+            icons::HOUSE => 1.1,
             _ => ICON_STROKE_PX,
         },
     };
     // 14px 发送箭头的中轴在像素缝上:单列吸附会把杆右移半像素,头部却仍居中。
     // 只统一 1px 描边,保留原版几何;圆钮与图标尺寸都不变。
+    // 截图自绘图标仍走普通吸附:保留分数坐标会把直线摊成相邻两列灰像素。
     let result = if path == icons::ARROW_UP {
         with_stroke_width(svg, spec)
     } else {
@@ -149,15 +167,17 @@ pub mod icons {
 
     declare_icons! {
         // ── 左柱导航(sidebar.rs) ──
-        MESSAGE_SQUARE = "message-square";
+        HOUSE = "house";
         LAYOUT_DASHBOARD = "layout-dashboard";
-        LIBRARY = "library";
+        // 书脊轮廓内缩较多,按用户选择以 14px 绘制盒轻微放大。
+        LIBRARY = "library" @ 14.;
 
         // ── 底栏(status_bar.rs);左右面板图标随各自开合翻转 ──
         PANEL_LEFT = "panel-left";
         PANEL_LEFT_FILLED = "panel-left-filled";
-        ORIGAMI = "origami";
         SEARCH = "search";
+        SEARCH_HANDLE = "search-handle";
+        SEARCH_LENS = "search-lens";
         PANEL_RIGHT = "panel-right";
         PANEL_RIGHT_FILLED = "panel-right-filled";
 
@@ -172,10 +192,12 @@ pub mod icons {
         MINIMIZE = "minimize";
 
         // ── 右面板快捷入口(right_panel.rs) ──
-        // 「文件」行专用的双文件夹;它与共用的 `FOLDER` 之间几次取舍记在 right_panel.rs。
-        FOLDERS = "folders";
-        // 「浏览器」行的自绘窗口(与 square-terminal 同底盘);换下的 Lucide globe 见 RESERVED。
-        SQUARE_BROWSER = "square-browser";
+        // 2026-10-06 用户要求照截图自绘:双闭合文件夹与加减方框。
+        // 文件夹按参考图取扁宽轮廓,前后错位 3px,整体外框 13×12px;其余两枚仍为 11px。
+        // 自绘几何与圆角端点按像素中心对齐。
+        // 装载仍走普通吸附并统一 1px 描边;加减号与方框共中轴。
+        REFERENCE_FILES = "reference-files" @ 15.;
+        REFERENCE_CHANGES = "reference-changes";
         // 2026-09-23 前底栏右组也画它;那组删掉后只剩这一处。
         SQUARE_TERMINAL = "square-terminal";
 
@@ -186,7 +208,7 @@ pub mod icons {
 
         // ── 会话面板模式切换器(sidebar_panel.rs) ──
         LIST_TODO = "list-todo";
-        CODE_XML = "code-xml";
+        MESSAGES_SQUARE = "messages-square";
 
         // 17px 盒内的加号墨迹为 11px,与工作区 12px 中文的实际字形高度一致。
         PLUS = "plus" @ 17.;
@@ -206,7 +228,7 @@ pub mod icons {
         // ── 多处共用 ──
         // 下拉箭头:输入卡的模型选择器,比 chrome 图标小一号
         CHEVRON_DOWN = "chevron-down" @ 12.;
-        // folder 两枚:输入卡项目托盘悬停换脸
+        // folder 两枚:输入卡项目托盘悬停换脸。
         FOLDER = "folder";
         FOLDER_OPEN = "folder-open";
         // 清除:项目托盘已选文件夹时图标变 ×
@@ -267,8 +289,21 @@ mod tests {
     /// square-browser 换下(理由记在那个 svg 的头注释里),留着备查。
     /// bug / git-branch / list-tree / folder-tree 是同日删掉的底栏右组(调试 / Git /
     /// 会话树 / 文件树,都是没接动作的占位),见 `status_bar.rs` 右端那条注释。
+    /// origami 是 2026-10-06 按用户要求移除的底栏 Agent 图标。
+    /// folders、square-browser 与 file-diff 是同日右面板改为截图自绘图标后停用的资源。
     /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查,当前恢复 maximize / minimize。
     const RESERVED: &[&str] = &[
+        // 主页恢复 Lucide house,保留尝试过的 Tabler home-2 备查。
+        "icons/home.svg",
+        // 主页与 Chat 按用户指定改用 house / messages-square,旧单气泡保留备查。
+        "icons/message-square.svg",
+        "icons/message-circle.svg",
+        // 模式切换器改用 Chat 气泡后保留旧代码图标备查。
+        "icons/code-xml.svg",
+        "icons/file-diff.svg",
+        "icons/folders.svg",
+        "icons/square-browser.svg",
+        "icons/origami.svg",
         "icons/archive.svg",
         "icons/user-round.svg",
         "icons/globe.svg",
@@ -364,11 +399,148 @@ mod tests {
         assert_eq!(assembled, original, "拆层改变了 Lucide archive 的几何");
     }
 
-    /// 每枚打包进来的图标都必须是 Lucide 原版规格、能加载,且吸附后每一段轴向直线
-    /// 都以像素中心为轴。发送箭头保留居中的几何,由下方栅格对称测试守住。
+    /// 原始分层保留 Lucide 几何;实际资源入口先共同吸附,静置时两层与完整搜索图一致。
+    /// 两份分层各自吸附时,柄的内端不会跟圆缩进来,第二轮对比必须能抓住这种断接。
+    #[test]
+    fn search_layers_reassemble_the_original_before_and_after_hinting() {
+        use gpui::AssetSource as _;
+
+        let parts = |svg: &[u8]| {
+            let svg = std::str::from_utf8(svg).expect("svg 不是 UTF-8");
+            let root = svg.find("<svg").expect("缺少 svg 根元素");
+            let body = root + svg[root..].find('>').expect("根元素未闭合") + 1;
+            let end = svg.rfind("</svg>").expect("缺少 svg 结束标签");
+            let shapes: Vec<String> = svg[body..end]
+                .split_inclusive('>')
+                .map(str::trim)
+                .filter(|shape| !shape.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (
+                svg[root..body]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                shapes,
+            )
+        };
+        for loaded in [false, true] {
+            let read = |path| {
+                if loaded {
+                    super::Assets.load(path).unwrap().unwrap()
+                } else {
+                    Embedded::get(path).unwrap().data
+                }
+            };
+            let (root, mut original) = parts(&read(icons::SEARCH));
+            let mut assembled = Vec::new();
+            for path in [icons::SEARCH_HANDLE, icons::SEARCH_LENS] {
+                assert_eq!(icons::box_px(path), icons::box_px(icons::SEARCH));
+                let (layer_root, shapes) = parts(&read(path));
+                assert_eq!(layer_root, root, "{path} 改变了根样式");
+                assert_eq!(shapes.len(), 1, "{path} 必须恰好包含一个图层");
+                let tag = if path == icons::SEARCH_HANDLE {
+                    "<path "
+                } else {
+                    "<circle "
+                };
+                assert!(shapes[0].starts_with(tag), "{path} 装入了错误的图层");
+                assembled.extend(shapes);
+            }
+            original.sort_unstable();
+            assembled.sort_unstable();
+            assert_eq!(assembled, original, "搜索拆层改变了几何(吸附后:{loaded})");
+        }
+    }
+
+    /// 两张独立纹理在柄与镜圈接点叠画,覆盖率也必须与原版一致,不能因拆层加深。
+    #[test]
+    fn search_layers_keep_the_original_raster_coverage() {
+        use gpui::AssetSource as _;
+        use resvg::{tiny_skia, usvg};
+
+        let hi = icons::box_px(icons::SEARCH) as u32 * 2;
+        let raster = |path| {
+            let data = super::Assets.load(path).unwrap().unwrap();
+            let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
+            let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(
+                    hi as f32 / tree.size().width(),
+                    hi as f32 / tree.size().height(),
+                ),
+                &mut raster.as_mut(),
+            );
+            raster
+        };
+        let original = raster(icons::SEARCH);
+        let handle = raster(icons::SEARCH_HANDLE);
+        let lens = raster(icons::SEARCH_LENS);
+        let mut assembled = tiny_skia::Pixmap::new(hi, hi).unwrap();
+        for layer in [&handle, &lens] {
+            assembled.draw_pixmap(
+                0,
+                0,
+                layer.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+        assert!(original.pixels().iter().any(|pixel| pixel.alpha() > 0));
+        for (index, (layered, original)) in
+            assembled.pixels().iter().zip(original.pixels()).enumerate()
+        {
+            assert!(
+                layered.alpha().abs_diff(original.alpha()) <= 1,
+                "搜索拆层改变了覆盖率:2 倍栅格的 ({}, {}) 从 {} 变为 {}",
+                index as u32 % hi,
+                index as u32 / hi,
+                original.alpha(),
+                layered.alpha(),
+            );
+        }
+
+        // GPUI 各自采样两张 2 倍纹理后再叠画;它与先叠画再采样只可能在双方
+        // 都有抗锯齿覆盖的接点不同。量化这项采样差异,不能拿它去改 Lucide 几何。
+        let coverage = |raster: &tiny_skia::Pixmap, x: u32, y: u32| {
+            let mut sum = 0.;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    sum += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
+                }
+            }
+            sum / (4. * 255.)
+        };
+        let mut max_difference = 0_f32;
+        let mut changed_pixels = 0;
+        for y in 0..hi / 2 {
+            for x in 0..hi / 2 {
+                let handle = coverage(&handle, x, y);
+                let lens = coverage(&lens, x, y);
+                let layered = handle + lens * (1. - handle);
+                let difference = (layered - coverage(&original, x, y)).abs();
+                max_difference = max_difference.max(difference);
+                if difference > 1. / 255. {
+                    changed_pixels += 1;
+                    assert!(
+                        handle > 0. && handle < 1. && lens > 0. && lens < 1.,
+                        "搜索拆层在抗锯齿接点之外改变覆盖率:({x}, {y}) 差 {difference}",
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "搜索两层分别降采样后叠画:最大 alpha 差 {max_difference:.6},超过 1/255 的像素 {changed_pixels} 个(仅抗锯齿接点)"
+        );
+    }
+
+    /// 每枚打包进来的图标都必须是统一源规格、能加载,且吸附后每一段轴向直线
+    /// 都以像素中心为轴。截图自绘图标另测直边覆盖率,发送箭头另测栅格对称。
     ///
     /// 三件事一起守(2026-09-22,推导见 `icon_hint.rs` 头注释):
-    /// - **源文件是原版**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
+    /// - **源规格统一**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
     ///   1.5 / 1.4 / 1.67 之间调描边、加 viewBox 内缩,全是 13px 盒里直接栅格化时代的
     ///   补偿,吸附之后统统没有意义;默认线宽由 `chrome::ICON_STROKE_PX` 决定,
     ///   工作区三点与加号在资源入口分别校正线宽。
@@ -385,11 +557,11 @@ mod tests {
             let svg = std::str::from_utf8(&file.data).expect("svg 不是 UTF-8");
             assert!(
                 svg.contains(r#"viewBox="0 0 24 24""#),
-                "{path}:不是 24 网格的 Lucide 原版"
+                "{path}:不是统一的 24 网格"
             );
             assert!(
                 svg.contains(r#"stroke-width="2""#),
-                "{path}:描边不是 2,不是 Lucide 原版"
+                "{path}:源文件描边不是统一的 2"
             );
 
             let box_px = icons::box_px(&path);
@@ -409,6 +581,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// 检查截图图标的直边截面:1px 描边应落在一列实像素,不能分摊到相邻两列。
+    /// 通过真实资源入口复现 GPUI 的 2 倍栅格和降采样,能抓住误用保形加载的回归。
+    #[test]
+    fn the_reference_icons_have_crisp_straight_strokes() {
+        use gpui::AssetSource as _;
+        use resvg::{tiny_skia, usvg};
+
+        // 截面只穿过直边,避开圆角和文件夹页签斜线的正常抗锯齿。
+        // 扁宽文件夹的横截面取前层中段,纵截面取后层外露的上下边。
+        for (path, horizontal, fixed, expected) in [
+            (icons::REFERENCE_FILES, true, 11, 2),
+            (icons::REFERENCE_FILES, false, 11, 2),
+            (icons::REFERENCE_CHANGES, true, 8, 2),
+            (icons::REFERENCE_CHANGES, false, 3, 2),
+        ] {
+            let data = super::Assets.load(path).unwrap().unwrap();
+            let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
+            let size = icons::box_px(path) as u32;
+            let hi = size * 2;
+            let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(
+                    hi as f32 / tree.size().width(),
+                    hi as f32 / tree.size().height(),
+                ),
+                &mut raster.as_mut(),
+            );
+            let mut ink = Vec::new();
+            for varying in 0..size {
+                let (x, y) = if horizontal {
+                    (varying, fixed)
+                } else {
+                    (fixed, varying)
+                };
+                let mut alpha = 0.;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        alpha += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
+                    }
+                }
+                let coverage = alpha / (4. * 255.);
+                if coverage > 0.02 {
+                    ink.push(coverage);
+                }
+            }
+            assert!(
+                ink.len() == expected && ink.iter().all(|&alpha| alpha >= 0.95),
+                "{path}:截面(horizontal={horizontal},fixed={fixed})应有 {expected} 根单像素实线,实际覆盖率 {ink:?}"
+            );
         }
     }
 

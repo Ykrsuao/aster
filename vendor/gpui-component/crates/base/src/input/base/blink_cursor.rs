@@ -39,6 +39,11 @@ impl BlinkCursor {
 
     /// Start the blinking
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
+        // Local fork patch: focus() 与绘制后的 on_focus 都会启动光标，不能把
+        // 第二次启动当成一次闪烁，否则刚画出的光标会立刻消失。
+        // 先复位，blink 会同步切到可见并替换计时任务，完整显示 500ms。
+        self.paused = false;
+        self.visible = false;
         self.blink(self.epoch, cx);
     }
 

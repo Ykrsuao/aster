@@ -3,6 +3,7 @@ use super::PanelEntry;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
     Work,
+    // 界面名称为 Chat;沿用原模式身份与状态转移。
     Code,
 }
 

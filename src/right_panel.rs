@@ -299,7 +299,7 @@ impl Render for RightPanel {
                             // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
                             // `px(ENTRY_INSET - ROW_GUTTER)` 是**最小留白**:主内容被窗口压到比列还窄时,
                             // 兜住两侧不至于贴边。减掉的 ROW_GUTTER 由每一行自己的内衬补回,
-                            // 内容位置不变,只是悬停底能往两侧多铺 8px(见 `quick_entry_row`)。
+                            // 内容位置不变,只是白底能向两侧扩出行内衬(见 `quick_entry_row`)。
                             v_flex()
                                 .flex_1()
                                 .min_h_0()
@@ -404,19 +404,16 @@ struct QuickEntry {
 
 const QUICK_ENTRIES: [QuickEntry; 3] = [
     QuickEntry {
-        // 专属的 `FOLDERS`(Lucide folders,双文件夹)。2026-09-18 曾试过 `file` 与 `folders`
-        // 后回到共用的 `FOLDER`;2026-09-22 用户点名换成 `folders`,遂留专属资源——
-        // 与左侧「项目」行、输入卡项目托盘的单文件夹不再同枚。
-        icon: icons::FOLDERS,
+        // 按用户截图自绘前后叠放的闭合文件夹。
+        icon: icons::REFERENCE_FILES,
         label: "文件",
         shortcut: "Ctrl+P",
     },
     QuickEntry {
-        // 自绘的浏览器窗口,与下一行的 square-terminal 同底盘。2026-09-23 前是 Lucide globe,
-        // 13px 下三条线挤成一团灰、又是同排唯一的圆,用户报不协调换掉(见 square-browser.svg)。
-        icon: icons::SQUARE_BROWSER,
-        label: "浏览器",
-        shortcut: "Ctrl+T",
+        // 截图里的完整圆角方框内是上加下减,没有文件折角。
+        icon: icons::REFERENCE_CHANGES,
+        label: "变更",
+        shortcut: "Ctrl+Shift+G",
     },
     QuickEntry {
         icon: icons::SQUARE_TERMINAL,
@@ -425,35 +422,38 @@ const QUICK_ENTRIES: [QuickEntry; 3] = [
     },
 ];
 
-/// 居中的快捷入口列表:遍历 [`QUICK_ENTRIES`],三行之间留 16px。
+/// 居中的快捷入口列表:三块独立白底之间留 5px 浅灰间隙。
 /// `w_full` 让列跟着面板变宽,`max_w` 收在调用方算出的宽度里(见 [`entry_column_width`])
-/// 再加两侧各 [`ROW_GUTTER`]:`cap` 是**内容**列宽,行的悬停底要比内容宽出一圈。
+/// 再加两侧各 [`ROW_GUTTER`]:`cap` 是**内容**列宽,白底要比内容宽出一圈。
 fn quick_entries(cap: f32) -> impl IntoElement {
     let mut list = v_flex().w_full().max_w(px(cap + ROW_GUTTER * 2.));
     for entry in &QUICK_ENTRIES {
         list = list.child(quick_entry_row(entry));
     }
-    list.gap(px(16.))
+    list.gap(px(5.))
 }
 
-/// 悬停底相对行内容向两侧外扩的量,也是行自己的横向内衬。与行内三段之间的 gap(8)同值,
-/// 高亮块四边到内容的呼吸感一致;外层留白减掉它、行内衬补回它,内容位置纹丝不动。
-const ROW_GUTTER: f32 = 8.;
+/// 白底相对行内容向两侧外扩的量,也是行自己的横向内衬。
+/// 外层留白减掉它、行内衬补回它,增厚白底留白时保持内容横向位置。
+const ROW_GUTTER: f32 = 12.;
 
 /// 一行 = 图标 + 文字 + 快捷键胶囊,整行是一个悬停组(2026-09-23 用户要求「给图标文字
 /// 快捷键做一个悬停效果」):底色铺 [`theme::ACTION_ROW_BG_HOVER`],图标与胶囊的灰经
 /// `group_hover` 一起从 TEXT_MUTED 加深到 ICON_STRONG,主文字已是最深档不动。走 group 而
 /// 不是各自 `hover`,三段才会同时亮、同时灭——光标在文字上时图标也得亮。
-/// 圆角与会话面板入口行同款 `rounded_md`;不接点击(交互等用户点名再做)。
+/// 常驻白底、8px 圆角与更厚的上下留白按用户参考图呈现;不接点击。
 fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
+    // 文件图标为多露出后层略放大,槽宽仍为 16px,终端和文字位置不随缩图移动。
+    let icon_slot = 16.;
     h_flex()
         .w_full()
         .flex_none()
-        // 27 高:图标上下衬 (27-13)/2=7 为整数,行顶/图标都落整像素,与左侧入口行同节奏。
-        .h(px(27.))
+        // 39 高:17px 文字行盒居中后仍落整数像素。
+        .h(px(39.))
         .items_center()
         .px(px(ROW_GUTTER))
-        .rounded_md()
+        .rounded_lg()
+        .bg(rgb(theme::ACTION_ROW_BG))
         .group("quick-entry")
         .cursor_pointer()
         .hover(|s| s.bg(rgb(theme::ACTION_ROW_BG_HOVER)))
@@ -468,10 +468,13 @@ fn quick_entry_row(entry: &QuickEntry) -> impl IntoElement {
         // 图标下压 1px:中文行盒几何居中后字形偏上,与左侧入口行/项目托盘同款光学补正。
         // 颜色设在包装层而非 Icon 上:Icon 不设色时继承文字色,group_hover 才能生效。
         .child(
-            div()
+            h_flex()
                 .relative()
                 .top(px(1.))
                 .flex_none()
+                .w(px(icon_slot))
+                .items_center()
+                .justify_center()
                 .text_color(rgb(theme::TEXT_MUTED))
                 .group_hover("quick-entry", |s| s.text_color(rgb(theme::ICON_STRONG)))
                 .child(
@@ -500,7 +503,7 @@ fn quick_entry_label(text: &'static str) -> Div {
         .text_ellipsis_middle()
         // 12px 而不是 13:13px 盒里 Lucide 的图形只有约 11px,13px 中文撑满整格,并排看文字
         // 压过图标(2026-09-22 用户反馈,与会话面板入口行、项目托盘同一轮改);行高钉 17,
-        // 不取 18:27px 行里偶数行盒居中落半像素,文字发虚、与图标错半格。
+        // 不取 18:奇数高度的行里偶数行盒居中落半像素,文字发虚、与图标错半格。
         .text_size(px(12.))
         .line_height(px(17.))
         .text_color(rgb(theme::PANEL_ACTION_TEXT))
@@ -508,7 +511,7 @@ fn quick_entry_label(text: &'static str) -> Div {
 }
 
 /// 快捷键胶囊:发丝描边的圆签,10px 字钉 15px 行高。
-/// 总高 17 = 15 行盒 + 上下各 1px 描边,在 27px 行里几何居中上下各衬 5,再**整体下压 1px**:
+/// 总高 17 = 15 行盒 + 上下各 1px 描边,在 39px 行里几何居中上下各衬 11,再**整体下压 1px**:
 /// 入口文字是中文,字形在 17px 行盒里偏上,图标已为此下压 1px 与字形对齐(见
 /// [`quick_entry_row`]);胶囊不跟着压就比图标与文字高 1px——2026-09-23 用户报「图标、文字、
 /// 快捷键和胶囊没对齐」,实测图标与文字墨迹中心在同一行、胶囊高一行。三者要对的是**字形**

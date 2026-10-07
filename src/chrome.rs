@@ -12,6 +12,7 @@ use gpui::*;
 use gpui_component::{tooltip::ManagedTooltipExt as _, Icon, Placement};
 
 use crate::assets::icons;
+use crate::row_icon::{row_icon, RowIcon, RowMotion};
 use crate::theme;
 
 /// 栏体尺寸:三条边一律 31px。
@@ -215,29 +216,94 @@ impl IconSurface {
 }
 
 /// 图层1 chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
-/// 左柱与底栏两处共用,只有提示方位不同。**图层2 输入卡上那一枚走 [`card_icon`]**
+/// 底栏搜索使用此入口。**图层2 输入卡上那一枚走 [`card_icon`]**
 /// (静置色浅一档,理由见那里)。
 ///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
 /// **前提是路径稳定**——会随状态翻转的图标要走 [`chrome_toggle`],别用这个。
 ///
-/// 返回**不透明元素**。曾经返回 `Stateful<Div>`,好让底栏的开关图标在其上再挂
+/// 只开放动效配置,不开放样式修改。曾经返回 `Stateful<Div>`,好让底栏的开关图标在其上再挂
 /// `on_click` 与 active 基色;代价是 12 个调用点全都能 `.bg()` / `.border_1()`,
 /// 把「chrome 上禁止带底色描边的浮起小控件」这条硬规矩破掉而毫无编译期阻力,
 /// 而真正用到那份加宽的只有 1 个调用点。那个调用点现在有自己的入口。
-pub fn chrome_icon(
-    path: &'static str,
-    tooltip: &'static str,
-    placement: Placement,
-) -> impl IntoElement {
-    icon_shell(
-        path,
+pub fn chrome_icon(path: &'static str, tooltip: &'static str, placement: Placement) -> ChromeIcon {
+    ChromeIcon {
         path,
         tooltip,
         placement,
-        IconSurface::Bar,
-        IconEmphasis::Idle,
-    )
+        motion: None,
+    }
+}
+
+/// 可选悬停动效的栏图标:播放状态留在元素内部,底栏不必为此持有新状态。
+#[derive(IntoElement)]
+pub struct ChromeIcon {
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    motion: Option<RowIcon>,
+}
+
+impl ChromeIcon {
+    pub fn with_motion(mut self, motion: RowIcon) -> Self {
+        self.motion = Some(motion);
+        self
+    }
+}
+
+impl RenderOnce for ChromeIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(icon) = self.motion else {
+            return icon_shell(
+                self.path,
+                self.path,
+                self.tooltip,
+                self.placement,
+                IconSurface::Bar,
+                IconEmphasis::Idle,
+            );
+        };
+        let state = window.use_keyed_state(self.path, cx, |_, _| RowMotion::default());
+        let snapshot = *state.read(cx);
+        // 托管 tooltip 已占用外壳的 on_hover;动画用独立、同尺寸的内层命中盒,
+        // 避免覆盖 tooltip 回调或触发 GPUI「重复注册 on_hover」的断言。
+        let animated = div()
+            .id("motion-trigger")
+            .w(px(icons::box_px(self.path)))
+            .h(px(icons::box_px(self.path)))
+            .child(row_icon(self.path, icon, snapshot))
+            .on_hover(move |hovered, _, cx| {
+                if !*hovered || cx.reduce_motion() {
+                    return;
+                }
+                state.update(cx, |state, cx| {
+                    let Some(wait) = state.start(icon) else {
+                        return;
+                    };
+                    let ticket = state.epoch();
+                    cx.notify();
+                    // 离开不截断动画;底栏收回也由定时器正常收尾,下次进入可重播。
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        this.update(cx, |state, cx| {
+                            if state.finish(ticket) {
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                });
+            });
+        icon_shell_with_content(
+            self.path,
+            animated,
+            self.tooltip,
+            self.placement,
+            IconSurface::Bar,
+            IconEmphasis::Idle,
+        )
+    }
 }
 
 /// 左柱导航图标:点击换页 + 「当前所在页」常亮,其余与 [`chrome_icon`] 逐项相同。
@@ -393,6 +459,25 @@ fn icon_shell(
     surface: IconSurface,
     emphasis: IconEmphasis,
 ) -> Stateful<Div> {
+    icon_shell_with_content(
+        id,
+        Icon::empty().path(path).size(px(icons::box_px(path))),
+        tooltip,
+        placement,
+        surface,
+        emphasis,
+    )
+}
+
+/// 动画只替换图形,命中盒与提示的身份始终稳定,移动图形不会反复触发悬停。
+fn icon_shell_with_content(
+    id: &'static str,
+    content: impl IntoElement,
+    tooltip: &'static str,
+    placement: Placement,
+    surface: IconSurface,
+    emphasis: IconEmphasis,
+) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -400,7 +485,7 @@ fn icon_shell(
         .text_color(rgb(emphasis.base(surface)))
         .hover(|s| s.text_color(rgb(emphasis.hovered())))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
-        .child(Icon::empty().path(path).size(px(icons::box_px(path))))
+        .child(content)
 }
 
 #[cfg(test)]

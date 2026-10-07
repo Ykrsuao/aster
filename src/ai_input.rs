@@ -174,7 +174,7 @@ impl AiInput {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("请输入您的问题...")
+                .placeholder("想做点什么？")
         });
         // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `RivusApp` 上,
         // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
@@ -216,7 +216,7 @@ impl Render for AiInput {
             // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
             //
             // **已知行为,本次刻意不动**:「卡外」对图层1 那些栏图标同样成立——点一下
-            // 底栏 Agent 图标,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
+            // 底栏搜索图标,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
             // 是行为变更而不是搬家,不在本次范围内。
             .on_mouse_down_out(|_, window, cx| window.blur(cx))
             .child(project_tray(&self.project, project_label))

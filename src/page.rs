@@ -12,11 +12,11 @@ use crate::assets::icons;
 /// **每一页的内容不在这里编码**,而是各渲染点自己 `match`(图层2 白纸在 `app.rs`、
 /// 面板内容在 `sidebar_panel.rs`)。不抽成 `has_content()` 之类的谓词:那样加页时
 /// 谓词给出的 `false` 是个静默默认,而 `match` 会让编译器逼你回答「这一页放什么」。
-/// 两处当前答案相同(只有会话页有内容)是巧合,不是共用的一个决定——工作台与知识库
+/// 两处当前答案相同(只有主页有内容)是巧合,不是共用的一个决定——工作台与知识库
 /// 各自的纸与面板都还没设计。
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Page {
-    /// 会话:输入卡那一页,也是当前唯一有内容的一页。
+    /// 主页:输入卡那一页,沿用原会话页路由身份。
     Chat,
     Workbench,
     Library,
@@ -38,12 +38,9 @@ impl Page {
 
     /// 左柱上那一枚图标,**兼作元素 id**(路径是编译期常量、不随选中态翻转,
     /// 所以不必像 `chrome_toggle` 那样把 id 与 path 分开传)。
-    ///
-    /// 会话用单气泡 message-square:双气泡曲线密集,13px 下会发虚
-    /// (见 CLAUDE.md 视觉准则)。
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Chat => icons::MESSAGE_SQUARE,
+            Self::Chat => icons::HOUSE,
             Self::Workbench => icons::LAYOUT_DASHBOARD,
             Self::Library => icons::LIBRARY,
         }
@@ -52,7 +49,7 @@ impl Page {
     /// 悬停提示的文案。左柱只有图标,这是页名唯一的露出处。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Chat => "会话",
+            Self::Chat => "主页",
             Self::Workbench => "工作台",
             Self::Library => "知识库",
         }
@@ -147,7 +144,7 @@ mod tests {
         }
     }
 
-    /// 启动页必须是有内容的那一页(当前只有会话页有),否则开机第一眼是一张白纸;
+    /// 启动页必须是有内容的那一页(当前只有主页有),否则开机第一眼是一张白纸;
     /// 它也必须在 `ALL` 里,否则左柱上一枚常亮都没有,读不出人在哪。
     #[test]
     fn the_default_page_is_the_one_with_content() {

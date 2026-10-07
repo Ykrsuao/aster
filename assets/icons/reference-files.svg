@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- 按参考图保留平页签、短斜肩与扁宽主体;1px 圆角不吞掉直边,两层错位 3px。 -->
+  <path d="M7.2 8.8V5.6A1.6 1.6 0 0 1 8.8 4H12L13.6 5.6H20A1.6 1.6 0 0 1 21.6 7.2V15.2A1.6 1.6 0 0 1 20 16.8H16.8"/>
+  <path d="M2.4 10.4A1.6 1.6 0 0 1 4 8.8H7.2L8.8 10.4H15.2A1.6 1.6 0 0 1 16.8 12V20A1.6 1.6 0 0 1 15.2 21.6H4A1.6 1.6 0 0 1 2.4 20Z"/>
+</svg>
