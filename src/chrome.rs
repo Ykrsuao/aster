@@ -102,6 +102,10 @@ pub const ICON_STROKE_PX: f32 = 1.;
 /// 时三处副本都不会跟着动。整像素这条由本模块测试守。
 pub const ICON_INSET: f32 = (BAR_SIZE - ICON_SIZE) / 2.;
 
+/// 选中底块四周各留 4px,21px 的奇数尺寸让 13px 图标继续落在整像素上。
+pub const NAV_ITEM_INSET: f32 = 4.;
+const NAV_ITEM_SIZE: f32 = ICON_SIZE + NAV_ITEM_INSET * 2.;
+
 /// 底栏相邻图标各自的衬距。
 pub const ICON_GAP_HALF: f32 = 8.;
 /// 底栏分隔线(与无线处等宽的透明线槽)的宽度。
@@ -306,18 +310,12 @@ impl RenderOnce for ChromeIcon {
     }
 }
 
-/// 左柱导航图标:点击换页 + 「当前所在页」常亮,其余与 [`chrome_icon`] 逐项相同。
+/// 左柱导航图标:当前页保留深色前景,并显示圆角矩形底块。
 ///
-/// **当前页取 `theme::ICON_CURRENT`,比 [`chrome_toggle`] 的 active 更深一档**——
-/// 两者都是「这一枚现在生效中」,但开关还有第二条通道(填实/空心换枚),颜色只是
-/// 帮腔;导航图标没有填实变体,颜色是唯一的通道,得自己走满一档。取哪一档由
-/// [`IconEmphasis`] 一处给出,调用方选不了。
+/// 2026-10-07 用户明确使用无描边的圆角底色,是 chrome 裸图标规则的例外。
+/// 所有页面保留相同尺寸,切页只改变底色,不移动图标。
 ///
-/// chrome 上禁止底色与描边,所以当前页只能用**前景亮度**这一档表达。会话面板的
-/// 入口行反过来:底色标当前页、图标不变(见 `sidebar_panel.rs` 的反馈规格)——那条
-/// 规格的前提是行上有底色可用,左柱没有。两处不是同一条规矩的两种写法。
-///
-/// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转(变的只有颜色),
+/// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转,
 /// 所以不必像 [`chrome_toggle`] 那样把 id 与 path 分开传。
 ///
 /// **与 [`chrome_toggle`] 刻意保持两个入口**,虽然形状已经一样(都是 id + 一个
@@ -338,6 +336,18 @@ pub fn chrome_nav(
         IconEmphasis::Idle
     };
     icon_shell(path, path, tooltip, placement, IconSurface::Bar, emphasis)
+        .w(px(NAV_ITEM_SIZE))
+        .h(px(NAV_ITEM_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .bg(if current {
+            rgb(theme::NAV_CURRENT_BG).into()
+        } else {
+            transparent_black()
+        })
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 

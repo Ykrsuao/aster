@@ -1,14 +1,17 @@
 use super::{Edge, EdgeSet, RivusApp};
 use crate::ai_input::{CARD_MIN_W, INPUT_MIN_WIDTH};
 use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
+use crate::folder_picker::PickOutcome;
+use crate::project::Project;
 use crate::reveal::{RevealHost as _, Timing};
 use crate::right_panel::layout::normal_max_width;
+use futures::channel::oneshot;
 use gpui::{
     point, px, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, Render,
     TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
-use std::time::Duration;
+use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
 
 /// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。
 ///
@@ -34,6 +37,25 @@ fn app_with_right_panel(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTes
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     toggle_right_panel(&app, &mut cx);
     (app, cx)
+}
+
+fn app_with_project(
+    cx: &mut TestAppContext,
+    project: Entity<Project>,
+) -> (Entity<RivusApp>, VisualTestContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut app = None;
+    let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| RivusApp::with_project(window, project, cx));
+        app = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    (app.unwrap(), cx)
 }
 
 fn toggle_right_panel(app: &Entity<RivusApp>, cx: &mut VisualTestContext) {
@@ -1331,16 +1353,18 @@ fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut 
     for mode in ["panel-mode-work", "panel-mode-code"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        for (label, chevron, empty, other_empty) in [
+        for (label, chevron, actions, empty, other_empty) in [
             (
                 "workspace-section-label",
                 "workspace-section-chevron",
+                "workspace-section-actions",
                 "workspace-section-empty",
                 "recent-section-empty",
             ),
             (
                 "recent-section-label",
                 "recent-section-chevron",
+                "recent-section-actions",
                 "recent-section-empty",
                 "workspace-section-empty",
             ),
@@ -1351,12 +1375,7 @@ fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut 
                 assert_eq!(label_bounds.center().y, chevron_bounds.center().y);
                 assert!(chevron_bounds.left() > label_bounds.right());
                 // 取操作区的实际边界，不拿 toggle 自身的宽度推导应可点击的空白。
-                let actions = bounds(&mut cx, "workspace-section-actions");
-                let right = if empty == "workspace-section-empty" {
-                    actions.left()
-                } else {
-                    actions.right()
-                };
+                let right = bounds(&mut cx, actions).left();
                 let click = match part {
                     "文字" => label_bounds.center(),
                     "箭头" => chevron_bounds.center(),
@@ -1416,7 +1435,13 @@ fn section_labels_chevrons_and_their_gap_toggle_only_their_own_content(cx: &mut 
 fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_it(
     cx: &mut TestAppContext,
 ) {
-    let (_, mut cx) = app_with_right_panel(cx);
+    // 工作区加号已有真实行为；这里只验折叠命中区，不能启动系统选择器。
+    let project = cx.new(|_| {
+        Project::with_picker(Box::new(|_, _, _| {
+            Box::pin(async { PickOutcome::Cancelled })
+        }))
+    });
+    let (_, mut cx) = app_with_project(cx, project);
     click_control(&mut cx, "workspace-section-toggle");
     click_control(&mut cx, "panel-mode-code");
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1431,19 +1456,24 @@ fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_i
 
     click_control(&mut cx, "workspace-section-toggle");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let actions = bounds(&mut cx, "workspace-section-actions");
-    let toggle = bounds(&mut cx, "workspace-section-toggle");
-    assert_eq!(actions.left(), toggle.right(), "折叠区域应延伸到操作区前");
     let half_icon = px(crate::assets::icons::box_px(crate::assets::icons::PLUS)) / 2.;
-    for x in [actions.left() + half_icon, actions.right() - half_icon] {
-        let click = point(x, actions.center().y);
-        // 操作图标先通过标题行 hover 显示，再发送实际点击。
-        cx.simulate_mouse_move(click, None, Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_click(click, Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("workspace-section-empty").is_some());
-        assert!(cx.debug_bounds("recent-section-empty").is_none());
+    for (actions, toggle) in [
+        ("workspace-section-actions", "workspace-section-toggle"),
+        ("recent-section-actions", "recent-section-toggle"),
+    ] {
+        let actions = bounds(&mut cx, actions);
+        let toggle = bounds(&mut cx, toggle);
+        assert_eq!(actions.left(), toggle.right(), "折叠区域应延伸到操作区前");
+        for x in [actions.left() + half_icon, actions.right() - half_icon] {
+            let click = point(x, actions.center().y);
+            // 操作图标先通过标题行 hover 显示，再发送实际点击。
+            cx.simulate_mouse_move(click, None, Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_click(click, Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("workspace-section-empty").is_some());
+            assert!(cx.debug_bounds("recent-section-empty").is_none());
+        }
     }
 
     push_bottom(&mut cx, 800.);
@@ -1460,4 +1490,108 @@ fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_i
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("workspace-section-empty").is_some());
     assert!(cx.debug_bounds("recent-section-empty").is_none());
+}
+
+/// 两个真实点击入口共用当前目录及进行中的选择，选定结果应直接回显到输入卡。
+#[gpui::test]
+fn workspace_create_and_input_tray_share_folder_selection(cx: &mut TestAppContext) {
+    fn click_entry(cx: &mut VisualTestContext, selector: &'static str) {
+        if selector == "workspace-section-create" {
+            // 隐藏图标尚未登记调试边界，先悬停始终占位的操作区，等图标画出再取命中盒。
+            let actions = bounds(cx, "workspace-section-actions");
+            let approach = point(bounds(cx, "content").center().x, actions.center().y);
+            cx.simulate_mouse_move(approach, None, Modifiers::none());
+            cx.simulate_mouse_move(actions.center(), None, Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let center = bounds(cx, selector).center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        cx.simulate_click(center, Modifiers::none());
+    }
+
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        let requests = Rc::new(RefCell::new(VecDeque::new()));
+        let project = cx.new({
+            let requests = requests.clone();
+            move |_| {
+                Project::with_picker(Box::new(move |_, initial_folder, _| {
+                    let (complete, result) = oneshot::channel();
+                    requests.borrow_mut().push_back((initial_folder, complete));
+                    Box::pin(async move { result.await.expect("测试必须完成每次选择") })
+                }))
+            }
+        });
+        let (_, mut cx) = app_with_project(cx, project.clone());
+        click_control(&mut cx, mode);
+        let initial_text_width = bounds(&mut cx, "project-tray-text").size.width;
+
+        click_entry(&mut cx, "workspace-section-create");
+        let (initial, complete) = requests
+            .borrow_mut()
+            .pop_front()
+            .expect("工作区加号应调用共享选择器");
+        assert_eq!(initial, None);
+        assert!(cx.debug_bounds("workspace-section-empty").is_some());
+        for entry in ["project-tray-text", "workspace-section-create"] {
+            click_entry(&mut cx, entry);
+            assert!(requests.borrow().is_empty(), "两个入口须共享重入保护");
+        }
+
+        let chosen = std::env::temp_dir().join("a");
+        complete.send(PickOutcome::Chosen(chosen.clone())).unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| assert_eq!(project.read(cx).label().as_deref(), Some("a")));
+        // 状态变了还不够：原来的引导语必须从实际绘制的托盘中消失。
+        let chosen_text_width = bounds(&mut cx, "project-tray-text").size.width;
+        assert!(
+            chosen_text_width < initial_text_width,
+            "托盘应重绘为文件夹名称"
+        );
+
+        click_entry(&mut cx, "project-tray-text");
+        let (initial, complete) = requests
+            .borrow_mut()
+            .pop_front()
+            .expect("托盘应调用同一个选择器");
+        assert_eq!(initial, Some(chosen.clone()));
+        click_entry(&mut cx, "workspace-section-create");
+        assert!(
+            requests.borrow().is_empty(),
+            "托盘选择期间加号不能再开选择器"
+        );
+        complete.send(PickOutcome::Cancelled).unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| assert_eq!(project.read(cx).label().as_deref(), Some("a")));
+        assert_eq!(
+            bounds(&mut cx, "project-tray-text").size.width,
+            chosen_text_width
+        );
+
+        click_entry(&mut cx, "project-tray-text");
+        let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
+        assert_eq!(initial, Some(chosen));
+        complete
+            .send(PickOutcome::Chosen(PathBuf::from("workspace-two")))
+            .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert_eq!(project.read(cx).label().as_deref(), Some("workspace-two"));
+        });
+        assert!(bounds(&mut cx, "project-tray-text").size.width > chosen_text_width);
+
+        // 托盘清除的也是加号所用的目录，且图标点击不能冒泡成再次选择。
+        click_entry(&mut cx, "project-tray-icon");
+        assert!(requests.borrow().is_empty());
+        cx.read(|cx| assert_eq!(project.read(cx).label(), None));
+        assert_eq!(
+            bounds(&mut cx, "project-tray-text").size.width,
+            initial_text_width
+        );
+        click_entry(&mut cx, "workspace-section-create");
+        let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
+        assert_eq!(initial, None);
+        complete.send(PickOutcome::Cancelled).unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("workspace-section-empty").is_some());
+    }
 }

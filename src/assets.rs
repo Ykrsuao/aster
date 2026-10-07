@@ -169,8 +169,7 @@ pub mod icons {
         // ── 左柱导航(sidebar.rs) ──
         HOUSE = "house";
         LAYOUT_DASHBOARD = "layout-dashboard";
-        // 书脊轮廓内缩较多,按用户选择以 14px 绘制盒轻微放大。
-        LIBRARY = "library" @ 14.;
+        LIBRARY = "library";
 
         // ── 底栏(status_bar.rs);左右面板图标随各自开合翻转 ──
         PANEL_LEFT = "panel-left";
@@ -214,6 +213,8 @@ pub mod icons {
         PLUS = "plus" @ 17.;
         // 同组的三点与加号共用盒高,保持垂直中心一致。
         ELLIPSIS = "ellipsis" @ 17.;
+        // 最近分组的新建按钮使用完整原图,保持静态。
+        SQUARE_PEN = "square-pen";
 
         // ── 会话面板入口行的分层动效(规格见 row_icon.rs) ──
         SQUARE_PEN_BOX = "square-pen-box";

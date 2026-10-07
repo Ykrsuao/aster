@@ -158,16 +158,14 @@ pub struct AiInput {
     state: Entity<TextareaState>,
     /// 当前工作文件夹(纯状态 Entity,不渲染;规则见 `project.rs`)。
     ///
-    /// 由本卡持有而不是根视图:当前唯一的读者与写者都是卡顶那条项目托盘。
-    /// 后端接上来若要读工作文件夹,那时再往上提——让编译器逼着做一次明确的搬迁,
-    /// 好过现在先放在根视图上当一个没人读的字段。
+    /// 根视图创建后与会话面板共享,两个选择入口始终操作同一个当前文件夹。
     project: Entity<Project>,
     /// 用户选定的 OpenDesign 字标,独立重绘波浪而不改变输入卡尺寸。
     wordmark: Entity<crate::wordmark::Wordmark>,
 }
 
 impl AiInput {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // 多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
         // Enter 提交、Shift+Enter 换行(submit_on_enter)
         let state = cx.new(|cx| {
@@ -188,7 +186,7 @@ impl AiInput {
         .detach();
         Self {
             state,
-            project: cx.new(|_| Project::new()),
+            project,
             wordmark: cx.new(crate::wordmark::Wordmark::new),
         }
     }
@@ -368,6 +366,7 @@ fn project_tray(
         .child(
             h_flex()
                 .id("project-tray-hit")
+                .debug_selector(|| "project-tray-hit".into())
                 .group("project-tray-hit")
                 .h_full()
                 // 允许整组收窄到托盘内容宽:flex 子项默认 min-width=内容宽,
@@ -393,6 +392,7 @@ fn project_tray(
                     let clear = project.clone();
                     div()
                         .id("project-tray-icon")
+                        .debug_selector(|| "project-tray-icon".into())
                         .flex()
                         .items_center()
                         .relative()
@@ -442,6 +442,7 @@ fn project_tray(
                 .child(
                     div()
                         .id("project-tray-text")
+                        .debug_selector(|| "project-tray-text".into())
                         // 长文件夹名不换行、超宽在中段打点(…),保留名称两头,
                         // 不画出托盘右缘;短文本不受影响。
                         .min_w_0()

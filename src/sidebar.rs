@@ -1,12 +1,12 @@
 use gpui::*;
 use gpui_component::{v_flex, Placement};
 
-use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP};
+use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET};
 use crate::page::{Page, Router};
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,这里只放导航图标(主页 /
-/// 工作台 / 知识库),点一枚换一页、当前页常亮。
+/// 工作台 / 知识库),点一枚换一页、当前页常亮并显示圆角底块。
 /// 顶部不放 Logo 角格——Logo 是唯一一枚,由 app.rs 单独钉在图层1 左上角。
 ///
 /// **只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
@@ -19,17 +19,18 @@ use crate::page::{Page, Router};
 pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
     let current = router.read(cx).current();
     let mut nav = v_flex()
+        .w_full()
         .items_center()
-        // 17px 对齐底栏相邻图标目视距(gap8+线槽1+gap8)
-        .gap(px(ICON_GAP))
-        .pt(px(10.));
+        // 扣掉底块内留白,保持图标原有的目视间距与顶部位置。
+        .gap(px(ICON_GAP - NAV_ITEM_INSET * 2.))
+        .pt(px(10. - NAV_ITEM_INSET));
     for page in Page::ALL {
         let router = router.clone();
         nav = nav.child(chrome_nav(
             page.icon(),
             page.label(),
             Placement::Right,
-            // 当前页常亮,读得出人在哪一页。亮法本身在 `chrome_nav` 里。
+            // 当前页的前景与圆角底块共用路由判据。
             page == current,
             move |_, cx| router.update(cx, |r, cx| r.go_to(page, cx)),
         ));

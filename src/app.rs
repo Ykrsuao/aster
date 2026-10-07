@@ -8,6 +8,7 @@ use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet}
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
 use crate::pane_header;
+use crate::project::Project;
 // `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
 use crate::reveal::RevealHost as _;
 use crate::right_panel::{RightPanel, DRAW_PRIORITY as RIGHT_PANEL_PRIORITY};
@@ -55,6 +56,11 @@ pub struct RivusApp {
 
 impl RivusApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project = cx.new(|_| Project::new());
+        Self::with_project(window, project, cx)
+    }
+
+    fn with_project(window: &mut Window, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
         // 三条边的透明让位块。数组位置**按构造即是** `Edge::index()`——由
         // `Edge::ALL` 生成,顺序不再是人工对齐的约定(见 edge_gesture 的
         // `all_is_ordered_by_index`)。轴与动画 key 也由 `Edge` 派生,构造点没有
@@ -62,12 +68,13 @@ impl RivusApp {
         // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
         let spacers = Edge::ALL.map(|edge| cx.new(|cx| EdgeSpacer::new(edge, cx)));
         let router = cx.new(|_| Router::new());
-        let sidebar_panel = cx.new(|cx| SidebarPanel::new(router.clone(), cx));
+        // 两个入口共用工作文件夹与选择中的状态,不能各自创建 Project。
+        let sidebar_panel = cx.new(|cx| SidebarPanel::new(router.clone(), project.clone(), cx));
         Self {
             spacers,
             sidebar_panel,
             right_panel: cx.new(RightPanel::new),
-            ai_input: cx.new(|cx| AiInput::new(window, cx)),
+            ai_input: cx.new(|cx| AiInput::new(project, window, cx)),
             router,
             gesture: EdgeGesture::new(),
         }

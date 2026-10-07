@@ -10,6 +10,7 @@ use crate::assets::icons;
 use crate::chrome::{hover_ink, DEFAULT_PANEL_WIDTH};
 use crate::drag_session::{self, ResizeHost};
 use crate::page::{Page, Router};
+use crate::project::Project;
 use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
@@ -179,6 +180,8 @@ pub struct SidebarPanel {
     /// 当前在哪一页。**自己 read,不由根视图下传**:`Render` 里拿不到外部参数,
     /// 而根视图另存一份再 set 同步就是漂移的形状(理由见 `page.rs` 的 [`Router`])。
     router: Entity<Router>,
+    /// 与输入卡托盘共用,工作区加号沿用同一选择流程和重入保护。
+    project: Entity<Project>,
     mode_switch: ModeSwitch,
     /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
     /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
@@ -225,7 +228,7 @@ impl ResizeHost for SidebarPanel {
 }
 
 impl SidebarPanel {
-    pub fn new(router: Entity<Router>, cx: &mut Context<Self>) -> Self {
+    pub fn new(router: Entity<Router>, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
         // 本面板初始即展开,首帧直接使用完整宽度,不播放启动展开动画。
         // 手动开合仍走 400ms 缓入缓出(与右侧面板同一档),档位在构造时就定下。
         let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
@@ -233,6 +236,7 @@ impl SidebarPanel {
             reveal: RevealController::new(spec, TargetState::Open, cx),
             resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH, ResizeEdge::Right),
             router,
+            project,
             mode_switch: ModeSwitch::new(),
             row_motion: [RowMotion::default(); PanelEntry::COUNT],
             sections_expanded: [true; 2],
@@ -565,11 +569,11 @@ fn list_section(
 }
 
 /// 显隐由标题行控制,悬停加深只作用于鼠标下的这一枚。
-fn workspace_icon(path: &'static str) -> Stateful<Div> {
+fn section_action_icon(path: &'static str) -> Stateful<Div> {
     div()
         .id(path)
         .group(path)
-        // 三点与加号共用 17px 命中盒,保持中心和间距一致。
+        // 分组操作共用 17px 命中盒,换图标时保持中心和间距一致。
         .size(px(icons::box_px(icons::PLUS)))
         .flex_none()
         .flex()
@@ -594,6 +598,19 @@ fn section_header(
     expanded: bool,
     entity: &Entity<SidebarPanel>,
 ) -> impl IntoElement {
+    // 最近保留静态新建图标;仅工作区加号接入已有的文件夹选择流程。
+    let create = section_action_icon(match section {
+        ListSection::Workspace => icons::PLUS,
+        ListSection::Recent => icons::SQUARE_PEN,
+    })
+    .debug_selector(move || format!("{}-create", section.key()))
+    .when(matches!(section, ListSection::Workspace), |icon| {
+        let entity = entity.clone();
+        icon.on_click(move |_, window, cx| {
+            let project = entity.read(cx).project.clone();
+            project.update(cx, |project, cx| project.pick(window, cx));
+        })
+    });
     let e = entity.clone();
     let toggle = h_flex()
         .id(section.key())
@@ -634,18 +651,17 @@ fn section_header(
                         }))),
                 ),
         );
-    let header = h_flex()
+    h_flex()
         .id((section.key(), 0_usize))
         .group(section.key())
         .w_full()
         .items_center()
         .justify_between()
-        .child(toggle);
-    if matches!(section, ListSection::Workspace) {
-        header.child(
+        .child(toggle)
+        .child(
             // 隐藏时保留位置,悬停只改变可见性,不挤动标题或下方空态。
             div()
-                .debug_selector(|| "workspace-section-actions".into())
+                .debug_selector(move || format!("{}-actions", section.key()))
                 .flex()
                 .items_center()
                 .flex_none()
@@ -655,13 +671,10 @@ fn section_header(
                 .top(px(1.))
                 .text_color(rgb(theme::PANEL_EMPTY_TEXT))
                 .invisible()
-                .group_hover(ListSection::Workspace.key(), |s| s.visible())
-                .child(workspace_icon(icons::ELLIPSIS))
-                .child(workspace_icon(icons::PLUS)),
+                .group_hover(section.key(), |s| s.visible())
+                .child(section_action_icon(icons::ELLIPSIS))
+                .child(create),
         )
-    } else {
-        header
-    }
 }
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
