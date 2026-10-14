@@ -1,4 +1,4 @@
-//! `vendor/gpui-component/` 六处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 八处本地补丁的存在性护栏。
 //!
 //! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
 //! 只有跑起来才看得出光标变粗或聚焦时先消失、tooltip 变迟钝或离开后拖尾、输入卡凭空长高 16px。
@@ -6,7 +6,7 @@
 //! (2026-09-21 随上游改名重核过一遍:`crates/ui` 现在叫 `crates/component`。)
 //!
 //! 两层校验各有分工:
-//! - **标记计数**恰为 6 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//! - **标记计数**恰为 8 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
 //!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
 //!   数的是标记**出现次数**而不是文件数:④ 与 ⑤ 同住 `base/src/tooltip.rs`,① 与 ⑥ 同住光标文件。
 //! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
@@ -17,7 +17,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// 补丁标记:六处补丁的注释统一以此开头,兼作计数锚点。
+/// 补丁标记:八处补丁的注释统一以此开头,兼作计数锚点。
 const MARKER: &str = "Local fork patch";
 const VENDOR: &str = "vendor/gpui-component/crates";
 
@@ -66,6 +66,16 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "⑥ 每次 start 都立即显示光标并重启计时,重复聚焦不能把已显示的光标反转为隐藏",
         "self.paused = false;\n        self.visible = false;\n        self.blink(self.epoch, cx);",
     ),
+    (
+        "base/src/scrollbar.rs",
+        "⑦ 滑块可配置长度缩放比例,绘制、命中与拖动共用缩放后的几何",
+        "length_scale: Option<f32>,",
+    ),
+    (
+        "component/src/message_scroller.rs",
+        "⑧ 消息区可单独绘制绑定内部列表的滚动条,无需修改全局主题",
+        "pub fn with_scrollbar_renderer<E: IntoElement>(",
+    ),
 ];
 
 #[test]
@@ -84,7 +94,7 @@ fn all_vendor_patches_are_still_applied() {
     }
 }
 
-/// 补丁总数锁死为 6:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 补丁总数锁死为 8:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
 /// 那份清单是换机重打补丁时唯一的依据。数的是标记出现次数(一个文件可以住两处补丁)。
 #[test]
 fn vendor_patch_count_is_pinned() {

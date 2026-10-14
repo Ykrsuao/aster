@@ -17,6 +17,11 @@ pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
 pub const BORDER_STRONG: u32 = 0xD0D5DD;
 /// 主内容内部的 1px 分隔线用浅中性灰,减轻视觉粗重感,不使用浮层阴影。
 pub const PANEL_DIVIDER: u32 = 0xEEEEEE;
+/// 左面板滚动分界在浅灰纸上加深一档，保持 1px 细线。
+pub const SIDEBAR_SCROLL_DIVIDER: u32 = 0xE2E2E2;
+/// 左面板与消息区共用浅色滚动条，悬停与拖动时加深。
+pub const SCROLLBAR_THUMB: u32 = 0xE0E0E0;
+pub const SCROLLBAR_THUMB_HOVER: u32 = 0xC4C4C4;
 /// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
 /// 实线灰边是"工具感"来源,浮起感交给阴影,边只留一根极淡的定形线。
 pub const CARD_BORDER: u32 = 0x10182812;

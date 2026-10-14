@@ -1,4 +1,11 @@
-use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use futures::{channel::oneshot, FutureExt as _, StreamExt as _};
 use gpui::{
@@ -83,6 +90,41 @@ fn folder(name: &str) -> PathBuf {
     std::env::temp_dir().join(name)
 }
 
+fn folders(project: &Entity<Project>, cx: &TestAppContext) -> Vec<PathBuf> {
+    project.read_with(cx, |project, _| project.folders().to_vec())
+}
+
+fn selected(project: &Entity<Project>, cx: &TestAppContext) -> Option<PathBuf> {
+    project.read_with(cx, |project, _| project.folder().map(ToOwned::to_owned))
+}
+
+struct WorkspaceDirectory(PathBuf);
+
+impl WorkspaceDirectory {
+    fn new() -> Self {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = folder(&format!(
+            "rivus-project-registry-{}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn create(&self, name: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+}
+
+impl Drop for WorkspaceDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct FolderView {
     project: Entity<Project>,
     rendered: Rc<RefCell<Vec<Option<String>>>>,
@@ -128,6 +170,7 @@ fn clearing_is_ignored_until_the_pending_pick_finishes(cx: &mut TestAppContext) 
 
     project.update(cx, |project, cx| project.clear(cx));
     assert_eq!(label(&project, cx), None);
+    assert_eq!(folders(&project, cx), vec![previous]);
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
 }
 
@@ -242,6 +285,7 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
                 let expected = previous
                     .as_ref()
                     .map(|_| "rivus-retained-workspace".to_string());
+                let expected_folders = previous.iter().cloned().collect::<Vec<_>>();
 
                 pick(&project, &mut visual);
                 let pending = picker.next_request();
@@ -250,10 +294,12 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
                     cx.run_until_parked();
                 }
                 assert_eq!(label(&project, cx), expected);
+                assert_eq!(folders(&project, cx), expected_folders);
                 assert_eq!(notifications.next().now_or_never(), None);
                 pending.finish(outcome);
                 cx.run_until_parked();
                 assert_eq!(label(&project, cx), expected);
+                assert_eq!(folders(&project, cx), expected_folders);
                 assert_eq!(notifications.next().now_or_never(), None);
 
                 pick(&project, &mut visual);
@@ -267,6 +313,192 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
             }
         }
     }
+}
+
+#[gpui::test]
+fn choosing_multiple_folders_keeps_their_full_paths_and_first_order(cx: &mut TestAppContext) {
+    let (project, mut visual, picker) = setup(cx);
+    let first = folder("rivus-first-parent").join("same-name");
+    let second = folder("rivus-second-parent").join("same-name");
+
+    for path in [&first, &second, &first] {
+        let previous = selected(&project, cx);
+        pick(&project, &mut visual);
+        let pending = picker.next_request();
+        assert_eq!(pending.initial_folder, previous);
+        pending.finish(PickOutcome::Chosen(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(selected(&project, cx).as_ref(), Some(path));
+    }
+
+    assert_eq!(folders(&project, cx), vec![first.clone(), second]);
+    let mut notifications = cx.notifications(&project);
+    pick(&project, &mut visual);
+    picker
+        .next_request()
+        .finish(PickOutcome::Chosen(first.clone()));
+    cx.run_until_parked();
+    assert_eq!(folders(&project, cx).len(), 2);
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    project.update(cx, |project, cx| project.clear(cx));
+    assert_eq!(selected(&project, cx), None);
+    assert_eq!(folders(&project, cx).len(), 2);
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    assert_eq!(pending.initial_folder, None);
+    pending.finish(PickOutcome::Cancelled);
+    cx.run_until_parked();
+    assert_eq!(folders(&project, cx).first(), Some(&first));
+}
+
+#[gpui::test]
+fn restored_folders_merge_legacy_selection_without_losing_offline_directories(
+    cx: &mut TestAppContext,
+) {
+    let directory = WorkspaceDirectory::new();
+    let first = directory.create("first");
+    let second = directory.create("second");
+    let selected_path = directory.create("legacy-selected");
+    let offline = directory.0.join("offline");
+    let alias = first.join("..").join("first");
+    let (project, _, _) = setup(cx);
+    let mut notifications = cx.notifications(&project);
+
+    project.update(cx, |project, cx| {
+        project.restore_folders(
+            vec![
+                first.clone(),
+                second.clone(),
+                alias,
+                offline.clone(),
+                PathBuf::from("relative-workspace"),
+            ],
+            Some(selected_path.clone()),
+            cx,
+        );
+    });
+    assert_eq!(
+        folders(&project, cx),
+        vec![
+            first.clone(),
+            second.clone(),
+            offline.clone(),
+            selected_path.clone(),
+        ]
+    );
+    assert_eq!(selected(&project, cx), Some(selected_path));
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+
+    // 当前选择丢失时仍保留列表;已取消的选择也不能被列表第一项悄悄代替。
+    for selection in [Some(offline.clone()), None] {
+        let restored = folders(&project, cx);
+        project.update(cx, |project, cx| {
+            project.restore_folders(restored.clone(), selection, cx);
+        });
+        assert_eq!(folders(&project, cx), restored);
+        assert_eq!(selected(&project, cx), None);
+    }
+
+    let (legacy, _, _) = setup(cx);
+    legacy.update(cx, |project, cx| {
+        project.restore_folders(Vec::new(), Some(first.clone()), cx);
+    });
+    assert_eq!(folders(&legacy, cx), vec![first.clone()]);
+    assert_eq!(selected(&legacy, cx), Some(first));
+}
+
+#[gpui::test]
+fn selecting_a_registered_folder_uses_its_original_path_and_respects_the_pending_picker(
+    cx: &mut TestAppContext,
+) {
+    let directory = WorkspaceDirectory::new();
+    let first = directory.create("first");
+    let second = directory.create("second");
+    let unregistered = directory.create("unregistered");
+    let offline = directory.0.join("offline");
+    let (project, mut visual, picker) = setup(cx);
+    project.update(cx, |project, cx| {
+        project.restore_folders(
+            vec![first.clone(), second.clone(), offline.clone()],
+            Some(second.clone()),
+            cx,
+        );
+    });
+
+    let mut notifications = cx.notifications(&project);
+    let alias = first.join("..").join("first");
+    assert!(project.update(cx, |project, cx| project.select_folder(&alias, cx)));
+    assert_eq!(selected(&project, cx), Some(first.clone()));
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    assert!(project.update(cx, |project, cx| project.select_folder(&first, cx)));
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    for path in [&unregistered, &offline] {
+        assert!(!project.update(cx, |project, cx| project.select_folder(path, cx)));
+        assert_eq!(selected(&project, cx), Some(first.clone()));
+    }
+    assert_eq!(notifications.next().now_or_never(), None);
+
+    pick(&project, &mut visual);
+    let pending = picker.next_request();
+    assert!(!project.update(cx, |project, cx| project.select_folder(&second, cx)));
+    project.update(cx, |project, cx| {
+        project.restore(second.clone(), cx);
+        project.restore_folders(vec![unregistered.clone()], Some(second.clone()), cx);
+    });
+    assert_eq!(selected(&project, cx), Some(first.clone()));
+    assert_eq!(
+        folders(&project, cx),
+        vec![first.clone(), second.clone(), offline]
+    );
+    pending.finish(PickOutcome::Cancelled);
+    cx.run_until_parked();
+
+    project.update(cx, |project, cx| project.clear(cx));
+    assert!(project.update(cx, |project, cx| project.select_folder(&second, cx)));
+    assert_eq!(selected(&project, cx), Some(second));
+    project.update(cx, |project, cx| project.restore(alias, cx));
+    assert_eq!(selected(&project, cx), Some(first));
+    assert_eq!(folders(&project, cx).len(), 3);
+    project.update(cx, |project, cx| project.restore(unregistered.clone(), cx));
+    assert_eq!(selected(&project, cx), Some(unregistered.clone()));
+    assert_eq!(folders(&project, cx).len(), 4);
+    assert_eq!(folders(&project, cx).last(), Some(&unregistered));
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn windows_folder_identity_ignores_case_without_rewriting_the_saved_path(cx: &mut TestAppContext) {
+    let directory = WorkspaceDirectory::new();
+    let original = directory.create("Mixed-Case");
+    let upper = PathBuf::from(original.to_str().unwrap().to_uppercase());
+    let offline = directory.0.join("Offline-Mixed-Case");
+    let offline_upper = PathBuf::from(offline.to_str().unwrap().to_uppercase());
+    let (project, mut visual, picker) = setup(cx);
+    project.update(cx, |project, cx| {
+        project.restore_folders(
+            vec![
+                original.clone(),
+                upper.clone(),
+                offline.clone(),
+                offline_upper,
+            ],
+            Some(upper.clone()),
+            cx,
+        );
+    });
+    assert_eq!(
+        folders(&project, cx),
+        vec![original.clone(), offline.clone()]
+    );
+    assert_eq!(selected(&project, cx), Some(original.clone()));
+
+    pick(&project, &mut visual);
+    picker.next_request().finish(PickOutcome::Chosen(upper));
+    cx.run_until_parked();
+    assert_eq!(folders(&project, cx), vec![original.clone(), offline]);
+    assert_eq!(selected(&project, cx), Some(original));
 }
 
 #[gpui::test]

@@ -11,7 +11,7 @@ use gpui_base::motion::{Transition, transition};
 use crate::{ActiveTheme as _, Disableable as _, IconName, StyledExt as _, button::Button};
 use crate::{
     button::ButtonVariants as _,
-    scroll::{ScrollableElement as _, ScrollableMask},
+    scroll::{ScrollableElement as _, ScrollableMask, Scrollbar},
 };
 
 const LIST_OVERDRAW: gpui::Pixels = px(400.);
@@ -176,6 +176,7 @@ pub struct MessageScroller {
     jump_button_transition: Duration,
     bottom_fade: Option<Hsla>,
     scrollbar: bool,
+    scrollbar_renderer: Option<Box<dyn FnOnce(Scrollbar) -> AnyElement>>,
     jump_button: bool,
     jump_button_label: SharedString,
 }
@@ -206,6 +207,7 @@ impl MessageScroller {
             jump_button_transition: JUMP_BUTTON_TRANSITION,
             bottom_fade: None,
             scrollbar: true,
+            scrollbar_renderer: None,
             jump_button: true,
             jump_button_label: "Jump to latest".into(),
         }
@@ -214,6 +216,20 @@ impl MessageScroller {
     /// Enable or disable the virtual-list scrollbar.
     pub fn scrollbar(mut self, scrollbar: bool) -> Self {
         self.scrollbar = scrollbar;
+        self
+    }
+
+    /// Local fork patch：给消息区单独设置滚动条外观，避免修改全局主题影响其他滚动区。
+    ///
+    /// 回调收到绑定内部虚拟列表、已有稳定 ID 的竖向滚动条，返回包含它的覆盖层。
+    /// 布局、视口和样式由调用方配置；`.scrollbar(false)` 仍关闭整个入口。
+    pub fn with_scrollbar_renderer<E: IntoElement>(
+        mut self,
+        renderer: impl FnOnce(Scrollbar) -> E + 'static,
+    ) -> Self {
+        self.scrollbar_renderer = Some(Box::new(move |scrollbar| {
+            renderer(scrollbar).into_any_element()
+        }));
         self
     }
 
@@ -329,6 +345,7 @@ impl RenderOnce for MessageScroller {
         let row_style = self.row_style;
         let jump_button_style = self.jump_button_style;
         let jump_button_renderer = self.jump_button_renderer;
+        let scrollbar_renderer = self.scrollbar_renderer;
         let mut renderer = self.renderer;
 
         // GPUI's `list` lays rows out at the full list width and offsets them
@@ -391,7 +408,18 @@ impl RenderOnce for MessageScroller {
                     )
                 },
             )
-            .when(self.scrollbar, |this| this.vertical_scrollbar(&list_state))
+            .when(self.scrollbar, |this| {
+                if let Some(renderer) = scrollbar_renderer {
+                    // 与内建覆盖层一样，拾取模式需让出底下的消息元素。
+                    this.when(!window.is_inspector_picking(cx), |this| {
+                        this.child(renderer(
+                            Scrollbar::vertical(&list_state).id((root_id.clone(), "scrollbar")),
+                        ))
+                    })
+                } else {
+                    this.vertical_scrollbar(&list_state)
+                }
+            })
             .refine_style(&self.content_style);
 
         div()

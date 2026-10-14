@@ -8,6 +8,8 @@
 //! ```text
 //! cargo run --example svgsim -- 13 1 assets/icons/*.svg              # 吸附后,每枚一行统计
 //! GRID=1 cargo run --example svgsim -- 13 1 assets/icons/folder.svg  # 顺带打印网格
+//! DOTS=1 GRID=1 cargo run --example svgsim -- 17 1 assets/icons/ellipsis.svg # 实心点吸附
+//! CROSS=1 GRID=1 cargo run --example svgsim -- 11 1 assets/icons/window-close.svg # 斜向分量补偿
 //! RAW=1 cargo run --example svgsim -- 13 0 assets/icons/folder.svg      # 不吸附,看原版直接缩的样子
 //! ```
 //!
@@ -23,7 +25,7 @@ mod icon_hint;
 
 use std::{env, fs, path::Path};
 
-use icon_hint::{hint, with_stroke_width, HintSpec};
+use icon_hint::{hint, hint_close_cross, hint_dots, with_stroke_width, HintSpec};
 use resvg::{tiny_skia, usvg};
 
 /// 与 gpui 的 `SMOOTH_SVG_SCALE_FACTOR` 同值。
@@ -37,6 +39,8 @@ fn main() {
     let raw = env::var_os("RAW").is_some();
     // 与发送箭头的资源入口相同:统一描边但保留原始几何。
     let preserve_geometry = env::var_os("PRESERVE_GEOMETRY").is_some();
+    let solid_dots = env::var_os("DOTS").is_some();
+    let close_cross = env::var_os("CROSS").is_some();
     let print_grid = env::var_os("GRID").is_some();
     let options = usvg::Options::default();
     for path in args {
@@ -48,7 +52,11 @@ fn main() {
                 box_px: size as f32,
                 stroke_px,
             };
-            let result = if preserve_geometry {
+            let result = if solid_dots {
+                hint_dots(&source, spec)
+            } else if close_cross {
+                hint_close_cross(&source, spec)
+            } else if preserve_geometry {
                 with_stroke_width(&source, spec)
             } else {
                 hint(&source, spec)

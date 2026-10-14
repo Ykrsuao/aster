@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures::future::LocalBoxFuture;
 use gpui::*;
@@ -14,10 +14,11 @@ use crate::folder_picker::{pick_folder, PickOutcome};
 type FolderPicker =
     Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
 
-/// 当前工作文件夹:点工作区加号或输入卡上方的项目托盘直接弹系统目录选择框,选定后文件夹名称
-/// 显示在托盘上;托盘图标此时变 ×,点它清空回默认引导语。
+/// 已添加的工作文件夹与当前选择:点工作区加号或输入卡上方的项目托盘直接弹系统目录选择框,
+/// 新目录加入工作区列表并在托盘选中;托盘图标此时变 ×,点它只清掉当前选择。
 /// 没有「项目」这层概念,也没有弹窗——一次点击 = 一次文件夹选择。
 pub struct Project {
+    folders: Vec<PathBuf>,
     folder: Option<PathBuf>,
     picking: bool,
     /// 内部依赖:生产走系统选择器,测试替换结局来源,仍执行同一条 pick 流程。
@@ -25,6 +26,74 @@ pub struct Project {
 }
 
 impl Project {
+    /// 按首次添加的顺序返回完整目录;同名但路径不同的文件夹分别保留。
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
+    /// 当前选中的完整目录。生产侧尚无读者(托盘只要 [`Self::label`]),测试据此核对选择。
+    #[cfg(test)]
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
+    /// 注册并选择一个有效目录;已登记的目录沿用首次添加时的路径写法。
+    pub fn restore(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if !self.picking && folder.is_dir() && self.register_and_select(folder) {
+            cx.notify();
+        }
+    }
+
+    /// 恢复列表与托盘选择。旧配置只有 selected,也会登记到列表里。
+    /// 已登记的绝对目录即使暂时离线也保留,避免下一次保存把它误删;离线目录不自动选中。
+    ///
+    /// **文件夹列表的跨重启持久化尚未接入**(原先随 Agent 配置一起存,Agent 暂时拆掉,
+    /// 见 `backup/agent-integration` 分支),目前只有测试借它批量登记目录。
+    #[cfg(test)]
+    pub fn restore_folders(
+        &mut self,
+        folders: Vec<PathBuf>,
+        selected: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.picking {
+            return;
+        }
+        let mut restored = Vec::new();
+        for path in folders.into_iter().chain(selected.iter().cloned()) {
+            if path.is_absolute() {
+                register_folder(&mut restored, path);
+            }
+        }
+        let selected = selected
+            .filter(|path| path.is_dir())
+            .and_then(|path| restored.iter().find(|folder| same_folder(folder, &path)))
+            .cloned();
+        if self.folders != restored || self.folder != selected {
+            self.folders = restored;
+            self.folder = selected;
+            cx.notify();
+        }
+    }
+
+    /// 从文件夹行新建前选中对应目录。已选中也算成功,选择器进行中不能抢改托盘。
+    pub fn select_folder(&mut self, folder: &Path, cx: &mut Context<Self>) -> bool {
+        if self.picking {
+            return false;
+        }
+        let Some(folder) = self
+            .folders
+            .iter()
+            .find(|existing| same_folder(existing, folder))
+            .filter(|folder| folder.is_dir())
+            .cloned()
+        else {
+            return false;
+        };
+        self.restore(folder, cx);
+        true
+    }
+
     pub fn new() -> Self {
         Self::with_picker(Box::new(pick_folder))
     }
@@ -33,6 +102,7 @@ impl Project {
     /// 测试替身从这里进来,重入保护、异步等待、结局落状态与通知都走同一条实现。
     pub(crate) fn with_picker(picker: FolderPicker) -> Self {
         Self {
+            folders: Vec::new(),
             folder: None,
             picking: false,
             picker,
@@ -48,7 +118,7 @@ impl Project {
         })
     }
 
-    /// 弹系统目录选择框(单选);选定即替换当前文件夹,取消/出错保持原状。
+    /// 弹系统目录选择框(单选);选定后登记并切换当前选择,取消/出错保持原状。
     /// 进行中重复点击被忽略。平台差异全在 [`crate::folder_picker`] 里,这里看不到。
     pub fn pick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.begin_pick() {
@@ -73,23 +143,28 @@ impl Project {
     /// 四条规则,以前全埋在 `pick` 那个 async 闭包里、一条也测不了:
     /// - **先解锁重入标志,再看结局**:放在 match 之前,以后往分支里加 early return
     ///   也漏不掉。漏一次托盘就永久点不动(标志再没人清)。
-    /// - 选定:替换文件夹并重绘。
+    /// - 选定:登记并选中文件夹,有变化才重绘。
     /// - 取消:保持原文件夹,**不重绘**——什么都没变,重绘是白费。
     /// - 出错:同取消,外加一行 stderr。界面上不报错:一次点击 = 一次选择,
     ///   失败就当没点过,不弹二次提示。
     fn apply_outcome(&mut self, outcome: PickOutcome) -> bool {
         self.finish_pick();
         match outcome {
-            PickOutcome::Chosen(path) => {
-                self.folder = Some(path);
-                true
-            }
+            PickOutcome::Chosen(path) => self.register_and_select(path),
             PickOutcome::Cancelled => false,
             PickOutcome::Failed(error) => {
                 eprintln!("folder picker failed: {error}");
                 false
             }
         }
+    }
+
+    fn register_and_select(&mut self, folder: PathBuf) -> bool {
+        let previous_len = self.folders.len();
+        let folder = register_folder(&mut self.folders, folder);
+        let changed = self.folder.as_ref() != Some(&folder) || self.folders.len() != previous_len;
+        self.folder = Some(folder);
+        changed
     }
 
     fn begin_pick(&mut self) -> bool {
@@ -105,7 +180,7 @@ impl Project {
         self.picking = false;
     }
 
-    /// 清掉当前文件夹,托盘回到默认引导语。
+    /// 只清掉当前选择,托盘回到默认引导语;已添加文件夹继续留在工作区列表。
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.picking {
             return;
@@ -115,6 +190,31 @@ impl Project {
             cx.notify();
         }
     }
+}
+
+fn register_folder(folders: &mut Vec<PathBuf>, folder: PathBuf) -> PathBuf {
+    if let Some(existing) = folders
+        .iter()
+        .find(|existing| same_folder(existing, &folder))
+    {
+        return existing.clone();
+    }
+    folders.push(folder.clone());
+    folder
+}
+
+fn same_folder(left: &Path, right: &Path) -> bool {
+    // 规范路径只用于身份比较,显示与持久化保留用户首次选择的路径。
+    // 已有路径可消掉 ..、符号链接与 Windows 长路径前缀;离线目录退回完整路径比较。
+    fn identity(path: &Path) -> PathBuf {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        #[cfg(windows)]
+        if let Some(path) = path.to_str() {
+            return PathBuf::from(path.to_lowercase());
+        }
+        path
+    }
+    identity(left) == identity(right)
 }
 
 #[cfg(test)]

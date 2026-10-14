@@ -10,7 +10,7 @@ use layout::PanelLayout;
 use crate::assets::icons;
 use crate::chrome::{panel_toggle, BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
-use crate::edge_gesture::{Edge, EdgeSet};
+use crate::edge_gesture::PointerRegion;
 use crate::pane_header;
 use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
@@ -74,7 +74,7 @@ pub struct RightPanel {
     reveal: RevealController,
     layout: PanelLayout,
     focus_handle: FocusHandle,
-    /// 实际绘制的按钮范围,只供边缘手势协调,不参与布局计算。
+    /// 经过裁切后仍可见的按钮范围,只供边缘手势协调,不参与布局计算。
     fullscreen_button_bounds: Option<Bounds<Pixels>>,
 }
 
@@ -111,28 +111,25 @@ impl RightPanel {
         ((self.current_size(now) - normal) / span).clamp(0., 1.)
     }
 
-    /// 本面板的控件要护住哪些边,不让边缘手势在鼠标去点它时把栏唤出来。
+    /// 按钮附近只收窄顶栏的展开入口，展开后的收回规则仍由手势模块统一处理。
     ///
-    /// **策略与数据同住**(2026-09-20 从 `app.rs` 搬来):当前只有全屏按钮,它靠近顶缘,
-    /// 所以只护顶边——不护的话鼠标去点它就会把顶栏唤出来、按钮当场移位。以前「只护 Top、
-    /// 只看右面板」那句写在根视图的 mouse-move 里,而按钮范围在这里:本面板再护一个控件要动
-    /// 两个文件。**只管本面板**:`app.rs` 仍把右面板写死为唯一供边者,别的面板要护边得在那里
-    /// 合并(`EdgeSet` 没有并集),不是往这里塞。
-    ///
-    /// 面板收着时由 `is_target_open` 挡——范围**不清**,见 [`Self::toggle`];按钮从未画过时范围
-    /// 为空,亦不护。
-    ///
-    /// 「只护顶边、不多护一条」由 `app/tests.rs::the_panel_button_holds_only_the_top_edge` 守
-    /// (2026-09-21 补):同组其它护边用例只读顶边垫片,把这里改成「除底边全护」它们照绿,
-    /// 而开着的左柱/底栏会因 held 边跳过收回判据(`EdgeGesture::on_move`)不再自动收回。
-    pub fn held_edges(&self, position: Point<Pixels>) -> EdgeSet {
-        let on_button = self.is_target_open()
+    /// 范围沿按钮实际可见列向上延伸到客户区顶缘，保留原有 4px 点击容差；
+    /// 不扩大到整个右面板，也不占布局空间。面板关闭或按钮尚未绘制时恢复普通手势。
+    pub fn pointer_region(&self, position: Point<Pixels>) -> PointerRegion {
+        let in_button_column = self.is_target_open()
             && self.fullscreen_button_bounds.is_some_and(|bounds| {
-                bounds
-                    .dilate(px(CONTROL_GESTURE_MARGIN))
-                    .contains(&position)
+                let bounds = bounds.dilate(px(CONTROL_GESTURE_MARGIN));
+                Bounds::new(
+                    point(bounds.left(), px(0.)),
+                    size(bounds.size.width, bounds.bottom()),
+                )
+                .contains(&position)
             });
-        EdgeSet::gather(|edge| edge == Edge::Top && on_button)
+        if in_button_column {
+            PointerRegion::FullscreenButton
+        } else {
+            PointerRegion::Normal
+        }
     }
 
     /// 底栏按钮开合。**按钮与拖拽收起的账刻意不同**,这里只放按钮独有的那几笔:
@@ -144,8 +141,8 @@ impl RightPanel {
     /// 显隐本身走 [`RevealHost::open`] / [`RevealHost::close`] 的默认实现,与拖拽收起同一条路。
     /// 这里**不再**清 `fullscreen_button_bounds`(2026-09-19 删):收回动画那 410ms 面板还在
     /// 渲染,每一帧的 paint 都会把范围重新写回去,那一句从没活过一帧;真正挡住「面板关了
-    /// 还护顶边」的是 [`Self::held_edges`] 里的 `is_target_open`,由
-    /// `app/tests.rs::closing_the_panel_removes_its_top_edge_protection` 守。
+    /// 还收窄顶缘入口」的是 [`Self::pointer_region`] 里的 `is_target_open`,由
+    /// `app/tests.rs::closing_the_panel_removes_its_fullscreen_button_region` 守。
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.target() {
             TargetState::Open => {
@@ -342,10 +339,13 @@ fn panel_controls(entity: &Entity<RightPanel>, fullscreen: bool) -> impl IntoEle
                 .child(
                     canvas(
                         |_, _, _| {},
-                        move |bounds, _, _, cx| {
-                            // 仅在绘制时替换范围;准备或复用元素不能清掉屏上的保护区。
+                        move |bounds, _, window, cx| {
+                            // 只认屏上实际可见部分；准备或复用元素不能清掉上一帧的有效范围。
+                            let visible = bounds.intersect(&window.content_mask().bounds);
                             measure.update(cx, |panel, _| {
-                                panel.fullscreen_button_bounds = Some(bounds);
+                                panel.fullscreen_button_bounds = (visible.size.width > px(0.)
+                                    && visible.size.height > px(0.))
+                                .then_some(visible);
                             });
                         },
                     )

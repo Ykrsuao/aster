@@ -16,6 +16,7 @@ mod resize_drag;
 mod reveal;
 mod right_panel;
 mod row_icon;
+mod scrollbar;
 mod sidebar;
 mod sidebar_panel;
 mod status_bar;

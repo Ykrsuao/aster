@@ -4,7 +4,7 @@ use gpui_component::{h_flex, v_flex};
 use crate::ai_input::{AiInput, INPUT_MIN_WIDTH};
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::drag_session;
-use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
+use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
 use crate::pane_header;
@@ -35,13 +35,8 @@ pub struct RivusApp {
     sidebar_panel: Entity<SidebarPanel>,
     /// 主内容区内的右面板,默认收起;与左侧一样跨页保留开合状态。
     right_panel: Entity<RightPanel>,
-    /// AI 输入卡。**自己管着编辑状态、聚焦契约与项目托盘**——根视图既不创建
-    /// `TextareaState`、也不接 Enter/Focus 事件、也不替它算「有没有内容」。
-    /// 打破「除 Entity 外一律纯函数」那条约定的理由记在 [`AiInput`] 的头注释里。
-    ///
-    /// **启动时构造一次,只在会话页渲染。** 于是切去别页再回来,草稿、已选工作
-    /// 文件夹都还在——状态活在 `Entity` 里,不随元素卸载消失。这是当前的行为,
-    /// 不是「暂时这样」:离开一页不该丢掉正在写的东西。
+    /// 输入卡(会话页的纸面内容)。启动时构造一次,换页保留草稿;
+    /// 编辑与焦点由它自己管理。
     ai_input: Entity<AiInput>,
     /// 当前在哪一页(左柱三枚导航图标切换)。**纯状态 Entity,不渲染**。
     ///
@@ -70,11 +65,12 @@ impl RivusApp {
         let router = cx.new(|_| Router::new());
         // 两个入口共用工作文件夹与选择中的状态,不能各自创建 Project。
         let sidebar_panel = cx.new(|cx| SidebarPanel::new(router.clone(), project.clone(), cx));
+        let ai_input = cx.new(|cx| AiInput::new(project, window, cx));
         Self {
             spacers,
             sidebar_panel,
             right_panel: cx.new(RightPanel::new),
-            ai_input: cx.new(|cx| AiInput::new(project, window, cx)),
+            ai_input,
             router,
             gesture: EdgeGesture::new(),
         }
@@ -89,7 +85,7 @@ impl RivusApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 三组边事实都由 `Edge::ALL` 派生(`EdgeSet::gather`):以前是三段手写的
+        // 两组生命周期事实都由 `Edge::ALL` 派生(`EdgeSet::gather`):以前是三段手写的
         // `left/top/bottom:` 字面量,对调两行编译照过。
         let target_open =
             EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_target_open());
@@ -98,14 +94,16 @@ impl RivusApp {
         // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
         let now = cx.background_executor().now();
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
-        // 「哪个控件护住哪条边」由右面板自己回答(`RightPanel::held_edges`,策略与按钮范围同住)。
-        // 它当前是唯一的供边者:别的面板日后要护边,合并要在这里做(`EdgeSet` 没有并集)。
-        let held = self.right_panel.read(cx).held_edges(ev.position);
+        // 两侧面板提供各自的实际交互范围，根视图只合并接线；手势规则集中在纯决策模块。
+        let region = match self.sidebar_panel.read(cx).pointer_region(ev.position, cx) {
+            PointerRegion::Normal => self.right_panel.read(cx).pointer_region(ev.position),
+            region => region,
+        };
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,
             EdgeLifecycle::new(target_open, occupied),
-            held,
+            region,
         );
         for edge in Edge::ALL {
             let spacer = &self.spacers[edge.index()];
@@ -125,10 +123,14 @@ impl Render for RivusApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
         let show_title_bar = self.right_panel.read(cx).is_target_open();
+        let show_chat_title = match page {
+            Page::Chat => true,
+            Page::Workbench | Page::Library => false,
+        };
         // 右面板的让位宽度要读「此刻占着行的那部分」,与它这一帧渲染的尺寸同源,
         // 所以这里也把时钟取出来。
         let now = cx.background_executor().now();
-        // 纸上放什么:会话页是输入卡;工作台与知识库当前是纯空白纸——那两页的内容
+        // 纸上放什么:会话页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
         //
         // **穷尽 match 而不是 `if page == Chat`**:加页时编译器会在这里点一次
@@ -246,6 +248,8 @@ impl Render for RivusApp {
                     .child(
                         h_flex()
                             .flex_1()
+                            // 中段按窗口余高收缩，长会话列表的滚动不能撑大整张纸。
+                            .min_h_0()
                             .child(self.spacers[Edge::Left.index()].clone())
                             .child(
                                 h_flex()
@@ -280,27 +284,24 @@ impl Render for RivusApp {
                                             .child(content_bounds)
                                             .child(
                                                 div()
+                                                    .debug_selector(|| "primary-body".into())
+                                                    .relative()
                                                     .flex_1()
                                                     .min_w_0()
+                                                    .min_h_0()
                                                     .h_full()
                                                     .flex()
-                                                    .flex_col()
-                                                    .children(
-                                                        show_title_bar.then(pane_header::title_bar),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .debug_selector(|| {
-                                                                "primary-body".into()
-                                                            })
-                                                            .flex_1()
-                                                            .min_h_0()
-                                                            .min_w_0()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .children(paper),
-                                                    ),
+                                                    .items_center()
+                                                    .justify_center()
+                                                    // 标题栏属于主区内部，不能另扣一行高度，
+                                                    // 否则空白输入卡的居中位置会下移半个栏高。
+                                                    // 背景先画,输入卡沿用自己的居中布局。
+                                                    .children(show_title_bar.then(|| {
+                                                        div().absolute().inset_0().child(
+                                                            pane_header::title_bar(show_chat_title),
+                                                        )
+                                                    }))
+                                                    .children(paper),
                                             )
                                             .child(
                                                 // 右面板的**让位块**:面板本身是绝对定位的

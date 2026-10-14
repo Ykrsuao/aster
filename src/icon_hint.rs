@@ -102,6 +102,88 @@ pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError>
     Ok(svg.replacen(root, &rewritten, 1))
 }
 
+/// 三点本是实心点,缩细描边却会在 r=1 的小圆里留下内孔。仅为这类图标把圆
+/// 转成实心圆盘:外径取整像素、外沿落在像素边界,避免 2px 点散到 3×3 灰边。
+/// 各圆心相对图标中心取整,保留等距与同一像素相位;普通小圆环仍由 `hint` 保形。
+pub fn hint_dots(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let grid = viewbox_size(svg)?;
+    let k = spec.box_px / grid;
+    let center = spec.box_px / 2.;
+    let mut result = with_stroke_width(svg, spec)?;
+    for tag in tags(svg)?
+        .into_iter()
+        .filter(|tag| is_element(tag, "circle"))
+    {
+        let diameter = (2. * attr(tag, "r")? * k + spec.stroke_px).round().max(1.);
+        let radius = diameter / 2.;
+        // 奇数盒容纳偶数直径时,整组向左上让半像素,不把三个圆心各自舍入成不等距。
+        let anchor = (center - radius).floor() + radius;
+        let coordinate = |value: f32| (anchor + ((value - grid / 2.) * k).round()) / k;
+        let circle = format!(
+            r#"<circle cx="{}" cy="{}" r="{}" fill="currentColor" stroke="none" />"#,
+            fmt_num(coordinate(attr(tag, "cx")?)),
+            fmt_num(coordinate(attr(tag, "cy")?)),
+            fmt_num(radius / k),
+        );
+        result = result.replacen(tag, &circle, 1);
+    }
+    Ok(result)
+}
+
+/// 关闭叉保留像素对齐的实心中线,两侧按 45° 的长度补偿覆盖率。纯单像素阶梯
+/// 的等效线宽只有 1/√2,会比最小化横线与最大化直边细;邻格各补 (√2−1)/2,
+/// 保持端头利落、四臂同重。交点取并集,不重复叠画,避免中心变成灰团。
+/// 只供窗口关闭图标调用,不改变普通斜线和曲线的保形规则。
+pub fn hint_close_cross(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let grid = viewbox_size(svg)?;
+    let k = spec.box_px / grid;
+    let mut result = with_stroke_width(svg, spec)?;
+    let tag = tags(svg)?
+        .into_iter()
+        .find(|tag| is_element(tag, "path"))
+        .ok_or_else(|| HintError::BadPath("关闭叉缺少路径".into()))?;
+    let (start, end) =
+        attr_span(tag, "d").ok_or_else(|| HintError::BadAttribute("关闭叉路径缺 d".into()))?;
+    let commands = parse_path(&tag[start..end])?;
+    let [Cmd::Move { to: a }, Cmd::Line { to: b }, Cmd::Move { to: c }, Cmd::Line { to: d }] =
+        commands.as_slice()
+    else {
+        return Err(HintError::BadPath("关闭叉必须由两条直线组成".into()));
+    };
+    if a.0 != a.1
+        || b.0 != b.1
+        || *c != (b.0, a.1)
+        || *d != (a.0, b.1)
+        || b.0 <= a.0
+        || (a.0 + b.0 - grid).abs() > 1e-3
+    {
+        return Err(HintError::BadPath("关闭叉必须是居中的对称斜叉".into()));
+    }
+    let first = (a.0 * k).floor() as i32;
+    let last = (b.0 * k).floor() as i32;
+    let size = fmt_num(1. / k);
+    let edge_coverage = ((spec.stroke_px * std::f32::consts::SQRT_2 - 1.) / 2.).clamp(0., 1.);
+    let mut pixels = String::new();
+    for x in first..=last {
+        for y in first..=last {
+            let distance = (x - y).abs().min((x + y - first - last).abs());
+            let coverage = match distance {
+                0 => 1.,
+                1 => edge_coverage,
+                _ => continue,
+            };
+            pixels.push_str(&format!(
+                r#"<rect x="{}" y="{}" width="{size}" height="{size}" fill="currentColor" fill-opacity="{}" stroke="none" />"#,
+                fmt_num(x as f32 / k),
+                fmt_num(y as f32 / k),
+                fmt_num(coverage),
+            ));
+        }
+    }
+    result = result.replacen(tag, &pixels, 1);
+    Ok(result)
+}
+
 /// 把一份 svg 文本按 `spec` 吸附,返回新的 svg 文本。
 pub fn hint(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let grid = viewbox_size(svg)?;

@@ -1,11 +1,12 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    card_icon, elevated_surface, hover_ink, IconSurface, SurfaceLevel, BAR_SIZE,
+    card_icon, elevated_surface, hover_ink, refined_tooltip, IconSurface, SurfaceLevel, BAR_SIZE,
     DEFAULT_PANEL_WIDTH, ICON_SIZE,
 };
 use crate::project::Project;
@@ -21,11 +22,13 @@ use crate::theme;
 /// 注意最后一步**不是二分的结果**:650 与 700 的中点是 675,680 是用户自己报的值,
 /// 没有推导依据,别去给它补一个——它比 650 大而没回到被否掉的 700,这是唯一的判断依据。
 ///
+/// 2026-10-10 用户要求再加宽,上限由 680 调到 740;消息行共用这档宽度,继续与输入卡对齐。
+///
 /// 之前那次「感觉没啥变化」的教训仍然在——**别用 1–2px 的微调**试探,那种幅度用户读不出来,
 /// 会合理怀疑没生效;要动就动到能一眼分辨的幅度,或者先夹出区间再走。
 ///
 /// 它只是**上限**,纸更窄时卡照旧自适应收窄(见 `CARD_MARGIN`)。所以它和 `CARD_MARGIN`
-/// 是两道闸:谁更紧谁生效。680 这档仍是上限这道的,余量很大(见
+/// 是两道闸:谁更紧谁生效。740 这档在常规窗口中仍由上限控制(见
 /// `app/tests.rs::the_input_card_stops_at_its_width_cap`;那条测试量到 left≠常量 就说明
 /// 边距那道闸已经接管,该往下收边距而不是继续调这里)。
 ///
@@ -34,7 +37,7 @@ use crate::theme;
 /// (`1320 − 680 = 640`,`640 / 2 = 320`,`320 + content 起点 100 = 420`)。原因是主内容
 /// 1320 与 `2 × CARD_MARGIN = 96` 都是偶数,抵消掉了。所以这里不必为了「整数像素」那条
 /// 准则强行取奇数——那条讲的是 31px 栏里的居中盒子,卡这种「容器与边距都偶数」的居中不适用。
-pub(crate) const CARD_MAX_W: f32 = 680.;
+pub(crate) const CARD_MAX_W: f32 = 740.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
@@ -97,7 +100,8 @@ pub(crate) const CARD_TEXT_SLACK: f32 = 29.;
 /// 底部图标行到卡底之间的留白。
 pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 
-/// 用户点名的**总高**(px,含描边与项目托盘)。
+/// 空白聊天时用户点名的**总高**(px,含描边与项目托盘)。
+/// 发送后隐藏托盘,只减少其 `BAR_SIZE` 占位,卡内竖向节奏保持不变。
 ///
 /// 2026-09-19 用户直接报了这个数(「135」),所以它不是从哪段推出来的、也不能被
 /// 哪一段的单独调整悄悄改掉——这条是需求本身。上一档是 132(来自「矮一点点」),
@@ -234,23 +238,23 @@ impl Render for AiInput {
                 .with_priority(1),
             );
 
-        let content = v_flex()
+        v_flex()
             .flex_1()
             .min_w_0()
             .max_w(px(CARD_MAX_W))
-            .mx(px(CARD_MARGIN));
-        let content = content.child(
-            div()
-                .w_full()
-                .mt(px(-WORDMARK_RAISE))
-                .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
-                .child(self.wordmark.clone()),
-        );
-        content.child(card)
+            .mx(px(CARD_MARGIN))
+            .child(
+                div()
+                    .w_full()
+                    .mt(px(-WORDMARK_RAISE))
+                    .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
+                    .child(self.wordmark.clone()),
+            )
+            .child(card)
     }
 }
 
-/// 模型选择(文字 + 下拉箭头):整体 hover 加深 + 手型;下拉菜单是后续工作。
+/// 模型选择器目前只是陈列入口,尚未接入任何模型配置。
 ///
 /// 静置色与同排的附件图标同源:都走 `IconSurface::Card`——输入卡三个着色点
 /// (附件图标、本控件、项目托盘)要同一档静置灰,各写一份 `theme::TEXT_MUTED`
@@ -258,6 +262,8 @@ impl Render for AiInput {
 fn model_selector() -> impl IntoElement {
     h_flex()
         .id("model-selector")
+        .debug_selector(|| "model-selector".into())
+        .min_w_0()
         .items_center()
         .gap(px(4.))
         .cursor_pointer()
@@ -265,7 +271,13 @@ fn model_selector() -> impl IntoElement {
         .hover(|s| s.text_color(rgb(hover_ink())))
         .child(
             // 常规字重:SEMIBOLD 在 12px 灰字上显重(2026-07-08 真机对比用户选定)
-            div().text_size(px(12.)).child("Selecta Model"),
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .text_size(px(12.))
+                .child("Selecta Model"),
         )
         .child(
             // 当前工具行已按中心对齐;旧的下移 2px 补偿会使下拉符号低于文字视觉中心。
@@ -291,11 +303,7 @@ fn is_sendable(draft: &str) -> bool {
     !draft.trim().is_empty()
 }
 
-/// 发送当前草稿。现阶段无后端,发送 = 清空回占位符;空草稿不动作。
-/// 返回是否真的发了出去。
-///
-/// 发送钮与 Enter 两个入口走同一条路径——**一条规则一个实现**。
-/// 将来会话管道接在这里,两个入口自然一起接上。
+/// 尚未接入后端:发送 = 清空草稿。Enter 与发送钮共用这条路径。
 fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> bool {
     input.update(cx, |state, cx| {
         if !is_sendable(&state.value()) {
@@ -306,14 +314,15 @@ fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App
     })
 }
 
-/// 发送圆钮:空内容呈浅灰禁用感、不可点;有内容黑色实钮,hover 变亮,点击发送
-/// (现阶段无后端,发送 = 清空回占位符;规则见 [`submit_draft`])。
+/// 发送钮:空草稿灰底不可点,有内容深底可点。
 fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
     let input = input.clone();
     div()
         .id("send-button")
+        .debug_selector(|| "send-button".into())
         // 直径即底部图标行的高度(见 `CARD_ICON_ROW_H`),不再各写一份 26。
         .size(px(CARD_ICON_ROW_H))
+        .flex_none()
         .rounded_full()
         .flex()
         .items_center()
@@ -323,6 +332,14 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
         } else {
             theme::BORDER_STRONG
         }))
+        .managed_tooltip_at(
+            Placement::Top,
+            refined_tooltip(if has_text {
+                "发送消息"
+            } else {
+                "输入消息后发送"
+            }),
+        )
         .child(
             // 尺寸在 assets::icons 登记表上;资源入口保留箭头几何,避免箭杆被吸偏半像素。
             Icon::empty()
@@ -333,6 +350,7 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
         .when(has_text, |btn| {
             btn.cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SEND_BG_HOVER)))
+                .active(|s| s.bg(rgb(theme::SEND_BG)))
                 .on_click(move |_, window, cx| {
                     submit_draft(&input, window, cx);
                 })
@@ -530,7 +548,47 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
 mod tests {
     // 只导要测的纯函数:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui
     // 的巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
-    use super::is_sendable;
+    use super::{is_sendable, AiInput};
+    use crate::project::Project;
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use gpui_component::input::InputEvent;
+
+    fn input_card(cx: &mut TestAppContext) -> (Entity<AiInput>, VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut visual = cx.add_empty_window().clone();
+        let input = visual.update(|window, cx| {
+            let project = cx.new(|_| Project::new());
+            cx.new(|cx| AiInput::new(project, window, cx))
+        });
+        (input, visual)
+    }
+
+    fn press_enter_with(draft: &str, input: &Entity<AiInput>, visual: &mut VisualTestContext) {
+        visual.update(|window, cx| {
+            let state = input.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.set_value(draft, window, cx);
+                cx.emit(InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                });
+            });
+        });
+        visual.run_until_parked();
+    }
+
+    /// 尚未接入后端:Enter 走发送路径,有内容的草稿被清空,空白草稿原样保留。
+    #[gpui::test]
+    fn enter_clears_only_a_sendable_draft(cx: &mut TestAppContext) {
+        let (input, mut visual) = input_card(cx);
+        press_enter_with("  \u{3000} ", &input, &mut visual);
+        visual.read(|cx| assert_eq!(input.read(cx).state.read(cx).value(), "  \u{3000} "));
+        press_enter_with("你好\n第二行", &input, &mut visual);
+        visual.read(|cx| assert_eq!(input.read(cx).state.read(cx).value(), ""));
+    }
 
     /// 空白草稿不可发送。这条同时决定发送钮的灰态与 Enter 的不动作——
     /// 两者共用本判据,不会出现「钮灰着 Enter 却能发」。

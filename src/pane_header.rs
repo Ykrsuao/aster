@@ -9,9 +9,20 @@ use crate::theme;
 const HEADER_HEIGHT: f32 = 40.;
 const DIVIDER_HEIGHT: f32 = 1.;
 
-/// 当前先留空栏位,后续标题内容放在这个入口内。
-pub fn title_bar() -> impl IntoElement {
-    header("content-title-bar", div())
+/// 会话页随栏位一起显示纯文字「聊天」标题,不另占正文高度。
+pub fn title_bar(show_chat_title: bool) -> impl IntoElement {
+    header(
+        "content-title-bar",
+        div().children(show_chat_title.then(|| {
+            div()
+                .debug_selector(|| "empty-chat-title".into())
+                .px(px(24.))
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(rgb(theme::ICON_STRONG))
+                .child("聊天")
+        })),
+    )
 }
 
 /// 标签尚未加入,现有面板控件保留在栏内右侧。

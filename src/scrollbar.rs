@@ -1,0 +1,47 @@
+//! 左面板与消息区共用滚动条外观，避免内嵌组件继续使用默认样式。
+
+use gpui::*;
+use gpui_component::{
+    h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+};
+
+use crate::theme;
+
+pub const EDGE_GAP: f32 = 3.;
+const THUMB_WIDTH: f32 = 6.;
+// 缩短的是比例长度，滚动范围仍由各自的真实内容决定。
+const LENGTH_SCALE: f32 = 0.6;
+
+pub fn vertical(scrollbar: Scrollbar, viewport_selector: &'static str) -> impl IntoElement {
+    h_flex()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .debug_selector(move || viewport_selector.into())
+                .relative()
+                .flex_1()
+                .h_full()
+                .child(
+                    scrollbar
+                        .mode(ScrollbarMode::Always)
+                        .viewport_from_layout()
+                        .styles(|styles| {
+                            styles
+                                .thumb(|thumb| {
+                                    thumb
+                                        .width(px(THUMB_WIDTH))
+                                        .inset(px(0.))
+                                        .radius(px(THUMB_WIDTH / 2.))
+                                        .length_scale(LENGTH_SCALE)
+                                        .bg(rgb(theme::SCROLLBAR_THUMB))
+                                })
+                                .thumb_hover(|thumb| thumb.bg(rgb(theme::SCROLLBAR_THUMB_HOVER)))
+                                .thumb_active(|thumb| thumb.bg(rgb(theme::SCROLLBAR_THUMB_HOVER)))
+                        }),
+                ),
+        )
+        // 留白由覆盖层承担，滑块在所有交互状态保持相同的宽度和位置。
+        .child(div().w(px(EDGE_GAP)).h_full().flex_none())
+}

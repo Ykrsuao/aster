@@ -5,7 +5,7 @@ use gpui::{AssetSource, SharedString};
 use rust_embed::RustEmbed;
 
 use crate::chrome::ICON_STROKE_PX;
-use crate::icon_hint::{hint, with_stroke_width, HintSpec};
+use crate::icon_hint::{hint, hint_close_cross, hint_dots, with_stroke_width, HintSpec};
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -65,19 +65,20 @@ fn hinted(path: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     let svg = std::str::from_utf8(bytes).with_context(|| format!("{path} 不是 UTF-8"))?;
     let spec = HintSpec {
         box_px: icons::box_px(path),
-        // 按图形校正分量:小圆减轻墨迹,加号保留静置透明度。
+        // 按图形校正线条分量;三点在下方单独吸附成实心圆盘。
         stroke_px: match path {
-            icons::ELLIPSIS => 0.9,
             icons::PLUS => 1.2,
-            // 13px house 的斜屋顶易显淡;1.1px 增强覆盖率,再加粗会让直边洇出灰边。
-            icons::HOUSE => 1.1,
             _ => ICON_STROKE_PX,
         },
     };
     // 14px 发送箭头的中轴在像素缝上:单列吸附会把杆右移半像素,头部却仍居中。
     // 只统一 1px 描边,保留原版几何;圆钮与图标尺寸都不变。
     // 截图自绘图标仍走普通吸附:保留分数坐标会把直线摊成相邻两列灰像素。
-    let result = if path == icons::ARROW_UP {
+    let result = if path == icons::ELLIPSIS {
+        hint_dots(svg, spec)
+    } else if path == icons::WINDOW_CLOSE {
+        hint_close_cross(svg, spec)
+    } else if path == icons::ARROW_UP {
         with_stroke_width(svg, spec)
     } else {
         hint(svg, spec)
@@ -166,10 +167,11 @@ pub mod icons {
     }
 
     declare_icons! {
-        // ── 左柱导航(sidebar.rs) ──
-        HOUSE = "house";
+        // ── 左柱导航与底部图标(sidebar.rs) ──
+        SPARKLE = "sparkle";
         LAYOUT_DASHBOARD = "layout-dashboard";
         LIBRARY = "library";
+        BOLT = "bolt";
 
         // ── 底栏(status_bar.rs);左右面板图标随各自开合翻转 ──
         PANEL_LEFT = "panel-left";
@@ -294,9 +296,10 @@ mod tests {
     /// folders、square-browser 与 file-diff 是同日右面板改为截图自绘图标后停用的资源。
     /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查,当前恢复 maximize / minimize。
     const RESERVED: &[&str] = &[
-        // 主页恢复 Lucide house,保留尝试过的 Tabler home-2 备查。
+        // 主页改名为 Agent 并改用 sparkle,旧房屋图标保留备查。
+        "icons/house.svg",
         "icons/home.svg",
-        // 主页与 Chat 按用户指定改用 house / messages-square,旧单气泡保留备查。
+        // 早期主页与 Chat 用过的单气泡保留备查。
         "icons/message-square.svg",
         "icons/message-circle.svg",
         // 模式切换器改用 Chat 气泡后保留旧代码图标备查。
@@ -544,7 +547,7 @@ mod tests {
     /// - **源规格统一**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
     ///   1.5 / 1.4 / 1.67 之间调描边、加 viewBox 内缩,全是 13px 盒里直接栅格化时代的
     ///   补偿,吸附之后统统没有意义;默认线宽由 `chrome::ICON_STROKE_PX` 决定,
-    ///   工作区三点与加号在资源入口分别校正线宽。
+    ///   加号在资源入口校正线宽,三点转成像素对齐的实心圆盘。
     /// - **吸附得了**:不认识的元素会让 `hint` 报错,运行时装载也报错,别等到屏上
     ///   看见一枚灰的才知道。
     /// - **吸附得对**:按登记表核对直线的像素中心;发送箭头为保持对称采用抗锯齿中轴,

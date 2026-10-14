@@ -1,6 +1,7 @@
-use super::{Edge, EdgeSet, RivusApp};
+use super::{Edge, RivusApp};
 use crate::ai_input::{CARD_MIN_W, INPUT_MIN_WIDTH};
 use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
+use crate::edge_gesture::{PointerRegion, NARROW_TRIGGER};
 use crate::folder_picker::PickOutcome;
 use crate::project::Project;
 use crate::reveal::{RevealHost as _, Timing};
@@ -83,6 +84,14 @@ fn click_control(cx: &mut VisualTestContext, selector: &'static str) {
     cx.simulate_mouse_move(point(center.x, center.y + px(60.)), None, Modifiers::none());
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.simulate_click(center, Modifiers::none());
+}
+
+fn show_actions(cx: &mut VisualTestContext, selector: &'static str) {
+    let actions = bounds(cx, selector);
+    let approach = point(bounds(cx, "content").center().x, actions.center().y);
+    cx.simulate_mouse_move(approach, None, Modifiers::none());
+    cx.simulate_mouse_move(actions.center(), None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn begin_right_panel_drag(cx: &mut VisualTestContext) -> Point<Pixels> {
@@ -442,8 +451,20 @@ fn bottom_bar_collapses_when_pointer_enters_right_panel(cx: &mut TestAppContext)
 #[gpui::test]
 fn top_bar_expands_above_right_panel(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
+    // 就在按钮列 4px 容差之外，仍应采用普通的 31px 入口与累计推动。
+    let x = bounds(&mut cx, "right-panel-fullscreen").left() - px(5.);
+    assert!(x > bounds(&mut cx, "right-panel").left());
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx)
+                .right_panel
+                .read(cx)
+                .pointer_region(point(x, px(20.))),
+            PointerRegion::Normal
+        );
+    });
     for y in [30., 20.] {
-        cx.simulate_mouse_move(point(px(1500.), px(y)), None, Modifiers::none());
+        cx.simulate_mouse_move(point(x, px(y)), None, Modifiers::none());
     }
     cx.read(|cx| {
         assert!(app.read(cx).spacers[Edge::Top.index()]
@@ -493,21 +514,83 @@ fn right_panel_resize_handle_covers_the_divider(cx: &mut TestAppContext) {
 #[gpui::test]
 fn right_panel_toggle_preserves_main_content_bounds(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
-    let open = bounds(&mut cx, "content");
-    assert_eq!(
-        bounds(&mut cx, "primary-body").top(),
-        bounds(&mut cx, "content-title-bar").bottom()
-    );
-    toggle_right_panel(&app, &mut cx);
-    assert_eq!(bounds(&mut cx, "content"), open);
-    assert!(cx.debug_bounds("content-title-bar").is_none());
-    assert_eq!(bounds(&mut cx, "primary-body").top(), open.top());
-    toggle_right_panel(&app, &mut cx);
-    assert_eq!(bounds(&mut cx, "content"), open);
-    assert_eq!(
-        bounds(&mut cx, "primary-body").top(),
-        bounds(&mut cx, "content-title-bar").bottom()
-    );
+    let content = bounds(&mut cx, "content");
+    for (index, panel_open) in [true, false, true].into_iter().enumerate() {
+        if index > 0 {
+            toggle_right_panel(&app, &mut cx);
+        }
+        assert_eq!(bounds(&mut cx, "content"), content);
+        let body = bounds(&mut cx, "primary-body");
+        assert_eq!(
+            (body.top(), body.bottom()),
+            (content.top(), content.bottom()),
+            "标题栏应放在主区内部，不能从正文的完整高度中另扣一行"
+        );
+        if panel_open {
+            let title = bounds(&mut cx, "content-title-bar");
+            let tabs = bounds(&mut cx, "right-panel-tab-bar");
+            assert_eq!(title.top(), body.top());
+            assert_eq!(title.left(), body.left());
+            assert_eq!(title.right(), body.right());
+            assert!(title.bottom() <= body.bottom());
+            assert_eq!(
+                (title.top(), title.bottom()),
+                (tabs.top(), tabs.bottom()),
+                "主区内部标题栏应与右面板标签栏齐高"
+            );
+        } else {
+            assert!(cx.debug_bounds("content-title-bar").is_none());
+        }
+    }
+}
+
+#[gpui::test]
+fn right_panel_toggle_keeps_chat_content_at_the_same_vertical_position(cx: &mut TestAppContext) {
+    let (app, mut visual) = app_with_right_panel(cx);
+    // 直接使用面板开关，避免为点击底栏而先展开底边垫片，混入另一种高度变化。
+    toggle_right_panel(&app, &mut visual);
+    for _ in 0..3 {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    let content = bounds(&mut visual, "content");
+    let card = bounds(&mut visual, "input-card");
+    assert!(visual.debug_bounds("empty-chat-title").is_none());
+    let bottom_open = visual.read(|cx| {
+        app.read(cx).spacers[Edge::Bottom.index()]
+            .read(cx)
+            .is_target_open()
+    });
+
+    for panel_open in [true, false] {
+        toggle_right_panel(&app, &mut visual);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(bounds(&mut visual, "content"), content);
+        visual.read(|cx| {
+            assert_eq!(
+                app.read(cx).right_panel.read(cx).is_target_open(),
+                panel_open
+            );
+            assert_eq!(
+                app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open(),
+                bottom_open,
+                "只比较右面板开合，底边垫片必须保持原状态"
+            );
+        });
+        let current_card = bounds(&mut visual, "input-card");
+        assert_eq!(
+            (current_card.top(), current_card.bottom()),
+            (card.top(), card.bottom()),
+            "输入卡不能被标题栏挤动：panel_open={panel_open}"
+        );
+        assert_eq!(
+            visual.debug_bounds("empty-chat-title").is_some(),
+            panel_open,
+            "「聊天」标题只随展开的右面板出现"
+        );
+    }
 }
 
 /// **拖到最宽之后再进全屏,面板不许先缩回去**(2026-09-18 用户报的:进全屏时面板看着
@@ -1045,6 +1128,115 @@ fn approaching_the_panel_button_does_not_expand_the_top_bar(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn fullscreen_button_column_uses_narrow_entry_and_normal_top_release(cx: &mut TestAppContext) {
+    fn settle(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Timing::Spacer.hide_delay());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    let (_, mut cx) = app_with_right_panel(cx);
+    let closed_content = bounds(&mut cx, "content");
+    let normal_panel = bounds(&mut cx, "right-panel");
+    let button = bounds(&mut cx, "right-panel-fullscreen");
+    assert_eq!(closed_content.top(), px(0.));
+
+    // 正常靠近按钮中心和透明点击范围的下沿，不应误展开顶栏。
+    for position in [
+        button.center(),
+        point(button.left() + px(2.), button.bottom() - px(2.)),
+    ] {
+        cx.simulate_mouse_move(
+            point(position.x, position.y + px(60.)),
+            None,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        settle(&mut cx);
+        assert_eq!(bounds(&mut cx, "content"), closed_content);
+        assert_eq!(bounds(&mut cx, "right-panel-fullscreen"), button);
+    }
+
+    let x = button.center().x;
+    for y in [NARROW_TRIGGER + 2., NARROW_TRIGGER + 1.] {
+        cx.simulate_mouse_move(point(x, px(y)), None, Modifiers::none());
+        settle(&mut cx);
+        assert_eq!(
+            bounds(&mut cx, "content"),
+            closed_content,
+            "完整视图按钮列在进入最顶端 6px 前不能唤出顶栏"
+        );
+    }
+    cx.simulate_mouse_move(point(x, px(NARROW_TRIGGER)), None, Modifiers::none());
+    settle(&mut cx);
+    let opened_content = bounds(&mut cx, "content");
+    assert_eq!(
+        opened_content.top(),
+        closed_content.top() + px(BAR_SIZE),
+        "按钮列从 7px 向上移动到 6px 就应展开顶栏，不能被按钮保护永久挡住"
+    );
+    assert_eq!(
+        bounds(&mut cx, "right-panel-fullscreen").top(),
+        button.top() + px(BAR_SIZE),
+        "按钮随顶栏展开后的正常布局移动"
+    );
+
+    cx.simulate_mouse_move(point(x, px(40.)), None, Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(
+        bounds(&mut cx, "content"),
+        opened_content,
+        "鼠标下移到 40px 收回线上时顶栏仍应保持展开"
+    );
+    cx.simulate_mouse_move(point(x, px(41.)), None, Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(
+        bounds(&mut cx, "content"),
+        closed_content,
+        "鼠标仍在按钮列内，下移超过 40px 也须收回顶栏"
+    );
+    assert_eq!(
+        bounds(&mut cx, "right-panel-fullscreen"),
+        button,
+        "收回后按钮回到正常布局位置，不应增加保位留白"
+    );
+
+    // 收回以后重新瞄准屏上的实际按钮，中心与下沿都应正常切换完整视图。
+    for (use_lower_padding, fullscreen) in [(false, true), (true, false)] {
+        let current_button = bounds(&mut cx, "right-panel-fullscreen");
+        let position = if use_lower_padding {
+            point(
+                current_button.left() + px(2.),
+                current_button.bottom() - px(2.),
+            )
+        } else {
+            current_button.center()
+        };
+        cx.simulate_mouse_move(
+            point(position.x, position.y + px(60.)),
+            None,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        settle(&mut cx);
+        assert_eq!(bounds(&mut cx, "content"), closed_content);
+        cx.simulate_click(position, Modifiers::none());
+        settle(&mut cx);
+        assert_eq!(bounds(&mut cx, "content"), closed_content);
+        assert_eq!(
+            bounds(&mut cx, "right-panel"),
+            if fullscreen {
+                closed_content
+            } else {
+                normal_panel
+            },
+            "在当前显示的按钮位置点击，应正常切换完整视图"
+        );
+    }
+}
+
+#[gpui::test]
 fn the_panel_fullscreen_button_is_centered_in_its_tab_bar(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     let panel = bounds(&mut cx, "right-panel");
@@ -1147,32 +1339,50 @@ fn the_fullscreen_buttons_padding_is_clickable_without_revealing_the_top_bar(
 }
 
 #[gpui::test]
-fn the_open_top_bar_stays_still_while_using_the_panel_button(cx: &mut TestAppContext) {
+fn returning_to_the_panel_button_uses_the_normal_top_release_line(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
+    let closed_content = bounds(&mut cx, "content");
+    let closed_button = bounds(&mut cx, "right-panel-fullscreen");
     for y in [30., 20.] {
         cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
     }
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let button = bounds(&mut cx, "right-panel-fullscreen");
-    let center = point(
-        button.origin.x + button.size.width / 2.,
-        button.origin.y + button.size.height / 2.,
-    );
-    cx.simulate_mouse_move(
-        point(center.x, button.origin.y + px(1.)),
-        None,
-        Modifiers::none(),
-    );
-    cx.simulate_mouse_move(center, None, Modifiers::none());
+    assert_eq!(button.top(), closed_button.top() + px(BAR_SIZE));
+    let on_release = point(button.center().x, px(40.));
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel.read(cx).pointer_region(on_release),
+            PointerRegion::FullscreenButton
+        );
+    });
+    cx.simulate_mouse_move(on_release, None, Modifiers::none());
     cx.read(|cx| {
         assert!(app.read(cx).spacers[Edge::Top.index()]
             .read(cx)
             .is_target_open());
     });
     assert_eq!(bounds(&mut cx, "right-panel-fullscreen"), button);
-    cx.simulate_click(center, Modifiers::none());
-    assert_eq!(bounds(&mut cx, "right-panel-fullscreen"), button);
 
-    cx.simulate_mouse_move(point(px(1000.), px(80.)), None, Modifiers::none());
+    cx.simulate_mouse_move(point(on_release.x, px(41.)), None, Modifiers::none());
+    cx.read(|cx| {
+        assert!(!app.read(cx).spacers[Edge::Top.index()]
+            .read(cx)
+            .is_target_open());
+    });
+    cx.executor().advance_clock(Timing::Spacer.hide_delay());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(bounds(&mut cx, "content"), closed_content);
+    assert_eq!(
+        bounds(&mut cx, "right-panel-fullscreen"),
+        closed_button,
+        "顶栏收回后按钮按正常布局回位，不保留旧坐标或额外留白"
+    );
+
+    // 等收回后再从实际显示的按钮取点击坐标。
+    click_control(&mut cx, "right-panel-fullscreen");
+    assert_eq!(bounds(&mut cx, "right-panel"), bounds(&mut cx, "content"));
     cx.read(|cx| {
         assert!(!app.read(cx).spacers[Edge::Top.index()]
             .read(cx)
@@ -1181,13 +1391,12 @@ fn the_open_top_bar_stays_still_while_using_the_panel_button(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn leaving_the_panel_button_sideways_does_not_release_a_queued_top_gesture(
-    cx: &mut TestAppContext,
-) {
+fn leaving_the_button_column_sideways_does_not_spend_an_old_top_push(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
     let button = bounds(&mut cx, "right-panel-fullscreen");
     let x = button.origin.x + button.size.width / 2.;
-    let y = button.origin.y + button.size.height - px(2.);
+    // 位于普通 31px 入口内、窄 6px 入口外，横向离开时不能兑现之前的向上位移。
+    let y = button.center().y;
     cx.simulate_mouse_move(point(x, y + px(60.)), None, Modifiers::none());
     cx.simulate_mouse_move(point(x, y), None, Modifiers::none());
     cx.simulate_mouse_move(point(button.origin.x - px(20.), y), None, Modifiers::none());
@@ -1196,14 +1405,38 @@ fn leaving_the_panel_button_sideways_does_not_release_a_queued_top_gesture(
             .read(cx)
             .is_target_open());
     });
+    cx.simulate_mouse_move(
+        point(button.left() - px(20.), y - px(10.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.read(|cx| {
+        assert!(app.read(cx).spacers[Edge::Top.index()]
+            .read(cx)
+            .is_target_open());
+    });
 }
 
 #[gpui::test]
-fn closing_the_panel_removes_its_top_edge_protection(cx: &mut TestAppContext) {
+fn closing_the_panel_removes_its_fullscreen_button_region(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
     let button = bounds(&mut cx, "right-panel-fullscreen");
     let x = button.origin.x + button.size.width / 2.;
+    let top_entry = point(x, px(NARROW_TRIGGER));
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel.read(cx).pointer_region(top_entry),
+            PointerRegion::FullscreenButton
+        );
+    });
     click_right_panel_toggle(&mut cx);
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel.read(cx).pointer_region(top_entry),
+            PointerRegion::Normal,
+            "目标刚收回时就应停用旧按钮列，不等收回动画卸载"
+        );
+    });
     cx.simulate_mouse_move(point(x, px(80.)), None, Modifiers::none());
     cx.executor()
         .advance_clock(Duration::from_millis(panel_close_ms()));
@@ -1215,6 +1448,10 @@ fn closing_the_panel_removes_its_top_edge_protection(cx: &mut TestAppContext) {
     }
     cx.read(|cx| {
         assert!(!app.read(cx).right_panel.read(cx).is_target_open());
+        assert_eq!(
+            app.read(cx).right_panel.read(cx).pointer_region(top_entry),
+            PointerRegion::Normal
+        );
         assert!(app.read(cx).spacers[Edge::Top.index()]
             .read(cx)
             .is_target_open());
@@ -1222,14 +1459,32 @@ fn closing_the_panel_removes_its_top_edge_protection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_panel_button_protection_tracks_window_resizing(cx: &mut TestAppContext) {
+fn the_fullscreen_button_region_tracks_window_resizing(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
+    let old_button = bounds(&mut cx, "right-panel-fullscreen");
     cx.simulate_resize(size(px(1000.), px(600.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let button = bounds(&mut cx, "right-panel-fullscreen");
     let center = point(
         button.origin.x + button.size.width / 2.,
         button.origin.y + button.size.height / 2.,
     );
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel.read(cx);
+        assert_eq!(
+            panel.pointer_region(center),
+            PointerRegion::FullscreenButton
+        );
+        assert_eq!(
+            panel.pointer_region(point(center.x, px(NARROW_TRIGGER))),
+            PointerRegion::FullscreenButton
+        );
+        assert_eq!(
+            panel.pointer_region(point(old_button.center().x, px(NARROW_TRIGGER))),
+            PointerRegion::Normal,
+            "缩放后旧按钮列不能继续使用窄顶缘规则"
+        );
+    });
     cx.simulate_mouse_move(point(center.x, center.y + px(60.)), None, Modifiers::none());
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.read(|cx| {
@@ -1238,10 +1493,18 @@ fn the_panel_button_protection_tracks_window_resizing(cx: &mut TestAppContext) {
             .is_target_open());
     });
     assert_eq!(bounds(&mut cx, "right-panel-fullscreen"), button);
+    for y in [NARROW_TRIGGER + 1., NARROW_TRIGGER] {
+        cx.simulate_mouse_move(point(center.x, px(y)), None, Modifiers::none());
+    }
+    cx.read(|cx| {
+        assert!(app.read(cx).spacers[Edge::Top.index()]
+            .read(cx)
+            .is_target_open());
+    });
 }
 
 #[gpui::test]
-fn preparing_a_panel_render_keeps_the_last_painted_button_protected(cx: &mut TestAppContext) {
+fn preparing_a_panel_render_keeps_the_last_painted_button_region(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
     let button = bounds(&mut cx, "right-panel-fullscreen");
     let center = point(
@@ -1254,10 +1517,16 @@ fn preparing_a_panel_render_keeps_the_last_painted_button_protected(cx: &mut Tes
         size(px(1600.), px(900.)),
         |window, cx| {
             panel.update(cx, |panel, cx| {
-                assert!(panel.held_edges(center).get(Edge::Top));
+                assert_eq!(
+                    panel.pointer_region(center),
+                    PointerRegion::FullscreenButton
+                );
                 // 准备元素不代表新一帧已经绘制,此时仍应使用屏上的按钮范围。
                 let _ = panel.render(window, cx);
-                assert!(panel.held_edges(center).get(Edge::Top));
+                assert_eq!(
+                    panel.pointer_region(center),
+                    PointerRegion::FullscreenButton
+                );
             });
             gpui::div()
         },
@@ -1266,31 +1535,260 @@ fn preparing_a_panel_render_keeps_the_last_painted_button_protected(cx: &mut Tes
     cx.run_until_parked();
 }
 
-/// 全屏按钮**只护顶边,不多护一条**;按钮之外一条都不护。
-///
-/// 同组其它护边用例只读顶边垫片、或只问 `.get(Edge::Top)`:把 `held_edges` 改成「除底边
-/// 全护」它们照绿,而后果在屏上——先唤出左柱再把鼠标移到全屏钮上,左柱因 held 边跳过
-/// 收回判据(`EdgeGesture::on_move`)不再自动收回。这条盯的是**整个集合**,不是顶边那一位。
+/// 窄顶缘只属于实际按钮列及原有 4px 容差，向上延伸后也不能覆盖整个面板顶部。
 #[gpui::test]
-fn the_panel_button_holds_only_the_top_edge(cx: &mut TestAppContext) {
+fn the_fullscreen_button_region_covers_only_its_button_column(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
-    let button = bounds(&mut cx, "right-panel-fullscreen");
-    let center = point(
-        button.origin.x + button.size.width / 2.,
-        button.origin.y + button.size.height / 2.,
-    );
-    let off_button = point(center.x, center.y + px(60.));
-    cx.read(|cx| {
-        let panel = app.read(cx).right_panel.read(cx);
+    for top_open in [false, true] {
+        if top_open {
+            let x = bounds(&mut cx, "right-panel-fullscreen").center().x;
+            for y in [NARROW_TRIGGER + 1., NARROW_TRIGGER] {
+                cx.simulate_mouse_move(point(x, px(y)), None, Modifiers::none());
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(bounds(&mut cx, "content").top(), px(BAR_SIZE));
+        }
+        let button = bounds(&mut cx, "right-panel-fullscreen");
+        let center = button.center();
+        cx.read(|cx| {
+            let panel = app.read(cx).right_panel.read(cx);
+            for position in [
+                center,
+                point(center.x, px(0.)),
+                point(center.x, px(1.)),
+                point(center.x, px(NARROW_TRIGGER)),
+                point(button.left() - px(3.), center.y),
+                point(button.left() - px(3.), px(1.)),
+                point(center.x, button.bottom() + px(3.)),
+            ] {
+                assert_eq!(
+                    panel.pointer_region(position),
+                    PointerRegion::FullscreenButton,
+                    "按钮列含原有容差，按钮下移后也须连接客户区顶缘：{position:?}"
+                );
+            }
+            for position in [
+                point(button.left() - px(5.), center.y),
+                point(button.left() - px(5.), px(1.)),
+                point(button.right() + px(5.), center.y),
+                point(center.x, button.bottom() + px(5.)),
+                point(center.x, px(-1.)),
+            ] {
+                assert_eq!(
+                    panel.pointer_region(position),
+                    PointerRegion::Normal,
+                    "按钮列外或客户区顶缘以外仍应使用普通规则：{position:?}"
+                );
+            }
+        });
+    }
+}
+
+/// 列表的空白和滚动条共用窄边入口与原收回线；卸载后的旧范围不能改变手势。
+#[gpui::test]
+fn sidebar_bottom_gesture_covers_the_whole_active_scroll_viewport(cx: &mut TestAppContext) {
+    use crate::edge_gesture::PointerRegion;
+    use crate::page::Page;
+
+    fn assert_list_bottom_flow(app: &Entity<RivusApp>, cx: &mut VisualTestContext, x: Pixels) {
+        let window_bottom = cx.update(|window, _| window.viewport_size().height);
+        let closed_viewport = bounds(cx, "sidebar-session-lists");
+        // 从窄带外向下移动一像素即进入，不依赖普通边缘手势的累计推动距离。
+        for distance in [7., 6.] {
+            cx.simulate_mouse_move(
+                point(x, window_bottom - px(distance)),
+                None,
+                Modifiers::none(),
+            );
+        }
+        cx.read(|cx| {
+            assert!(
+                app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open(),
+                "列表空白和两侧留白也应在进入 6px 底缘时立即唤出底栏：x={x}"
+            );
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = bounds(cx, "sidebar-session-lists");
+        let on_track = point(
+            viewport.right() - px(crate::scrollbar::EDGE_GAP + 1.),
+            viewport.bottom() - px(BAR_SIZE * 2.),
+        );
+        assert!(window_bottom - on_track.y > px(BAR_SIZE * 2.));
+        cx.read(|cx| {
+            assert_eq!(
+                app.read(cx)
+                    .sidebar_panel
+                    .read(cx)
+                    .pointer_region(on_track, cx),
+                PointerRegion::SessionList,
+                "滚动条轨道位于列表视口内"
+            );
+        });
+        cx.simulate_mouse_move(on_track, None, Modifiers::none());
+        cx.read(|cx| {
+            assert!(
+                !app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open(),
+                "仍在列表内向上超过原收回线就应关闭底栏，不必移到主区"
+            );
+        });
+        cx.executor()
+            .advance_clock(Timing::Spacer.hide_delay() + Duration::from_millis(10));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(
-            panel.held_edges(center),
-            EdgeSet::gather(|edge| edge == Edge::Top),
-            "按钮上只该护顶边"
+            bounds(cx, "sidebar-session-lists"),
+            closed_viewport,
+            "鼠标留在列表内，底栏收回后也须恢复完整列表视口"
+        );
+
+        let outside = bounds(cx, "content").center();
+        cx.read(|cx| {
+            assert_eq!(
+                app.read(cx)
+                    .sidebar_panel
+                    .read(cx)
+                    .pointer_region(outside, cx),
+                PointerRegion::Normal
+            );
+        });
+        cx.simulate_mouse_move(outside, None, Modifiers::none());
+        cx.read(|cx| {
+            assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open());
+        });
+    }
+
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project.clone());
+    let viewport = bounds(&mut cx, "sidebar-session-lists");
+    let below_content = point(viewport.center().x, viewport.bottom() - px(1.));
+    assert!(bounds(&mut cx, "recent-section-empty").bottom() < below_content.y);
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx)
+                .sidebar_panel
+                .read(cx)
+                .pointer_region(below_content, cx),
+            PointerRegion::SessionList,
+            "短列表下方的空白仍属于列表视口"
+        );
+    });
+    assert_list_bottom_flow(&app, &mut cx, below_content.x);
+
+    // 长列表把内容延伸到窗口底部，两侧留白沿用相同的窄边入口。
+    project.update(&mut cx, |project, cx| {
+        let folders = (0..30)
+            .map(|index| std::env::temp_dir().join(format!("rivus-edge-sidebar-{index}")))
+            .collect();
+        project.restore_folders(folders, None, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = bounds(&mut cx, "sidebar-session-lists");
+    let near_bottom = point(viewport.center().x, viewport.bottom() - px(1.));
+    assert!(bounds(&mut cx, "recent-section-empty").bottom() > viewport.bottom());
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx)
+                .sidebar_panel
+                .read(cx)
+                .pointer_region(near_bottom, cx),
+            PointerRegion::SessionList
+        );
+    });
+    for x in [viewport.left() + px(1.), viewport.right() - px(1.)] {
+        cx.read(|cx| {
+            assert_eq!(
+                app.read(cx)
+                    .sidebar_panel
+                    .read(cx)
+                    .pointer_region(point(x, near_bottom.y), cx),
+                PointerRegion::SessionList,
+                "会话行两侧留白仍属于列表视口"
+            );
+        });
+        assert_list_bottom_flow(&app, &mut cx, x);
+    }
+
+    let (router, panel) = cx.read(|cx| {
+        let app = app.read(cx);
+        (app.router.clone(), app.sidebar_panel.clone())
+    });
+    for page in [Page::Workbench, Page::Library] {
+        router.update(&mut cx, |router, cx| router.go_to(page, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("sidebar-session-lists").is_none());
+        cx.read(|cx| {
+            assert_eq!(
+                panel.read(cx).pointer_region(near_bottom, cx),
+                PointerRegion::Normal,
+                "切换页面后不能复用旧列表的范围"
+            );
+        });
+    }
+
+    router.update(&mut cx, |router, cx| router.go_to(Page::Chat, cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.read(|cx| {
+        assert_eq!(
+            panel.read(cx).pointer_region(near_bottom, cx),
+            PointerRegion::SessionList
+        );
+    });
+    panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+    // 目标刚收回、旧 ScrollHandle 几何还在时就须恢复普通规则，不押在下一次绘制上。
+    cx.read(|cx| {
+        assert!(!panel.read(cx).is_target_open());
+        assert_eq!(
+            panel.read(cx).pointer_region(near_bottom, cx),
+            PointerRegion::Normal
+        );
+    });
+}
+
+#[gpui::test]
+fn sidebar_bottom_gesture_ignores_the_clipped_area_during_reopen(cx: &mut TestAppContext) {
+    use crate::edge_gesture::PointerRegion;
+
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
+    panel.update(&mut cx, |panel, cx| panel.close(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, panel_close_ms());
+    assert!(cx.debug_bounds("sidepanel").is_none());
+
+    panel.update(&mut cx, |panel, cx| panel.open(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, panel_close_ms() / 4);
+    let visible = bounds(&mut cx, "sidepanel");
+    let layout = bounds(&mut cx, "sidebar-session-lists");
+    assert!(
+        visible.size.width > px(0.) && visible.size.width < layout.size.width,
+        "重开动画中应只露出一部分固定宽度的列表：面板 {visible:?}，列表 {layout:?}"
+    );
+    // 只从实际绘制边界取点；内部布局保持原宽度，不能拿它当作已经露出的交互区。
+    let inside = point(visible.center().x, layout.center().y);
+    let outside = point((visible.right() + layout.right()) / 2., layout.center().y);
+    assert!(visible.contains(&inside) && layout.contains(&inside));
+    assert!(layout.contains(&outside) && !visible.contains(&outside));
+    assert!(bounds(&mut cx, "content").contains(&outside));
+    cx.read(|cx| {
+        assert_eq!(
+            panel.read(cx).pointer_region(inside, cx),
+            PointerRegion::SessionList,
+            "已经露出的列表部分仍须使用列表底缘规则"
         );
         assert_eq!(
-            panel.held_edges(off_button),
-            EdgeSet::default(),
-            "按钮之外一条都不该护"
+            panel.read(cx).pointer_region(outside, cx),
+            PointerRegion::Normal,
+            "固定布局内尚未露出的部分实际属于主区，不能套用列表的窄底缘规则"
         );
     });
 }
@@ -1492,17 +1990,437 @@ fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_i
     assert!(cx.debug_bounds("recent-section-empty").is_none());
 }
 
-/// 两个真实点击入口共用当前目录及进行中的选择，选定结果应直接回显到输入卡。
+/// 恢复目录的首帧就展开，折叠状态不随分组、模式、面板开合或右侧操作复位。
+#[gpui::test]
+fn workspace_shows_restored_folder_on_first_render(cx: &mut TestAppContext) {
+    let project = cx.new(|_| {
+        Project::with_picker(Box::new(|_, _, _| {
+            panic!("文件夹行及其右侧操作不能启动目录选择器")
+        }))
+    });
+    let selected = std::env::temp_dir();
+    project.update(cx, |project, cx| project.restore(selected.clone(), cx));
+    let (_, mut cx) = app_with_project(cx, project.clone());
+
+    assert!(cx.debug_bounds("workspace-section-empty").is_none());
+    assert!(bounds(&mut cx, "workspace-folder-0-name").size.width > px(0.));
+    assert!(cx.debug_bounds("workspace-folder-0-chevron").is_none());
+    assert!(cx.debug_bounds("workspace-folder-0-more").is_none());
+    assert!(cx.debug_bounds("workspace-folder-0-create").is_none());
+    let folder = bounds(&mut cx, "workspace-folder-0-toggle");
+    let empty = bounds(&mut cx, "workspace-folder-0-empty");
+    assert!(empty.top() >= folder.bottom(), "子空态应在文件夹行下方");
+    assert!(empty.left() > folder.left(), "子空态应向文件夹内缩进");
+    let expanded_recent_top = bounds(&mut cx, "recent-section-toggle").top();
+
+    let folder_actions = bounds(&mut cx, "workspace-folder-0-actions");
+    let recent_actions = bounds(&mut cx, "recent-section-actions");
+    assert_eq!(
+        folder.right(),
+        folder_actions.left(),
+        "操作区不属于折叠命中区"
+    );
+    assert_eq!(folder_actions.size, recent_actions.size);
+    assert_eq!(folder_actions.left(), recent_actions.left());
+    show_actions(&mut cx, "recent-section-actions");
+    let recent_buttons = [
+        (
+            "workspace-folder-0-more",
+            bounds(&mut cx, "recent-section-more"),
+        ),
+        (
+            "workspace-folder-0-create",
+            bounds(&mut cx, "recent-section-create"),
+        ),
+    ];
+    show_actions(&mut cx, "workspace-folder-0-actions");
+    for (selector, recent_button) in recent_buttons {
+        let button = bounds(&mut cx, selector);
+        assert_eq!(button.size, recent_button.size);
+        assert_eq!(button.left(), recent_button.left());
+    }
+
+    click_control(&mut cx, "workspace-folder-0-toggle");
+    assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+    assert!(cx.debug_bounds("recent-section-empty").is_some());
+    assert!(
+        bounds(&mut cx, "recent-section-toggle").top() < expanded_recent_top,
+        "折叠文件夹应移除子空态占位"
+    );
+
+    click_control(&mut cx, "workspace-section-toggle");
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_none());
+    click_control(&mut cx, "workspace-section-toggle");
+    assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+
+    for mode in ["panel-mode-code", "panel-mode-work"] {
+        click_control(&mut cx, mode);
+        assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+    }
+
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.executor()
+        .advance_clock(Duration::from_millis(panel_close_ms()));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("sidepanel").is_none());
+
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+
+    click_control(&mut cx, "workspace-folder-0-name");
+    assert!(cx.debug_bounds("workspace-folder-0-empty").is_some());
+    for expanded in [true, false] {
+        if !expanded {
+            click_control(&mut cx, "workspace-folder-0-name");
+            assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        }
+        show_actions(&mut cx, "workspace-folder-0-actions");
+        for selector in ["workspace-folder-0-more", "workspace-folder-0-create"] {
+            let center = bounds(&mut cx, selector).center();
+            cx.simulate_mouse_move(center, None, Modifiers::none());
+            cx.simulate_click(center, Modifiers::none());
+            assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+            assert_eq!(
+                cx.debug_bounds("workspace-folder-0-empty").is_some(),
+                expanded,
+                "{selector} 的点击不能折叠或展开文件夹"
+            );
+        }
+    }
+    assert!(cx.debug_bounds("workspace-folder-0-chevron").is_none());
+    click_control(&mut cx, "workspace-folder-0-name");
+    assert!(cx.debug_bounds("workspace-folder-0-empty").is_some());
+    assert_eq!(
+        bounds(&mut cx, "recent-section-toggle").top(),
+        expanded_recent_top
+    );
+    cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(selected.as_path())));
+}
+
+/// 滚轮、滑块和轨道共用列表滚动，顶部入口固定，分割线只在离开列表顶部后显示。
+#[gpui::test]
+fn long_workspace_lists_do_not_move_the_input_card_or_grow_the_main_content(
+    cx: &mut TestAppContext,
+) {
+    fn scrollbar_thumb(visual: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        let viewport = bounds(visual, "sidebar-session-scrollbar-viewport");
+        visual.update(|window, _| {
+            let colors: [gpui::Background; 2] = [
+                gpui::rgb(crate::theme::SCROLLBAR_THUMB).into(),
+                gpui::rgb(crate::theme::SCROLLBAR_THUMB_HOVER).into(),
+            ];
+            let scale = window.scale_factor();
+            let viewport = viewport.scale(scale);
+            // 取真实绘制的滑块，不复制组件内部的长度、位置或拖动公式。
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    colors.contains(&quad.background)
+                        && viewport.contains(&quad.bounds.center())
+                        && quad.content_mask.bounds.contains(&quad.bounds.center())
+                        && quad.bounds.size.height > quad.bounds.size.width
+                        && quad.bounds.size.height < viewport.size.height
+                })
+                .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
+        })
+    }
+
+    fn scroll_divider(visual: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        let viewport = bounds(visual, "sidebar-session-lists");
+        visual.update(|window, _| {
+            let color: gpui::Background = gpui::rgb(crate::theme::SIDEBAR_SCROLL_DIVIDER).into();
+            let scale = window.scale_factor();
+            let viewport = viewport.scale(scale);
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    quad.background == color
+                        && viewport.contains(&quad.bounds.center())
+                        && quad.content_mask.bounds.contains(&quad.bounds.center())
+                        && quad.bounds.size.width > quad.bounds.size.height
+                })
+                .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
+        })
+    }
+
+    fn draw(visual: &mut VisualTestContext) {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn assert_fixed(visual: &mut VisualTestContext, expected: &[(&'static str, Bounds<Pixels>)]) {
+        for (selector, before) in expected {
+            assert_eq!(
+                bounds(visual, selector),
+                *before,
+                "滚动列表或拖动滑块不能移动固定内容、调整面板宽度：{selector}"
+            );
+        }
+    }
+
+    let project = cx.new(|_| Project::new());
+    let selected = std::env::temp_dir();
+    project.update(cx, |project, cx| project.restore(selected.clone(), cx));
+    let (_, mut visual) = app_with_project(cx, project.clone());
+    let fixed = [
+        "input-card",
+        "primary-body",
+        "sidepanel",
+        "sidepanel-resize-handle",
+        "panel-mode-work",
+        "panel-mode-code",
+        "panel-entry-new-task",
+        "panel-entry-project",
+        "panel-entry-extensions",
+    ]
+    .map(|selector| (selector, bounds(&mut visual, selector)));
+    assert!(scrollbar_thumb(&mut visual).is_none(), "短列表无需显示滑块");
+    assert!(
+        scroll_divider(&mut visual).is_none(),
+        "短列表顶部不显示分割线"
+    );
+
+    let mut folders = vec![selected.clone()];
+    folders.extend((0..30).map(|index| selected.join(format!("rivus-long-sidebar-{index}"))));
+    project.update(&mut visual, |project, cx| {
+        project.restore_folders(folders.clone(), Some(selected.clone()), cx);
+    });
+    draw(&mut visual);
+    assert_fixed(&mut visual, &fixed);
+    let viewport = bounds(&mut visual, "sidebar-session-lists");
+    let scrollbar_viewport = bounds(&mut visual, "sidebar-session-scrollbar-viewport");
+    let extensions = bounds(&mut visual, "panel-entry-extensions");
+    assert_eq!(viewport.top() - extensions.bottom(), px(12.));
+    assert_eq!(
+        bounds(&mut visual, "workspace-section-toggle").top() - viewport.top(),
+        px(12.),
+        "滚动边界应平分扩展与工作区之间原有的 24px 间距"
+    );
+    assert_eq!(scrollbar_viewport.top(), viewport.top());
+    assert_eq!(scrollbar_viewport.bottom(), viewport.bottom());
+    let initial_thumb = scrollbar_thumb(&mut visual).expect("长列表应显示可拖动的滑块");
+    project.update(&mut visual, |project, cx| {
+        project.restore_folders(folders[..16].to_vec(), Some(selected.clone()), cx);
+    });
+    draw(&mut visual);
+    assert!(
+        scrollbar_thumb(&mut visual)
+            .expect("减少部分内容后列表仍可滚动")
+            .size
+            .height
+            > initial_thumb.size.height,
+        "内容减少时滑块应按比例变长，不能被固定长度或上限钉住"
+    );
+    project.update(&mut visual, |project, cx| {
+        project.restore_folders(folders.clone(), Some(selected.clone()), cx);
+    });
+    draw(&mut visual);
+    assert_eq!(scrollbar_thumb(&mut visual), Some(initial_thumb));
+    assert_eq!(
+        initial_thumb.right(),
+        bounds(&mut visual, "sidepanel").right() - px(3.),
+        "滑块应与面板右缘保持三像素空隙"
+    );
+    let first_folder = bounds(&mut visual, "workspace-folder-0-toggle");
+    let middle_folder = bounds(&mut visual, "workspace-folder-4-toggle");
+    let scroll_extent = bounds(&mut visual, "recent-section-empty").bottom() - viewport.bottom();
+    assert!(
+        scroll_divider(&mut visual).is_none(),
+        "长列表在顶部也不显示分割线"
+    );
+    for position in [
+        extensions.center(),
+        point(viewport.center().x, viewport.top() - px(1.)),
+    ] {
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            ..Default::default()
+        });
+        draw(&mut visual);
+        assert_eq!(
+            bounds(&mut visual, "workspace-folder-0-toggle"),
+            first_folder,
+            "分割线以上的滚轮不能移动下方列表"
+        );
+        assert!(scroll_divider(&mut visual).is_none());
+    }
+
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
+        ..Default::default()
+    });
+    draw(&mut visual);
+    assert!(
+        bounds(&mut visual, "workspace-folder-4-toggle").top() < middle_folder.top(),
+        "滚轮必须实际移动文件夹列表"
+    );
+    let scrolled_thumb = scrollbar_thumb(&mut visual).expect("滚动后滑块应继续显示");
+    assert!(
+        scrolled_thumb.top() > initial_thumb.top(),
+        "滑块须反映滚轮位置"
+    );
+    let divider = scroll_divider(&mut visual).expect("滚轮离开顶部后应画出分割线");
+    let panel = bounds(&mut visual, "sidepanel");
+    assert_eq!(
+        divider,
+        Bounds::new(
+            point(panel.left(), viewport.top()),
+            size(panel.size.width, px(1.)),
+        ),
+        "分割线应固定在滚动视口顶部，两端贴齐面板边缘"
+    );
+    assert_fixed(&mut visual, &fixed);
+
+    let grab = scrolled_thumb.center();
+    let bottom = point(grab.x, scrollbar_viewport.bottom() - px(1.));
+    visual.simulate_mouse_move(grab, None, Modifiers::none());
+    draw(&mut visual);
+    assert_eq!(
+        scrollbar_thumb(&mut visual)
+            .expect("悬停后滑块应继续显示")
+            .size,
+        scrolled_thumb.size,
+        "悬停滚动条不能改变滑块尺寸"
+    );
+    visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+    draw(&mut visual);
+    assert_eq!(
+        scrollbar_thumb(&mut visual)
+            .expect("按下后滑块应继续显示")
+            .size,
+        scrolled_thumb.size,
+        "拖动滚动条不能改变滑块尺寸"
+    );
+    let middle = point(grab.x, scrollbar_viewport.center().y);
+    visual.simulate_mouse_move(middle, MouseButton::Left, Modifiers::none());
+    draw(&mut visual);
+    assert!(
+        (bounds(&mut visual, "workspace-folder-0-toggle").top() - first_folder.top()
+            + scroll_extent / 2.)
+            .abs()
+            <= px(1.),
+        "缩短滑块后拖到轨道中点，列表仍应滚到真实范围的中点"
+    );
+    visual.simulate_mouse_move(bottom, MouseButton::Left, Modifiers::none());
+    draw(&mut visual);
+    visual.simulate_mouse_up(bottom, MouseButton::Left, Modifiers::none());
+    draw(&mut visual);
+    let recent = bounds(&mut visual, "recent-section-toggle");
+    let recent_empty = bounds(&mut visual, "recent-section-empty");
+    assert!(
+        recent.top() >= viewport.top() && recent_empty.bottom() <= viewport.bottom(),
+        "把滑块拖到底必须能看到列表末尾的最近分组：视口 {viewport:?}，分组 {recent:?}，空态 {recent_empty:?}"
+    );
+    assert_eq!(
+        scroll_divider(&mut visual),
+        Some(divider),
+        "拖动滑块不能移动分割线"
+    );
+    assert_fixed(&mut visual, &fixed);
+
+    let bottom_thumb = scrollbar_thumb(&mut visual).expect("拖到底后滑块应继续显示");
+    let track_above = point(bottom_thumb.center().x, scrollbar_viewport.top() + px(1.));
+    visual.simulate_mouse_move(track_above, None, Modifiers::none());
+    visual.simulate_click(track_above, Modifiers::none());
+    draw(&mut visual);
+    assert_eq!(
+        bounds(&mut visual, "workspace-folder-0-toggle"),
+        first_folder,
+        "点击滑块上方的轨道必须能回到列表顶部"
+    );
+    assert!(
+        scroll_divider(&mut visual).is_none(),
+        "轨道回顶后应隐藏分割线: {:?}",
+        scroll_divider(&mut visual)
+    );
+    assert_fixed(&mut visual, &fixed);
+
+    let top_thumb = scrollbar_thumb(&mut visual).expect("回顶后长列表仍有滑块");
+    let track_below = point(top_thumb.center().x, scrollbar_viewport.bottom() - px(1.));
+    visual.simulate_mouse_move(track_below, None, Modifiers::none());
+    visual.simulate_click(track_below, Modifiers::none());
+    draw(&mut visual);
+    assert!(bounds(&mut visual, "workspace-folder-4-toggle").top() < middle_folder.top());
+    assert_eq!(
+        scroll_divider(&mut visual),
+        Some(divider),
+        "轨道移离顶部也应显示同一条固定分割线"
+    );
+
+    project.update(&mut visual, |project, cx| {
+        project.restore_folders(vec![selected.clone()], Some(selected.clone()), cx);
+    });
+    draw(&mut visual);
+    assert!(
+        scrollbar_thumb(&mut visual).is_none(),
+        "列表变短后滑块应消失"
+    );
+    assert_eq!(
+        bounds(&mut visual, "workspace-folder-0-toggle"),
+        first_folder
+    );
+    assert!(
+        scroll_divider(&mut visual).is_none(),
+        "内容缩短并回顶后应隐藏分割线"
+    );
+    assert_fixed(&mut visual, &fixed);
+
+    project.update(&mut visual, |project, cx| {
+        project.restore_folders(folders, Some(selected), cx);
+    });
+    draw(&mut visual);
+    let panel = bounds(&mut visual, "sidepanel");
+    let edge = point(panel.right() - px(1.), viewport.center().y);
+    visual.simulate_mouse_move(edge, None, Modifiers::none());
+    visual.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+    for offset in [12., 24., 84.] {
+        visual.simulate_mouse_move(
+            point(edge.x + px(offset), edge.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        draw(&mut visual);
+    }
+    visual.simulate_mouse_up(
+        point(edge.x + px(84.), edge.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    draw(&mut visual);
+    let wider = bounds(&mut visual, "sidepanel");
+    assert!(
+        wider.size.width > panel.size.width,
+        "滚动条显示时，面板最外缘仍须能横向调宽"
+    );
+    assert_eq!(
+        scrollbar_thumb(&mut visual)
+            .expect("调宽后滑块应继续显示")
+            .right(),
+        wider.right() - px(3.),
+        "调宽后滑块应继续与面板右缘保持三像素空隙"
+    );
+}
+
+/// 两个入口共用当前选择，新增目录保留旧行；清托盘、重选已添加目录均保留折叠态。
 #[gpui::test]
 fn workspace_create_and_input_tray_share_folder_selection(cx: &mut TestAppContext) {
     fn click_entry(cx: &mut VisualTestContext, selector: &'static str) {
         if selector == "workspace-section-create" {
             // 隐藏图标尚未登记调试边界，先悬停始终占位的操作区，等图标画出再取命中盒。
-            let actions = bounds(cx, "workspace-section-actions");
-            let approach = point(bounds(cx, "content").center().x, actions.center().y);
-            cx.simulate_mouse_move(approach, None, Modifiers::none());
-            cx.simulate_mouse_move(actions.center(), None, Modifiers::none());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            show_actions(cx, "workspace-section-actions");
         }
         let center = bounds(cx, selector).center();
         cx.simulate_mouse_move(center, None, Modifiers::none());
@@ -1547,6 +2465,32 @@ fn workspace_create_and_input_tray_share_folder_selection(cx: &mut TestAppContex
             chosen_text_width < initial_text_width,
             "托盘应重绘为文件夹名称"
         );
+        assert!(
+            cx.debug_bounds("workspace-section-empty").is_none(),
+            "选定文件夹后，工作区必须移除暂无工作区空态"
+        );
+        let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
+        assert!(workspace_name_width > px(0.), "工作区必须显示文件夹名称");
+        assert!(
+            cx.debug_bounds("workspace-folder-0-empty").is_some(),
+            "新选文件夹应默认展开并显示子空态"
+        );
+
+        click_control(&mut cx, "workspace-section-toggle");
+        assert!(cx.debug_bounds("workspace-folder-0-name").is_none());
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        click_control(&mut cx, "workspace-section-toggle");
+        assert_eq!(
+            bounds(&mut cx, "workspace-folder-0-name").size.width,
+            workspace_name_width,
+            "折叠再展开应保留已选文件夹"
+        );
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_some());
+
+        click_control(&mut cx, "workspace-folder-0-toggle");
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(requests.borrow().is_empty(), "折叠文件夹不能再次选择目录");
 
         click_entry(&mut cx, "project-tray-text");
         let (initial, complete) = requests
@@ -1566,32 +2510,251 @@ fn workspace_create_and_input_tray_share_folder_selection(cx: &mut TestAppContex
             bounds(&mut cx, "project-tray-text").size.width,
             chosen_text_width
         );
+        assert_eq!(
+            bounds(&mut cx, "workspace-folder-0-name").size.width,
+            workspace_name_width,
+            "取消选择必须保留工作区中的文件夹"
+        );
+        assert!(
+            cx.debug_bounds("workspace-folder-0-empty").is_none(),
+            "取消选择必须保留文件夹的折叠状态"
+        );
 
         click_entry(&mut cx, "project-tray-text");
         let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
-        assert_eq!(initial, Some(chosen));
-        complete
-            .send(PickOutcome::Chosen(PathBuf::from("workspace-two")))
-            .unwrap();
+        assert_eq!(initial, Some(chosen.clone()));
+        let second = PathBuf::from("workspace-two");
+        complete.send(PickOutcome::Chosen(second.clone())).unwrap();
         cx.run_until_parked();
         cx.read(|cx| {
             assert_eq!(project.read(cx).label().as_deref(), Some("workspace-two"));
+            assert_eq!(
+                project.read(cx).folders(),
+                &[chosen.clone(), second.clone()]
+            );
         });
         assert!(bounds(&mut cx, "project-tray-text").size.width > chosen_text_width);
+        assert_eq!(
+            bounds(&mut cx, "workspace-folder-0-name").size.width,
+            workspace_name_width,
+            "选择另一目录后，第一个目录的名称与位置身份必须保留"
+        );
+        assert!(
+            bounds(&mut cx, "workspace-folder-1-name").size.width > workspace_name_width,
+            "第二个目录必须有自己的文件夹行"
+        );
+        assert!(
+            cx.debug_bounds("workspace-folder-0-empty").is_none(),
+            "添加目录不能重置第一个目录的折叠状态"
+        );
+        assert!(cx.debug_bounds("workspace-folder-1-empty").is_some());
+        assert!(
+            bounds(&mut cx, "workspace-folder-0-toggle").top()
+                < bounds(&mut cx, "workspace-folder-1-toggle").top(),
+            "文件夹按添加顺序显示"
+        );
+        assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
 
-        // 托盘清除的也是加号所用的目录，且图标点击不能冒泡成再次选择。
+        // 清除只释放托盘选择，已添加目录和各自的折叠状态仍留在工作区。
+        click_control(&mut cx, "workspace-folder-1-toggle");
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
         click_entry(&mut cx, "project-tray-icon");
         assert!(requests.borrow().is_empty());
-        cx.read(|cx| assert_eq!(project.read(cx).label(), None));
+        cx.read(|cx| {
+            assert_eq!(project.read(cx).label(), None);
+            assert_eq!(
+                project.read(cx).folders(),
+                &[chosen.clone(), second.clone()]
+            );
+        });
         assert_eq!(
             bounds(&mut cx, "project-tray-text").size.width,
             initial_text_width
         );
+        assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+        assert!(cx.debug_bounds("workspace-folder-1-name").is_some());
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+        assert!(cx.debug_bounds("workspace-section-empty").is_none());
         click_entry(&mut cx, "workspace-section-create");
         let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
         assert_eq!(initial, None);
         complete.send(PickOutcome::Cancelled).unwrap();
         cx.run_until_parked();
-        assert!(cx.debug_bounds("workspace-section-empty").is_some());
+        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+        assert!(cx.debug_bounds("workspace-folder-1-name").is_some());
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+
+        click_entry(&mut cx, "workspace-section-create");
+        let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
+        assert_eq!(initial, None);
+        complete.send(PickOutcome::Chosen(second.clone())).unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        assert!(
+            cx.debug_bounds("workspace-folder-1-empty").is_none(),
+            "清托盘后重选已添加目录不能重置折叠"
+        );
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
+
+        click_entry(&mut cx, "project-tray-text");
+        let (initial, complete) = requests.borrow_mut().pop_front().unwrap();
+        assert_eq!(initial, Some(second.clone()));
+        complete.send(PickOutcome::Chosen(chosen.clone())).unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert_eq!(project.read(cx).folder(), Some(chosen.as_path()));
+            assert_eq!(
+                project.read(cx).folders(),
+                &[chosen.clone(), second.clone()]
+            );
+        });
+        assert_eq!(
+            bounds(&mut cx, "workspace-folder-0-name").size.width,
+            workspace_name_width
+        );
+        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
+        assert!(requests.borrow().is_empty());
     }
+}
+
+/// 同名目录按完整路径持有折叠和新建目标，操作按钮不能改动任一目录的展开状态。
+#[gpui::test]
+fn workspace_folders_with_the_same_name_keep_independent_state_and_creation_targets(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestDirectories(PathBuf);
+
+    impl Drop for TestDirectories {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_folders(cx: &mut VisualTestContext, expanded: [bool; 2]) {
+        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
+        for ((name, empty), expanded) in [
+            ("workspace-folder-0-name", "workspace-folder-0-empty"),
+            ("workspace-folder-1-name", "workspace-folder-1-empty"),
+        ]
+        .into_iter()
+        .zip(expanded)
+        {
+            assert!(cx.debug_bounds(name).is_some(), "缺少目录行 {name}");
+            assert_eq!(cx.debug_bounds(empty).is_some(), expanded, "{empty}");
+        }
+    }
+
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let temporary = std::env::temp_dir().join(format!(
+        "rivus-app-workspaces-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&temporary).unwrap();
+    let temporary = TestDirectories(temporary);
+    let first = temporary.0.join("first").join("shared");
+    let second = temporary.0.join("second").join("shared");
+    for folder in [&first, &second] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+
+    let project = cx.new(|_| {
+        Project::with_picker(Box::new(|_, _, _| {
+            panic!("文件夹折叠与新建操作不能打开目录选择器")
+        }))
+    });
+    project.update(cx, |project, cx| {
+        project.restore(first.clone(), cx);
+        project.restore(second.clone(), cx);
+    });
+    let (_app, mut cx) = app_with_project(cx, project.clone());
+    cx.run_until_parked();
+    assert_folders(&mut cx, [true, true]);
+    assert_eq!(
+        bounds(&mut cx, "workspace-folder-0-name").size.width,
+        bounds(&mut cx, "workspace-folder-1-name").size.width,
+        "两个目录的末级名称相同，仍必须绘制为两行"
+    );
+    let second_expanded_top = bounds(&mut cx, "workspace-folder-1-toggle").top();
+
+    click_control(&mut cx, "workspace-folder-0-name");
+    assert_folders(&mut cx, [false, true]);
+    assert!(bounds(&mut cx, "workspace-folder-1-toggle").top() < second_expanded_top);
+    click_control(&mut cx, "workspace-folder-1-toggle");
+    assert_folders(&mut cx, [false, false]);
+    click_control(&mut cx, "workspace-folder-0-toggle");
+    assert_folders(&mut cx, [true, false]);
+    cx.read(|cx| {
+        assert_eq!(project.read(cx).folder(), Some(second.as_path()));
+        assert_eq!(project.read(cx).folders(), &[first.clone(), second.clone()]);
+    });
+
+    for mode in ["panel-mode-code", "panel-mode-work"] {
+        click_control(&mut cx, mode);
+        assert_folders(&mut cx, [true, false]);
+    }
+    click_control(&mut cx, "workspace-section-toggle");
+    assert!(cx.debug_bounds("workspace-folder-0-name").is_none());
+    assert!(cx.debug_bounds("workspace-folder-1-name").is_none());
+    click_control(&mut cx, "workspace-section-toggle");
+    assert_folders(&mut cx, [true, false]);
+
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.executor()
+        .advance_clock(Duration::from_millis(panel_close_ms()));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("sidepanel").is_none());
+    push_bottom(&mut cx, 800.);
+    click_control(&mut cx, "status-panel-toggle");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_folders(&mut cx, [true, false]);
+
+    for (actions, create, target) in [
+        (
+            "workspace-folder-0-actions",
+            "workspace-folder-0-create",
+            &first,
+        ),
+        (
+            "workspace-folder-1-actions",
+            "workspace-folder-1-create",
+            &second,
+        ),
+    ] {
+        show_actions(&mut cx, actions);
+        let center = bounds(&mut cx, create).center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        cx.simulate_click(center, Modifiers::none());
+        cx.run_until_parked();
+        assert_folders(&mut cx, [true, false]);
+        cx.read(|cx| {
+            assert_eq!(
+                project.read(cx).folder(),
+                Some(target.as_path()),
+                "{create} 必须把对应目录选为工作文件夹"
+            );
+            assert_eq!(project.read(cx).folders(), &[first.clone(), second.clone()]);
+        });
+    }
+
+    click_control(&mut cx, "project-tray-icon");
+    cx.run_until_parked();
+    assert_folders(&mut cx, [true, false]);
+    cx.read(|cx| {
+        assert!(project.read(cx).folder().is_none());
+        assert_eq!(project.read(cx).folders(), &[first, second]);
+    });
 }
