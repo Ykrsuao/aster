@@ -184,6 +184,80 @@ pub fn hint_close_cross(svg: &str, spec: HintSpec) -> Result<String, HintError> 
     Ok(result)
 }
 
+/// 圆环保留主线的覆盖率,只收窄边缘的灰像素。直接把整圈改为不足 1px 的
+/// 描边会连最深处一起变浅;这里对圆环面积覆盖率做连续整形,接近满覆盖的主线
+/// 仍继承整行的颜色,外围低覆盖像素减弱。其余路径与矩形仍走普通吸附。
+/// 用于时钟外圈与扩展小圆;与关闭叉相同,按当前 100% 缩放的物理像素生成实心矩形,
+/// 不改变常规曲线的保形规则,也不改变图标盒子与圆心、半径。
+pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let result = hint(svg, spec)?;
+    let grid = viewbox_size(&result)?;
+    let k = spec.box_px / grid;
+    let circle = tags(&result)?
+        .into_iter()
+        .find(|tag| is_element(tag, "circle"))
+        .ok_or_else(|| HintError::BadAttribute("圆环图层缺少 circle".into()))?;
+    let cx = attr(circle, "cx")? * k;
+    let cy = attr(circle, "cy")? * k;
+    let radius = attr(circle, "r")? * k;
+    let inner_squared = (radius - spec.stroke_px / 2.).max(0.).powi(2);
+    let outer_squared = (radius + spec.stroke_px / 2.).powi(2);
+
+    // 对每个像素均匀取 32×32 个面积样本。只比较距离平方,无三角函数或开方;
+    // 两轴共用同一组子像素位置,圆的镜像与转置因此使用完全相同的覆盖率。
+    const SAMPLES: u32 = 32;
+    let pixel_size = fmt_num(1. / k);
+    let mut pixels = String::new();
+    for y in 0..spec.box_px as u32 {
+        for x in 0..spec.box_px as u32 {
+            let mut covered = 0;
+            for sy in 0..SAMPLES {
+                let dy = y as f32 + (sy as f32 + 0.5) / SAMPLES as f32 - cy;
+                for sx in 0..SAMPLES {
+                    let dx = x as f32 + (sx as f32 + 0.5) / SAMPLES as f32 - cx;
+                    let distance_squared = dx * dx + dy * dy;
+                    if (inner_squared..=outer_squared).contains(&distance_squared) {
+                        covered += 1;
+                    }
+                }
+            }
+            let coverage = covered as f32 / (SAMPLES * SAMPLES) as f32;
+            // smoothstep 在两端的一阶导数为零:灰边连续收窄,≥90% 的主线原样保留,
+            // 不用硬阈值切出断点,也不以整枚透明度去补偿颜色。
+            let t = (coverage / 0.9).min(1.);
+            let coverage = coverage * t * t * (3. - 2. * t);
+            if coverage == 0. {
+                continue;
+            }
+            pixels.push_str(&format!(
+                r#"<rect x="{}" y="{}" width="{pixel_size}" height="{pixel_size}" fill="currentColor" fill-opacity="{}" stroke="none" />"#,
+                fmt_num(x as f32 / k),
+                fmt_num(y as f32 / k),
+                fmt_num(coverage),
+            ));
+        }
+    }
+    Ok(result.replacen(circle, &pixels, 1))
+}
+
+/// 扩展三角形的灰边轻收,实线和原始轮廓保留。整层降透明度会让主线一起变浅,
+/// 改几何又会影响小三角的圆角;只在 SVG 栅格化时对边缘 alpha 取 1.5 次方。
+/// 不透明部分仍为 1,不改前景色。结果随 SVG 贴图缓存,悬停位移仍由原动层负责。
+pub fn hint_triangle_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let result = hint(svg, spec)?;
+    let grid = fmt_num(viewbox_size(&result)?);
+    let path = tags(&result)?
+        .into_iter()
+        .find(|tag| is_element(tag, "path"))
+        .ok_or_else(|| HintError::BadPath("扩展三角形缺少路径".into()))?;
+    let filtered = path.replacen("<path", r#"<path filter="url(#triangle-edge)""#, 1);
+    // 滤镜区域使用整个图标盒,避免默认包围盒裁去尖端或圆角的抗锯齿像素。
+    let filter = format!(
+        r#"<defs><filter id="triangle-edge" filterUnits="userSpaceOnUse" x="0" y="0" width="{grid}" height="{grid}" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="gamma" amplitude="1" exponent="1.5" offset="0"/></feComponentTransfer></filter></defs>"#,
+    );
+    Ok(result.replacen(path, &format!("{filter}{filtered}"), 1))
+}
+
 /// 把一份 svg 文本按 `spec` 吸附,返回新的 svg 文本。
 pub fn hint(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let grid = viewbox_size(svg)?;

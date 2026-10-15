@@ -10,6 +10,9 @@
 //! GRID=1 cargo run --example svgsim -- 13 1 assets/icons/folder.svg  # 顺带打印网格
 //! DOTS=1 GRID=1 cargo run --example svgsim -- 17 1 assets/icons/ellipsis.svg # 实心点吸附
 //! CROSS=1 GRID=1 cargo run --example svgsim -- 11 1 assets/icons/window-close.svg # 斜向分量补偿
+//! CLOCK_RING=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/clock-dial.svg # 外圈收边
+//! RING_EDGES=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/shapes.svg # 扩展小圆收边
+//! TRIANGLE_EDGES=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/shapes-tri.svg # 三角形灰边
 //! RAW=1 cargo run --example svgsim -- 13 0 assets/icons/folder.svg      # 不吸附,看原版直接缩的样子
 //! ```
 //!
@@ -25,7 +28,10 @@ mod icon_hint;
 
 use std::{env, fs, path::Path};
 
-use icon_hint::{hint, hint_close_cross, hint_dots, with_stroke_width, HintSpec};
+use icon_hint::{
+    hint, hint_close_cross, hint_dots, hint_ring_edges, hint_triangle_edges, with_stroke_width,
+    HintSpec,
+};
 use resvg::{tiny_skia, usvg};
 
 /// 与 gpui 的 `SMOOTH_SVG_SCALE_FACTOR` 同值。
@@ -41,6 +47,8 @@ fn main() {
     let preserve_geometry = env::var_os("PRESERVE_GEOMETRY").is_some();
     let solid_dots = env::var_os("DOTS").is_some();
     let close_cross = env::var_os("CROSS").is_some();
+    let ring_edges = env::var_os("CLOCK_RING").is_some() || env::var_os("RING_EDGES").is_some();
+    let triangle_edges = env::var_os("TRIANGLE_EDGES").is_some();
     let print_grid = env::var_os("GRID").is_some();
     let options = usvg::Options::default();
     for path in args {
@@ -56,6 +64,10 @@ fn main() {
                 hint_dots(&source, spec)
             } else if close_cross {
                 hint_close_cross(&source, spec)
+            } else if ring_edges {
+                hint_ring_edges(&source, spec)
+            } else if triangle_edges {
+                hint_triangle_edges(&source, spec)
             } else if preserve_geometry {
                 with_stroke_width(&source, spec)
             } else {

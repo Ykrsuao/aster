@@ -5,7 +5,10 @@ use gpui::{AssetSource, SharedString};
 use rust_embed::RustEmbed;
 
 use crate::chrome::ICON_STROKE_PX;
-use crate::icon_hint::{hint, hint_close_cross, hint_dots, with_stroke_width, HintSpec};
+use crate::icon_hint::{
+    hint, hint_close_cross, hint_dots, hint_ring_edges, hint_triangle_edges, with_stroke_width,
+    HintSpec,
+};
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -78,6 +81,10 @@ fn hinted(path: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         hint_dots(svg, spec)
     } else if path == icons::WINDOW_CLOSE {
         hint_close_cross(svg, spec)
+    } else if matches!(path, icons::CLOCK_DIAL | icons::SHAPES) {
+        hint_ring_edges(svg, spec)
+    } else if path == icons::SHAPES_TRI {
+        hint_triangle_edges(svg, spec)
     } else if path == icons::ARROW_UP {
         with_stroke_width(svg, spec)
     } else {
@@ -582,6 +589,103 @@ mod tests {
                         (p - p.round()).abs() < 1e-3,
                         "{path}:{length} 格长的轴向直线吸附后落在 {coordinate}(像素 {}),不在像素中心",
                         coordinate * k
+                    );
+                }
+            }
+        }
+    }
+
+    /// 从实际资源入口量外圈,同时拒绝「恢复粗圈」和「整圈变浅」两种回退。
+    #[test]
+    fn the_clock_ring_stays_thin_without_lightening_its_core() {
+        use gpui::AssetSource as _;
+        use resvg::{tiny_skia, usvg};
+
+        let size = icons::box_px(icons::CLOCK_DIAL) as u32;
+        let rasterize = |data: &[u8]| {
+            let tree = usvg::Tree::from_data(data, &usvg::Options::default()).unwrap();
+            let hi = size * 2;
+            let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(
+                    hi as f32 / tree.size().width(),
+                    hi as f32 / tree.size().height(),
+                ),
+                &mut raster.as_mut(),
+            );
+            let mut coverage = Vec::new();
+            for y in 0..size {
+                for x in 0..size {
+                    let mut sum = 0.;
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            sum += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
+                        }
+                    }
+                    coverage.push(sum / (4. * 255.));
+                }
+            }
+            coverage
+        };
+        let source = Embedded::get(icons::CLOCK_DIAL).unwrap();
+        let source = std::str::from_utf8(&source.data).unwrap();
+        let reference = |stroke_px| {
+            let svg = crate::icon_hint::hint(
+                source,
+                crate::icon_hint::HintSpec {
+                    box_px: size as f32,
+                    stroke_px,
+                },
+            )
+            .unwrap();
+            rasterize(svg.as_bytes())
+        };
+        let standard = reference(crate::chrome::ICON_STROKE_PX);
+        let thin = reference(crate::chrome::ICON_STROKE_PX * 0.75);
+        let actual = rasterize(&super::Assets.load(icons::CLOCK_DIAL).unwrap().unwrap());
+        let center = (size / 2) as f32;
+        // 13px 图标中半径 4px 的空白带隔开外圈和短针,分别守住两者。
+        let inner_radius = center - 2.;
+        let in_ring = |x: u32, y: u32| (x as f32 - center).hypot(y as f32 - center) >= inner_radius;
+        let outer_ink = |coverage: &[f32]| {
+            coverage
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &alpha)| {
+                    in_ring(i as u32 % size, i as u32 / size).then_some(alpha)
+                })
+                .sum::<f32>()
+        };
+        let ring_ink = outer_ink(&actual);
+        let thin_ink = outer_ink(&thin);
+        assert!(thin_ink > 1.);
+        assert!(
+            (ring_ink / thin_ink - 1.).abs() < 0.04,
+            "外圈墨量应接近细圈:实际 {ring_ink:.3},细圈 {thin_ink:.3}",
+        );
+        for y in 0..size {
+            for x in 0..size {
+                let i = (y * size + x) as usize;
+                if in_ring(x, y) {
+                    if standard[i] >= 0.95 {
+                        assert!(
+                            actual[i] >= standard[i] - 0.02,
+                            "外圈核心 ({x},{y}) 变浅:实际 {},标准 {}",
+                            actual[i],
+                            standard[i],
+                        );
+                    }
+                    for mirror in [y * size + size - 1 - x, (size - 1 - y) * size + x] {
+                        assert!(
+                            (actual[i] - actual[mirror as usize]).abs() < 0.01,
+                            "外圈在 ({x},{y}) 失去对称",
+                        );
+                    }
+                } else {
+                    assert!(
+                        (actual[i] - standard[i]).abs() < 0.01,
+                        "外圈校正改动了内部短针 ({x},{y})",
                     );
                 }
             }
