@@ -1,15 +1,16 @@
 use super::{Edge, RivusApp};
-use crate::ai_input::{CARD_MIN_W, INPUT_MIN_WIDTH};
+use crate::ai_input::CARD_MIN_W;
 use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
 use crate::edge_gesture::{PointerRegion, NARROW_TRIGGER};
 use crate::folder_picker::PickOutcome;
+use crate::page::Page;
 use crate::project::Project;
 use crate::reveal::{RevealHost as _, Timing};
-use crate::right_panel::layout::normal_max_width;
+use crate::space_budget::{allocate, RightPanelState};
 use futures::channel::oneshot;
 use gpui::{
-    point, px, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, Render,
-    TestAppContext, VisualTestContext,
+    point, px, size, AppContext, Bounds, Entity, InteractiveElement as _, IntoElement as _,
+    Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
@@ -279,6 +280,16 @@ fn button_closing_either_panel_ends_its_active_drag(cx: &mut TestAppContext) {
     }
 }
 
+/// 会话页、右面板普通展开时的右面板上限。规则在 `space_budget.rs` 测,这里只取结论,
+/// 量「拖到多宽就钉死」——测试与生产穿过同一个 module,不在这里再抄一遍算式。
+fn chat_right_limit(content_width: f32) -> f32 {
+    let open = RightPanelState {
+        open: true,
+        fullscreen: false,
+    };
+    allocate(content_width, Page::Chat, open).right_normal_max
+}
+
 fn drag_right_panel(cx: &mut VisualTestContext, distance: f32) {
     let start = begin_right_panel_drag(cx);
     let end = point(start.x - px(distance), start.y);
@@ -296,39 +307,6 @@ fn assert_input_fits_beside_right_panel(cx: &mut VisualTestContext) {
         card.origin.x + card.size.width <= right.origin.x,
         "输入卡被右面板遮挡: card={card:?}, right={right:?}"
     );
-}
-
-#[gpui::test]
-fn a_small_window_closes_the_left_panel_and_keeps_the_input_usable(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
-    settle(&mut cx);
-    cx.update(|_, cx| cx.set_reduce_motion(false));
-    cx.simulate_resize(size(px(800.), px(600.)));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
-    assert!(cx.debug_bounds("sidepanel").is_none(), "空间不足要立即让位");
-    assert_input_fits_beside_right_panel(&mut cx);
-}
-
-#[gpui::test]
-fn a_small_window_limits_right_drag_even_with_the_left_rail_open(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
-    settle(&mut cx);
-    cx.simulate_resize(size(px(800.), px(600.)));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    drag_right_panel(&mut cx, 1000.);
-    assert_input_fits_beside_right_panel(&mut cx);
-    cx.update(|_, cx| {
-        app.read(cx).spacers[Edge::Left.index()]
-            .clone()
-            .update(cx, |spacer, cx| spacer.open(cx));
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert_input_fits_beside_right_panel(&mut cx);
-    assert!(bounds(&mut cx, "right-panel").size.width >= px(360.));
 }
 
 #[gpui::test]
@@ -359,9 +337,11 @@ fn automatically_closing_the_left_panel_remembers_width_and_stops_its_drag(
     assert_eq!(bounds(&mut cx, "sidepanel").size.width, saved);
 }
 
+/// 空间预算接线的整窗冒烟:页面、实测宽度、右面板状态真的送进了 `space_budget::allocate`,
+/// 它的两条结论也真的落到了左面板与右面板上。规则本身(临界宽度、全屏豁免、空白页、上限)
+/// 在 `space_budget.rs` 用表格测,这里不重复。
 #[gpui::test]
 fn returning_to_chat_applies_the_small_window_policy(cx: &mut TestAppContext) {
-    use crate::page::Page;
     let (app, mut cx) = app_with_right_panel(cx);
     settle(&mut cx);
     for page in [Page::Workbench, Page::Library, Page::Chat] {
@@ -381,21 +361,6 @@ fn returning_to_chat_applies_the_small_window_policy(cx: &mut TestAppContext) {
             )
         });
     }
-    assert_input_fits_beside_right_panel(&mut cx);
-}
-
-#[gpui::test]
-fn leaving_fullscreen_in_a_small_window_restores_a_usable_input(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
-    settle(&mut cx);
-    click_control(&mut cx, "right-panel-fullscreen");
-    cx.simulate_resize(size(px(800.), px(600.)));
-    cx.run_until_parked();
-    cx.read(|cx| assert!(app.read(cx).sidebar_panel.read(cx).is_target_open()));
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.read(|cx| assert!(!app.read(cx).sidebar_panel.read(cx).is_target_open()));
     assert_input_fits_beside_right_panel(&mut cx);
 }
 
@@ -544,6 +509,42 @@ fn right_panel_toggle_preserves_main_content_bounds(cx: &mut TestAppContext) {
     }
 }
 
+/// 逐帧观察两个真实布局区域的接缝，能抓到面板与让位各自计时或误用目标宽度。
+#[gpui::test]
+fn right_panel_and_primary_content_share_the_same_edge_throughout_motion(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+
+    for opening in [false, true] {
+        let mut previous_width = if opening {
+            0.
+        } else {
+            f32::from(bounds(&mut cx, "right-panel").size.width)
+        };
+        toggle_right_panel(&app, &mut cx);
+        for _ in 0..3 {
+            wait(&mut cx, 100);
+            let primary = bounds(&mut cx, "primary-body");
+            let panel = bounds(&mut cx, "right-panel");
+            assert!(
+                f32::from(primary.right() - panel.left()).abs() < 0.01,
+                "主内容与面板必须在同一位置交接: primary={primary:?}, panel={panel:?}"
+            );
+            let width = f32::from(panel.size.width);
+            assert!(
+                if opening {
+                    width > previous_width
+                } else {
+                    width < previous_width
+                },
+                "普通动画必须逐帧前进: opening={opening}, before={previous_width}, now={width}"
+            );
+            previous_width = width;
+        }
+        wait(&mut cx, 120);
+    }
+}
+
 #[gpui::test]
 fn right_panel_toggle_keeps_chat_content_at_the_same_vertical_position(cx: &mut TestAppContext) {
     let (app, mut visual) = app_with_right_panel(cx);
@@ -611,7 +612,7 @@ fn entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first(cx: &mut Tes
 
     // 拖到普通上限——这一步之后「动画端点」与真实宽度就脱钩了。
     let content = bounds(&mut cx, "content");
-    let limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
+    let limit = chat_right_limit(f32::from(content.size.width));
     let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
     drag_right_panel(&mut cx, limit - initial + 500.);
     settle(&mut cx);
@@ -650,7 +651,7 @@ fn entering_fullscreen_from_the_widest_panel_fills_the_whole_content(cx: &mut Te
 
         // 拖到普通上限;拖过头也只钉在那里。
         let content = bounds(&mut cx, "content");
-        let limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
+        let limit = chat_right_limit(f32::from(content.size.width));
         let initial = f32::from(bounds(&mut cx, "right-panel").size.width);
         drag_right_panel(&mut cx, limit - initial + 500.);
         settle(&mut cx);
@@ -683,14 +684,12 @@ fn entering_fullscreen_from_the_widest_panel_fills_the_whole_content(cx: &mut Te
 /// 进全屏时卡片向右跳)。
 ///
 /// 这条测试必须让动画**真的按时间走**,所以有三个不显然的讲究:
-/// - **一开始就关掉 `reduce_motion`**:开着的时候 oneshot 动画的 `delta` 直接取 1,
-///   面板一帧就落在终点宽度,根本没有「过渡途中」这个状态;而在中途关掉也不行——
-///   那会让动画从头重放(`from` 还是开合那次的 0),面板宽度一直停在几十像素,
-///   同样到不了满屏宽度。
-/// - **每步之后 `settle`**:动画进度按真实时钟算,测试的虚拟时钟推不动它。
+/// - **关闭 `reduce_motion`**:减少动态效果会立即兑现终态，观察不到过渡中途。
+/// - **通过 `wait` / `settle` 送帧**:只推进虚拟时钟不会触发平台帧回调，
+///   必须用与生产相同的帧通知驱动布局。
 /// - **用 Escape 退出,并在退出后立刻量**:Escape 是退出全屏的另一条正式入口,也绕开了
 ///   「再点一次按钮」——面板按钮的提示向下弹、优先级更高,鼠标已经停在按钮上时那一下
-///   点击会落在提示上。退出后不 sleep,量的正是收回动画的头几帧。
+///   点击会落在提示上。退出后立即量起点，随后送帧检查收回途中。
 ///
 /// 守的是**卡片的位置与是否落在主内容区内**,不是「让位块多宽」——面板怎么让位是实现细节。
 #[gpui::test]
@@ -878,17 +877,14 @@ fn settle(cx: &mut VisualTestContext) {
 
 /// 推进 `milliseconds` 毫秒,再把这一帧画出来。
 ///
-/// **两个时钟都要推**:gpui 的动画进度按真实时间算(只能 `sleep`),而 `reveal` 的占用
-/// 释放与「现在画面多宽」那次采样用的是 `cx.background_executor().now()`——在测试里那是
-/// 冻结的虚拟时钟(不推的话它以为动画刚起步,而且释放永远不会到期)。真实机器上这两个
-/// 是同一个钟,只有测试里会分叉。
+/// 显隐采样与绘制共用 executor 时钟；只推进虚拟时间并送下一帧，
+/// 让生产注册的帧回调和释放任务通知重绘，不用真实 sleep 或手动 draw 补接线。
 fn wait(cx: &mut VisualTestContext, milliseconds: u64) {
-    std::thread::sleep(Duration::from_millis(milliseconds));
     cx.dispatcher
         .scheduler()
         .clock()
         .advance(Duration::from_millis(milliseconds));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
 }
 
@@ -897,8 +893,8 @@ fn wait(cx: &mut VisualTestContext, milliseconds: u64) {
 /// 它此前与让位块共用 150ms `ease_out_quint`:按 25fps 只有三四帧、七成距离压在前两帧,
 /// 真机读成「没有动画」。现在与右侧面板同一档(400ms 缓入缓出)。
 ///
-/// **关掉 `reduce_motion`** 才能量时长:开着的时候 oneshot 的 `delta` 直接取 1,一帧就到
-/// 位。量法是在收回途中取一帧——那时它必须还在屏上,而且比两端都窄。
+/// **关掉 `reduce_motion`** 才能量时长:减少动态效果会立即落定。
+/// 量法是在收回途中送一帧——那时它必须还在屏上,而且比两端都窄。
 #[gpui::test]
 fn the_left_panel_takes_its_time_to_close(cx: &mut TestAppContext) {
     let (app, mut cx) = app_with_right_panel(cx);
@@ -954,10 +950,7 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
     let (_, mut cx) = app_with_right_panel(cx);
     let initial_width = bounds(&mut cx, "right-panel").size.width;
     let content = bounds(&mut cx, "content");
-    let normal_limit = px(normal_max_width(
-        f32::from(content.size.width),
-        INPUT_MIN_WIDTH,
-    ));
+    let normal_limit = px(chat_right_limit(f32::from(content.size.width)));
     let start = begin_right_panel_drag(&mut cx);
     let overshoot_point = point(start.x - px(800.), start.y);
     let return_point = point(start.x - px(124.), start.y);
@@ -1022,10 +1015,7 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
         cx.debug_bounds("right-panel-resize-handle").is_some(),
         "拉回后应仍是普通面板的拖拽柄"
     );
-    let normal_limit = normal_max_width(
-        f32::from(bounds(&mut cx, "content").size.width),
-        INPUT_MIN_WIDTH,
-    );
+    let normal_limit = chat_right_limit(f32::from(bounds(&mut cx, "content").size.width));
     let current = f32::from(bounds(&mut cx, "right-panel").size.width);
     assert!(current <= normal_limit, "边栏让位不能结束仍按住的拖拽");
     cx.simulate_mouse_up(returned, MouseButton::Left, Modifiers::none());
@@ -1035,10 +1025,7 @@ fn a_held_drag_survives_edge_bar_relayout(cx: &mut TestAppContext) {
 fn drag_events_after_button_fullscreen_are_ignored_until_release(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     let content = bounds(&mut cx, "content");
-    let normal_limit = px(normal_max_width(
-        f32::from(content.size.width),
-        INPUT_MIN_WIDTH,
-    ));
+    let normal_limit = px(chat_right_limit(f32::from(content.size.width)));
     let start = begin_right_panel_drag(&mut cx);
     // 拖到普通上限钉住;松手后按钮进全屏,随后的移动事件一概无效。
     cx.simulate_mouse_move(
@@ -1071,7 +1058,7 @@ fn right_panel_resize_limit_uses_main_content_width(cx: &mut TestAppContext) {
     let (_, mut cx) = app_with_right_panel(cx);
     cx.simulate_resize(size(px(1000.), px(600.)));
     let content = bounds(&mut cx, "content");
-    let normal_limit = normal_max_width(f32::from(content.size.width), INPUT_MIN_WIDTH);
+    let normal_limit = chat_right_limit(f32::from(content.size.width));
     let initial_width = f32::from(bounds(&mut cx, "right-panel").size.width);
     drag_right_panel(&mut cx, normal_limit - initial_width + 40.);
     assert_eq!(bounds(&mut cx, "right-panel").size.width, px(normal_limit));
@@ -1516,18 +1503,20 @@ fn preparing_a_panel_render_keeps_the_last_painted_button_region(cx: &mut TestAp
         point(px(0.), px(0.)),
         size(px(1600.), px(900.)),
         |window, cx| {
-            panel.update(cx, |panel, cx| {
-                assert_eq!(
-                    panel.pointer_region(center),
-                    PointerRegion::FullscreenButton
-                );
-                // 准备元素不代表新一帧已经绘制,此时仍应使用屏上的按钮范围。
-                let _ = panel.render(window, cx);
-                assert_eq!(
-                    panel.pointer_region(center),
-                    PointerRegion::FullscreenButton
-                );
-            });
+            assert_eq!(
+                panel.read(cx).pointer_region(center),
+                PointerRegion::FullscreenButton
+            );
+            // 经过实际组合视图的 render/layout 准备，但尚未 prepaint/paint；
+            // 不能仅构造 ViewElement，否则测不到准备阶段清空范围的回归。
+            let mut prepared =
+                crate::right_panel::compose(&panel, gpui::div().id("prepared-content"))
+                    .into_any_element();
+            prepared.request_layout(window, cx);
+            assert_eq!(
+                panel.read(cx).pointer_region(center),
+                PointerRegion::FullscreenButton
+            );
             gpui::div()
         },
     );

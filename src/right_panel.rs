@@ -1,7 +1,5 @@
-// `pub(crate)`:集成测试要问 `normal_max_width`(见它的文档),不再自己抄算式。
+// `pub(crate)`:空间预算要读右面板自身的最小/最大宽度(见 `space_budget.rs`)。
 pub(crate) mod layout;
-
-use std::time::Instant;
 
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{h_flex, v_flex, Icon};
@@ -16,6 +14,7 @@ use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
+use crate::space_budget::RightPanelState;
 use crate::theme;
 
 const CONTROL_GESTURE_MARGIN: f32 = 4.;
@@ -67,7 +66,7 @@ fn entry_column_width(inner: f32, fullscreen_progress: f32) -> f32 {
 }
 // 与输入卡同为 1,在主内容内后注册、后绘制;低于 tooltip 的 2。
 // 嵌套 deferred 晚注册,若也用 2 就会反过来盖住 Root 的提示。
-pub const DRAW_PRIORITY: usize = 1;
+const DRAW_PRIORITY: usize = 1;
 
 /// 主内容区内的独立纸面;尺寸偏好跨页保留,全屏也不越出主内容区。
 pub struct RightPanel {
@@ -90,25 +89,17 @@ impl RightPanel {
         }
     }
 
-    /// 主内容那一行要给面板**让位**的宽度:面板此刻真的占着行的那部分。
-    ///
-    /// 取**现在画面多宽**(`RevealHost::current_size`,与渲染同一帧的采样),不是目标宽度——
-    /// 规则与理由在 [`PanelLayout::reserved_width`]。
-    pub(crate) fn reserved_width(&self, now: Instant) -> f32 {
-        self.layout.reserved_width(self.current_size(now))
-    }
-
     /// 面板此刻处在「普通宽度 ↔ 满屏」的哪一段:0 = 普通宽度,1 = 满屏。
     ///
     /// **用画面上的宽度算,不用布局标志**:端点重定期间标志早就翻过了,只有宽度在动——
     /// 按标志算就会在翻标志那一帧把入口列直接换档(见 [`entry_column_width`])。
-    fn fullscreen_progress(&self, now: Instant) -> f32 {
+    fn fullscreen_progress(&self, visible_width: f32) -> f32 {
         let normal = self.layout.width_in(false);
         let span = self.layout.width_in(true) - normal;
         if span.abs() < 1. {
             return 0.;
         }
-        ((self.current_size(now) - normal) / span).clamp(0., 1.)
+        ((visible_width - normal) / span).clamp(0., 1.)
     }
 
     /// 按钮附近只收窄顶栏的展开入口，展开后的收回规则仍由手势模块统一处理。
@@ -162,27 +153,16 @@ impl RightPanel {
         }
     }
 
-    /// 全屏有意盖住输入区,只在普通分栏时要求两者都可用。
-    pub(crate) fn minimum_content_width(&self, primary_min_width: f32) -> f32 {
-        if self.is_target_open() && self.layout.is_fullscreen() {
-            0.
-        } else {
-            primary_min_width
-                + if self.is_target_open() {
-                    layout::MIN_WIDTH
-                } else {
-                    0.
-                }
+    /// 空间预算要的那两个事实(规则在 `space_budget.rs`)。
+    pub(crate) fn budget_state(&self) -> RightPanelState {
+        RightPanelState {
+            open: self.is_target_open(),
+            fullscreen: self.layout.is_fullscreen(),
         }
     }
 
-    pub fn set_content_width(
-        &mut self,
-        width: f32,
-        primary_min_width: f32,
-        cx: &mut Context<Self>,
-    ) {
-        if self.layout.set_content_width(width, primary_min_width) {
+    pub fn set_content_width(&mut self, width: f32, normal_max_width: f32, cx: &mut Context<Self>) {
+        if self.layout.set_content_width(width, normal_max_width) {
             cx.notify();
         }
     }
@@ -248,7 +228,7 @@ fn panel_surface(fullscreen: bool) -> Div {
     // 同一主内容内用细线分区,不再用独立纸面的模糊阴影冒充分隔线。
     //
     // **永远绝对定位**:面板是贴在主内容右缘的覆盖层,不参与那一行的宽度分配;行内的
-    // 空间由 `app.rs` 里的让位块按 [`RightPanel::reserved_width`] 预留。让它回到 flex
+    // 空间由 [`compose`] 里的让位块按 [`PanelLayout::reserved_width`] 预留。让它回到 flex
     // 流里曾经出过这个 bug:退出全屏的第一帧它的宽度还是满屏的,输入卡那一列被挤成
     // 0 宽,卡片按 min-content 撑破容器、戳到主内容区外面(2026-09-18 用户报的)。
     div()
@@ -267,59 +247,98 @@ fn panel_surface(fullscreen: bool) -> Div {
         .occlude()
 }
 
-impl Render for RightPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let now = cx.background_executor().now();
-        reveal::render(self, now, |panel| {
-            let escape = entity.clone();
-            let fullscreen = panel.layout.is_fullscreen();
-            panel_surface(fullscreen)
-                .child(
-                    v_flex()
-                        .id("right-panel-body")
-                        .track_focus(&panel.focus_handle)
-                        .size_full()
-                        .overflow_hidden()
-                        .on_key_down(move |event, _, cx| {
-                            if event.keystroke.key == "escape"
-                                && escape.update(cx, |panel, cx| panel.exit_fullscreen(cx))
-                            {
-                                cx.stop_propagation();
-                            }
-                        })
-                        .child(pane_header::tab_bar(panel_controls(&entity, fullscreen)))
-                        .child(
-                            // 标签栏以下的剩余空间里**十字居中**:纵向 `justify_center`,
-                            // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按**全屏进度**
-                            // 在两档之间插值(见 `entry_column_width`)——按模式一步切换的话,
-                            // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
-                            // `px(ENTRY_INSET - ROW_GUTTER)` 是**最小留白**:主内容被窗口压到比列还窄时,
-                            // 兜住两侧不至于贴边。减掉的 ROW_GUTTER 由每一行自己的内衬补回,
-                            // 内容位置不变,只是白底能向两侧扩出行内衬(见 `quick_entry_row`)。
-                            v_flex()
-                                .flex_1()
-                                .min_h_0()
-                                .justify_center()
-                                .items_center()
-                                .px(px(ENTRY_INSET - ROW_GUTTER))
-                                .child(quick_entries(entry_column_width(
-                                    panel.current_size(now) - ENTRY_INSET * 2.,
-                                    panel.fullscreen_progress(now),
-                                ))),
-                        ),
-                )
-                .when(!fullscreen, |surface| {
-                    surface.child(drag_session::resize_handle(
-                        "right-panel-resize-handle",
-                        ResizeEdge::Left,
-                        &entity,
-                        // 全屏下进不来(拖拽柄整块不渲染),`begin_resize` 自己也会拒。
-                        |panel, _| panel.layout.begin_resize(),
-                    ))
-                })
+/// 将右面板与主内容一起交给布局,让位、覆盖层与入口列共用一次尺寸采样。
+///
+/// 不能让根视图先算让位、子视图再采面板宽度:两次 render 之间时间仍会推进。
+/// 这里直接在主内容容器里追加两个同层子项,也保住覆盖层的包含块;若在让位块里
+/// 再套覆盖层,它的 `max_w_full` 就会把全屏宽度截成普通宽度。
+pub(crate) fn compose(panel: &Entity<RightPanel>, content: Stateful<Div>) -> impl IntoElement {
+    ViewElement::new(PanelContent {
+        panel: panel.clone(),
+        content,
+    })
+}
+
+struct PanelContent {
+    panel: Entity<RightPanel>,
+    content: Stateful<Div>,
+}
+
+impl View for PanelContent {
+    fn entity_id(&self) -> Option<EntityId> {
+        Some(self.panel.entity_id())
+    }
+
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { panel, content } = self;
+        let entity = panel.clone();
+        // ViewElement 已把当前 view 设为面板实体;帧请求与事件通知因此落在同一个主人上。
+        panel.update(cx, |panel, cx| {
+            reveal::compose(panel, window, cx, |panel, shown| {
+                let visible_width = shown.size();
+                content
+                    .child(
+                        div()
+                            .w(px(panel.layout.reserved_width(visible_width)))
+                            .h_full()
+                            .flex_none(),
+                    )
+                    .child(
+                        deferred(shown.surface(|| panel_element(panel, &entity, visible_width)))
+                            .with_priority(DRAW_PRIORITY),
+                    )
+            })
         })
     }
+}
+
+fn panel_element(panel: &RightPanel, entity: &Entity<RightPanel>, visible_width: f32) -> Div {
+    let escape = entity.clone();
+    let fullscreen = panel.layout.is_fullscreen();
+    panel_surface(fullscreen)
+        .child(
+            v_flex()
+                .id("right-panel-body")
+                .track_focus(&panel.focus_handle)
+                .size_full()
+                .overflow_hidden()
+                .on_key_down(move |event, _, cx| {
+                    if event.keystroke.key == "escape"
+                        && escape.update(cx, |panel, cx| panel.exit_fullscreen(cx))
+                    {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(pane_header::tab_bar(panel_controls(entity, fullscreen)))
+                .child(
+                    // 标签栏以下的剩余空间里**十字居中**:纵向 `justify_center`,
+                    // 横向 `items_center`。列宽由子元素的 `max_w` 决定,那一档按**全屏进度**
+                    // 在两档之间插值(见 `entry_column_width`)——按模式一步切换的话,
+                    // 翻标志那一帧列的左缘会往右跳一下(用户报的「图标向右闪一下」)。
+                    // `px(ENTRY_INSET - ROW_GUTTER)` 是**最小留白**:主内容被窗口压到比列还窄时,
+                    // 兜住两侧不至于贴边。减掉的 ROW_GUTTER 由每一行自己的内衬补回,
+                    // 内容位置不变,只是白底能向两侧扩出行内衬(见 `quick_entry_row`)。
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .justify_center()
+                        .items_center()
+                        .px(px(ENTRY_INSET - ROW_GUTTER))
+                        .child(quick_entries(entry_column_width(
+                            visible_width - ENTRY_INSET * 2.,
+                            panel.fullscreen_progress(visible_width),
+                        ))),
+                ),
+        )
+        .when(!fullscreen, |surface| {
+            surface.child(drag_session::resize_handle(
+                "right-panel-resize-handle",
+                ResizeEdge::Left,
+                entity,
+                // 全屏下进不来(拖拽柄整块不渲染),`begin_resize` 自己也会拒。
+                |panel, _| panel.layout.begin_resize(),
+            ))
+        })
 }
 
 fn panel_controls(entity: &Entity<RightPanel>, fullscreen: bool) -> impl IntoElement {

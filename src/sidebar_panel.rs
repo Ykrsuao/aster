@@ -1038,7 +1038,7 @@ fn panel_body(
 }
 
 impl Render for SidebarPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         // 先把当前页读出来:下面的闭包只拿得到 `&Self`,读 router 要 `&App`。
         // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
@@ -1048,8 +1048,7 @@ impl Render for SidebarPanel {
             self.project.read(cx).folders(),
             &self.collapsed_workspace_folders,
         );
-        let now = cx.background_executor().now();
-        reveal::render(self, now, |panel| {
+        reveal::render(self, window, cx, |panel| {
             // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
             div()
                 .debug_selector(|| "sidepanel".into())

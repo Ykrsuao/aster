@@ -18,12 +18,12 @@ fn dimension_of(edge: Edge) -> RevealDimension {
     }
 }
 
-/// 本边垫片的动画 id 前缀。
+/// 本边垫片的表面元素 key。
 ///
-/// 三条边必须互不相同,否则 gpui 按 id 存的动画进度会串台。以前这三个串是
+/// 三条边必须互不相同,使 gpui 的元素状态有各自稳定的身份。以前这三个串是
 /// `RivusApp::new` 里手写的参数,写重了没有任何提示;现在由 [`Edge`] 派生,
 /// 唯一性由本模块的测试守。
-fn anim_key(edge: Edge) -> &'static str {
+fn surface_key(edge: Edge) -> &'static str {
     match edge {
         Edge::Left => "sidebar-spacer",
         Edge::Top => "titlebar-spacer",
@@ -62,12 +62,12 @@ impl RevealHost for EdgeSpacer {
 impl EdgeSpacer {
     /// 初始一律隐藏(纸铺满,三条边都收着)。
     ///
-    /// **只收一个 `Edge`**:推哪一维与动画 key 都是它的函数,由本模块派生。以前是
+    /// **只收一个 `Edge`**:推哪一维与表面 key 都是它的函数,由本模块派生。以前是
     /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
     /// 而 `RivusApp::new` 里三行中有两行类型完全相同、调换编译照过。
     pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
         // 让位块只有 31px,走快那一档。
-        let spec = RevealSpec::new(anim_key(edge), dimension_of(edge), Timing::Spacer);
+        let spec = RevealSpec::new(surface_key(edge), dimension_of(edge), Timing::Spacer);
         Self {
             reveal: RevealController::new(spec, TargetState::Closed, cx),
         }
@@ -80,9 +80,8 @@ impl EdgeSpacer {
 }
 
 impl Render for EdgeSpacer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = cx.background_executor().now();
-        reveal::render(self, now, |host| {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        reveal::render(self, window, cx, |host| {
             // 让位那一维之外的另一维撑满,交给 flex 容器定位。
             match host.dimension() {
                 RevealDimension::Width => div().h_full(),
@@ -97,7 +96,7 @@ impl Render for EdgeSpacer {
 mod tests {
     // 只导要测的项:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的
     // 巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
-    use super::{anim_key, dimension_of};
+    use super::{dimension_of, surface_key};
     use crate::edge_gesture::Edge;
     use crate::reveal::RevealDimension;
 
@@ -110,18 +109,17 @@ mod tests {
         assert_eq!(dimension_of(Edge::Bottom), RevealDimension::Height);
     }
 
-    /// 三条边的动画 id 前缀必须互不相同,否则 gpui 按 id 存的动画进度串台
-    /// (碰一条边,另一条跟着动或者干脆不动)。以前这三个串是手写参数,
+    /// 三条边的表面 key 必须互不相同,避免元素状态相互覆盖。以前这三个串是手写参数,
     /// 写重了没有任何提示。
     #[test]
-    fn every_edge_gets_a_distinct_animation_key() {
-        let keys: Vec<_> = Edge::ALL.into_iter().map(anim_key).collect();
+    fn every_edge_gets_a_distinct_surface_key() {
+        let keys: Vec<_> = Edge::ALL.into_iter().map(surface_key).collect();
         assert_eq!(keys.len(), Edge::COUNT);
         for (i, a) in keys.iter().enumerate() {
             for b in &keys[i + 1..] {
-                assert_ne!(a, b, "两条边共用动画 id 前缀 {a},开合进度会串台");
+                assert_ne!(a, b, "两条边共用表面 key {a},元素身份会冲突");
             }
-            assert!(!a.is_empty(), "动画 id 前缀不能为空");
+            assert!(!a.is_empty(), "表面 key 不能为空");
         }
     }
 }

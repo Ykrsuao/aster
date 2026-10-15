@@ -19,6 +19,8 @@ mod row_icon;
 mod scrollbar;
 mod sidebar;
 mod sidebar_panel;
+// 主内容宽度怎么分给输入区、右面板与左面板(纯决策,见该文件头注释)
+mod space_budget;
 mod status_bar;
 mod theme;
 mod title_bar;

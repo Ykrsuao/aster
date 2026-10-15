@@ -34,18 +34,18 @@ impl RevealHost for Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders.set(self.renders.get() + 1);
-        div().size_full().flex().items_start().child(render(
-            self,
-            cx.background_executor().now(),
-            |_| {
+        div()
+            .size_full()
+            .flex()
+            .items_start()
+            .child(render(self, window, cx, |_| {
                 div()
                     .debug_selector(|| "revealed".into())
                     .h(px(20.))
                     .flex_none()
-            },
-        ))
+            }))
     }
 }
 
@@ -70,15 +70,24 @@ fn mounted_with_extent(
     extent: f32,
     cx: &mut TestAppContext,
 ) -> MountedWithExtent {
+    // 默认保留让位块档，既有 159/160ms 调度测试继续沿用这个时长。
+    mounted_with_timing(initial, extent, Timing::Spacer, cx)
+}
+
+fn mounted_with_timing(
+    initial: TargetState,
+    extent: f32,
+    timing: Timing,
+    cx: &mut TestAppContext,
+) -> MountedWithExtent {
     let renders = Rc::new(Cell::new(0));
     let width = Rc::new(Cell::new(extent));
     let window = cx.open_window(size(px(100.), px(100.)), {
         let renders = renders.clone();
         let width = width.clone();
         move |_, cx| Host {
-            // 让位块那一档:159/160ms 边界那些调度测试量的就是它。
             reveal: RevealController::new(
-                RevealSpec::new("lifecycle-test", RevealDimension::Width, Timing::Spacer),
+                RevealSpec::new("lifecycle-test", RevealDimension::Width, timing),
                 initial,
                 cx,
             ),
@@ -103,6 +112,179 @@ fn advance(cx: &TestAppContext, milliseconds: u64) {
         .clock()
         .advance(Duration::from_millis(milliseconds));
     cx.run_until_parked();
+}
+
+/// 减少动态效果时，尺寸查询、实际绘制与占用释放必须在同一次开合里一致。
+#[gpui::test]
+fn reduced_motion_aligns_the_rendered_size_and_occupancy(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (host, mut visual, _) = mounted(TargetState::Closed, cx);
+
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
+    let rendered = visual
+        .debug_bounds("revealed")
+        .expect("减少动态效果时，展开应立即进入布局")
+        .size
+        .width;
+    assert_eq!(rendered, px(31.), "展开应立即画到完整宽度");
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        31.,
+        "尺寸查询必须与立即展开的画面一致"
+    );
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
+
+    host.update(cx, |host, cx| host.close(cx));
+    assert!(
+        !host.read_with(cx, |host, cx| host
+            .is_occupied(cx.background_executor().now())),
+        "减少动态效果时，收回应立即释放占用"
+    );
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        0.,
+        "立即收回后，尺寸查询应归零"
+    );
+    assert!(
+        visual.debug_bounds("revealed").is_none(),
+        "立即收回应退出布局"
+    );
+}
+
+/// 普通动画只推进测试时钟与实际帧；中途尺寸和终点都不能依赖真实等待。
+#[gpui::test]
+fn virtual_frames_align_normal_motion_size_and_stop_at_the_endpoint(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (host, mut visual, _, _) = mounted_with_timing(TargetState::Closed, 80., Timing::Panel, cx);
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
+
+    advance(cx, 200);
+    assert!(
+        visual.update(|window, cx| window.simulate_next_frame(cx)) > 0,
+        "进行中的动画应已安排下一帧"
+    );
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        40.,
+        "400ms 面板动画在 200ms 应恰好展开一半"
+    );
+    assert_eq!(
+        visual.debug_bounds("revealed").unwrap().size.width,
+        px(40.),
+        "虚拟时间推进到一半时，实际绘制也必须展开一半"
+    );
+
+    advance(cx, 200);
+    assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        80.
+    );
+    assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(80.));
+    assert_eq!(
+        visual.update(|window, cx| window.simulate_next_frame(cx)),
+        0,
+        "到达终点后不应继续安排动画帧"
+    );
+}
+
+/// 运行中切换减少动态效果要落定当前意图，恢复动画不能让旧转场重新开始。
+#[gpui::test]
+fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (host, mut visual, _, extent) =
+        mounted_with_timing(TargetState::Closed, 80., Timing::Panel, cx);
+    assert!(host.update(cx, |host, cx| host.set_target(TargetState::Open, cx)));
+    advance(cx, 200);
+    assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(40.));
+
+    // 只改变公开设置，由它触发刷新；不手动 draw 来替生产代码补通知。
+    cx.update(|cx| cx.set_reduce_motion(true));
+    assert_eq!(
+        visual.debug_bounds("revealed").unwrap().size.width,
+        px(80.),
+        "展开途中减少动态效果应立即显示完整宽度"
+    );
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        80.
+    );
+
+    assert!(host.update(cx, |host, cx| {
+        host.retarget_extent(
+            |_| {
+                extent.set(60.);
+                true
+            },
+            cx,
+        )
+    }));
+    assert_eq!(
+        visual.debug_bounds("revealed").unwrap().size.width,
+        px(60.),
+        "减少动态效果下重定端点应立即绘制新宽度"
+    );
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        60.
+    );
+
+    cx.update(|cx| cx.set_reduce_motion(false));
+    assert_eq!(
+        visual.debug_bounds("revealed").unwrap().size.width,
+        px(60.),
+        "恢复动画的第一帧仍应保持最新端点"
+    );
+    // 已经排队的旧帧可以兑现，但不能重新起播或继续安排动画帧。
+    visual.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(60.));
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        60.,
+        "恢复动画不能复活旧端点的转场"
+    );
+    assert_eq!(
+        visual.update(|window, cx| window.simulate_next_frame(cx)),
+        0,
+        "恢复动画后静止的面板不应续排动画帧"
+    );
+
+    host.update(cx, |host, cx| host.close(cx));
+    advance(cx, 200);
+    assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(30.));
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        30.
+    );
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    assert!(
+        visual.debug_bounds("revealed").is_none(),
+        "收回途中减少动态效果应立即退出布局"
+    );
+    assert!(
+        !host.read_with(cx, |host, cx| host
+            .is_occupied(cx.background_executor().now())),
+        "立即退出布局时必须同步释放占用"
+    );
+    assert_eq!(
+        host.read_with(cx, |host, cx| host
+            .current_size(cx.background_executor().now())),
+        0.
+    );
 }
 
 #[gpui::test]

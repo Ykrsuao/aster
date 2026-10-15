@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, ease_in_out, ease_out_quint, px, Animation, AnimationElement, AnimationExt, AnyElement,
-    Context, Div, IntoElement, Styled, Task,
+    div, ease_in_out, ease_out_quint, px, AnyElement, Context, Div, InteractiveElement as _,
+    IntoElement, Styled, Task, Window,
 };
 
 /// 让位块的动画时长:0→31 这种小位移,150ms 足够。
@@ -47,21 +47,10 @@ impl Timing {
         self.duration() + RELEASE_MARGIN
     }
 
-    /// 交给 gpui 渲染管线的动画(时长 + 缓动)。按档现取:缓动是 `impl Fn`,存不进字段。
-    fn gpui_animation(self) -> Animation {
-        match self {
-            Timing::Spacer => Animation::new(ANIMATION_DURATION).with_easing(ease_out_quint()),
-            Timing::Panel => Animation::new(PANEL_DURATION).with_easing(ease_in_out),
-        }
-    }
-
-    /// 与上面逐点一致的那一份缓动,只给「现在画面多宽」那次采样用。
-    ///
-    /// 两档都用 gpui 自己的函数(它们都是普通 `fn`,既能进渲染管线也能在这里调用),
-    /// 所以只有 quint 那份**手抄**式需要逐点比对;`ease_in_out` 不存在漂移的可能。
+    /// 采样与绘制共用这一份缓动；不再让 AnimationElement 另起一个真实时间的进度。
     fn sample(self, t: f32) -> f32 {
         match self {
-            Timing::Spacer => ease_out_quint_copy(t),
+            Timing::Spacer => ease_out_quint()(t),
             Timing::Panel => ease_in_out(t),
         }
     }
@@ -94,7 +83,7 @@ pub(crate) enum RevealDimension {
     Height,
 }
 
-/// 一个显隐区域的**稳定身份**:动画 key、推哪一维、哪一档时长。
+/// 一个显隐区域的**稳定身份**:表面元素 key、推哪一维、哪一档时长。
 ///
 /// **随控制器构造进来,不由 host 每帧交出**(2026-09-19):以前 spec 还带着实时 `extent`,
 /// host 每次被问都 new 一个,控制器于是在 `new` 时拿不到它——只好把 `animation_timing`
@@ -128,51 +117,12 @@ enum RevealDirection {
     Closing,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct RevealAnimation {
-    direction: RevealDirection,
-    epoch: usize,
-    from: f32,
-    timing: Timing,
-}
-
-impl RevealAnimation {
-    fn animate(self, element: Div, spec: RevealSpec, extent: f32) -> AnimationElement<Div> {
-        element.with_animation(
-            anim_id(spec.key, self.epoch),
-            self.timing.gpui_animation(),
-            move |element, delta| {
-                let size = px(self.size_at(delta, extent));
-                match spec.dimension {
-                    RevealDimension::Width => element.w(size),
-                    RevealDimension::Height => element.h(size),
-                }
-            },
-        )
-    }
-
-    /// `delta` 是**渲染管线已经缓动过**的进度,这里只做插值,不能再缓一次。
-    fn size_at(self, delta: f32, extent: f32) -> f32 {
-        lerp_size(self.direction, self.from, delta, extent)
-    }
-}
-
-/// 动画 id 同时包含 adapter 身份与转场身份，避免实例串台或 oneshot 不重放。
-fn anim_id(key: &'static str, epoch: usize) -> (&'static str, usize) {
-    (key, epoch)
-}
-
 fn lerp_size(direction: RevealDirection, from: f32, delta: f32, extent: f32) -> f32 {
     let target = match direction {
         RevealDirection::Opening => extent,
         RevealDirection::Closing => 0.,
     };
     from + (target - from) * delta
-}
-
-/// gpui 只把缓动交给渲染管线；反向续走要采样当前画面，只能同步维护同一条式子。
-fn ease_out_quint_copy(t: f32) -> f32 {
-    1. - (1. - t).powi(5)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,17 +203,36 @@ impl RevealController {
         self.spec.timing
     }
 
-    /// 空间约束已不允许收回动画继续占位时立即释放,同时保留递增的动画身份。
-    /// 不能重新构造控制器:epoch 归零会让重开复用旧动画的缓存。
+    /// 空间约束已不允许收回动画继续占位时立即释放,同时推进释放票据的纪元。
+    /// 不能重新构造控制器:新一轮仍须使旧释放票据失效。
     pub(crate) fn close_immediately(&mut self, now: Instant) {
-        self.target = TargetState::Closed;
-        self.occupancy = OccupancyState::Released;
-        self.direction = RevealDirection::Closing;
+        self.settle_at(TargetState::Closed, now);
+    }
+
+    /// 无过渡地兑现目标。减少动态效果时，尺寸、占用和旧任务必须一起落定，
+    /// 否则画面已经到终点，查询与同屏排他仍会继续等原来的动画时长。
+    fn settle_at(&mut self, target: TargetState, now: Instant) -> bool {
+        let (occupancy, direction) = match target {
+            TargetState::Open => (OccupancyState::Occupied, RevealDirection::Opening),
+            TargetState::Closed => (OccupancyState::Released, RevealDirection::Closing),
+        };
+        if self.target == target
+            && self.occupancy == occupancy
+            && self.animation_from.is_none()
+            && self.release_due.is_none()
+            && self.release_task.is_none()
+        {
+            return false;
+        }
+        self.target = target;
+        self.occupancy = occupancy;
+        self.direction = direction;
         self.epoch += 1;
         self.animation_from = None;
         self.animation_started = now;
         self.release_due = None;
         self.release_task = None;
+        true
     }
 
     /// 本实例推的是哪一维。让位块渲染时要把另一维撑满,从这里读、不另存一份。
@@ -285,14 +254,11 @@ impl RevealController {
         self.occupancy
     }
 
-    fn animation_at(&self, now: Instant) -> Option<RevealAnimation> {
-        let from = self.animation_from?;
-        (self.occupancy_at(now) == OccupancyState::Occupied).then_some(RevealAnimation {
-            direction: self.direction,
-            epoch: self.epoch,
-            from,
-            timing: self.timing(),
-        })
+    /// 尺寸仍在过渡时才要下一帧；收回尾部的释放余量由已有 deadline 任务负责。
+    fn is_animating(&self, now: Instant) -> bool {
+        self.occupancy_at(now) == OccupancyState::Occupied
+            && self.animation_from.is_some()
+            && now.saturating_duration_since(self.animation_started) < self.timing().duration()
     }
 
     fn set_target_at(&mut self, target: TargetState, extent: f32, now: Instant) -> TargetChange {
@@ -347,7 +313,7 @@ impl RevealController {
     /// **端点重定**:宽度目标变了(进出全屏这类),让动画从当前画面重新走到新宽度。
     ///
     /// 与 [`Self::set_target_at`] 的区别是**目标态与占用态都不动,只换端点**。少了这一步,
-    /// 动画的 `delta` 早已是 1,新宽度会在一帧内跳到位——那正是「进出全屏是硬跳」的形状
+    /// 原转场早已到达终点,新宽度会在一帧内跳到位——那正是「进出全屏是硬跳」的形状
     /// (2026-09-18 用户要求两个方向都要动画)。起点取当前采样尺寸,所以与
     /// [`Self::set_target_at`] 的反向续走同一条规矩:中途改主意也从不跳。
     ///
@@ -367,7 +333,7 @@ impl RevealController {
         self.animation_from = Some(from);
         self.animation_started = now;
         self.direction = RevealDirection::Opening;
-        // 递增 epoch 换一条动画身份,oneshot 才会重放(同 set_target_at)。
+        // 重定也是新一轮转场，旧票据不能影响它。
         self.epoch += 1;
         true
     }
@@ -421,6 +387,13 @@ pub(crate) trait RevealHost: Sized + 'static {
     /// 接受新的目标态。重复目标是 no-op;收回会在模块内部安排延迟释放。
     fn set_target(&mut self, target: TargetState, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
+        if cx.reduce_motion() {
+            let changed = self.reveal_controller_mut().settle_at(target, now);
+            if changed {
+                cx.notify();
+            }
+            return changed;
+        }
         let extent = self.reveal_extent();
         let change = self
             .reveal_controller_mut()
@@ -469,10 +442,8 @@ pub(crate) trait RevealHost: Sized + 'static {
     fn is_occupied(&self, now: Instant) -> bool {
         self.reveal_controller().occupancy_at(now) == OccupancyState::Occupied
     }
-    /// 现在画面多宽/多高,与 [`render`] 同一帧的采样。让位块那类「行里给它留多少位置」用它。
-    ///
-    /// 采样式子与渲染管线共用(见 [`RevealController::size_now`]),所以这里读到的值就是
-    /// 这一帧真正画出来的尺寸;已释放时是 0。
+    /// 按给定时刻采样，供事件中途反向与端点重定使用；已释放时为 0。
+    /// 同一帧里的绘制和让位通过 [`compose`] 共用一次 [`Presentation`]，不各自取时间。
     fn current_size(&self, now: Instant) -> f32 {
         self.reveal_controller().size_now(self.reveal_extent(), now)
     }
@@ -497,8 +468,8 @@ pub(crate) trait RevealHost: Sized + 'static {
     /// 第 ① 步是 2026-09-19 加的:以前拒绝重定发生在 `change` **之后**,标志翻了、画面没动,
     /// 调用方只能自己先判一次 `is_target_open`。现在不必。
     ///
-    /// 只在**仍占着布局**、目标态仍是展开、且 `change` 真的改了端点时生效;返回是否真开了新一轮
-    /// 动画。调用方:面板的全屏切换。**拖拽调宽不许调这里**——跟手的宽度不能有缓动。
+    /// 只在**仍占着布局**、目标态仍是展开、且 `change` 真的改了端点时生效；返回是否接受了
+    /// 变化，减少动态效果时也为 true。调用方是全屏切换；拖拽仍直接跟随鼠标，不进入缓动。
     fn retarget_extent(
         &mut self,
         change: impl FnOnce(&mut Self) -> bool,
@@ -511,6 +482,13 @@ pub(crate) trait RevealHost: Sized + 'static {
         let from = self.current_size(now);
         if !change(self) {
             return false;
+        }
+        if cx.reduce_motion() {
+            self.reveal_controller_mut()
+                .settle_at(TargetState::Open, now);
+            // 即使原先已经静止，端点变化也要重绘，并向焦点接线报告操作已接受。
+            cx.notify();
+            return true;
         }
         let changed = self.reveal_controller_mut().retarget_at(from, now);
         if changed {
@@ -528,29 +506,71 @@ pub(crate) trait RevealHost: Sized + 'static {
     }
 }
 
-/// 渲染仍占用空间的区域。尺寸、动画 id、缓动与开合方向全部由本模块应用。
-/// `element` 延迟构造，已释放时不会徒然搭建整棵面板元素树。
+/// 一次展示交接的不可变结果。让位、外壳与内部布局读取同一个尺寸，
+/// 即使后续 prepaint 更新了实时端点，也不会在本次交接内重新采样。
+#[derive(Clone, Copy)]
+pub(crate) struct Presentation {
+    size: f32,
+    occupied: bool,
+    spec: RevealSpec,
+}
+
+impl Presentation {
+    pub(crate) fn size(self) -> f32 {
+        self.size
+    }
+
+    /// 已释放时不构造元素树；占用时直接应用本次样本，不交给另一条动画进度。
+    pub(crate) fn surface(self, element: impl FnOnce() -> Div) -> AnyElement {
+        if !self.occupied {
+            return div().into_any_element();
+        }
+        let element = element();
+        let element = match self.spec.dimension {
+            RevealDimension::Width => element.w(px(self.size)),
+            RevealDimension::Height => element.h(px(self.size)),
+        };
+        // 元素身份跨转场保持稳定；epoch 只负责让旧释放票据失效。
+        element.id(self.spec.key).into_any_element()
+    }
+}
+
+/// 一次采样可生成多个布局投影。主要内容即使面板关闭也要显示，所以 build 总会执行。
+/// 状态、时钟、减少动态效果与下一帧请求都在这里；adapter 只负责怎样使用样本。
+pub(crate) fn compose<T: RevealHost, R>(
+    host: &mut T,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    build: impl FnOnce(&T, Presentation) -> R,
+) -> R {
+    let now = cx.background_executor().now();
+    if cx.reduce_motion() {
+        let target = host.target();
+        // 设置变化会刷新窗口；正在播放的转场此时也要落定，之后不能恢复旧进度。
+        host.reveal_controller_mut().settle_at(target, now);
+    }
+    let controller = host.reveal_controller();
+    let shown = Presentation {
+        size: controller.size_now(host.reveal_extent(), now),
+        occupied: controller.occupancy_at(now) == OccupancyState::Occupied,
+        spec: controller.spec,
+    };
+    if controller.is_animating(now) {
+        window.request_animation_frame();
+    }
+    build(host, shown)
+}
+
+/// 单个显隐表面的便捷入口；与多个投影走同一次展示交接。
 pub(crate) fn render<T: RevealHost>(
-    host: &T,
-    now: Instant,
+    host: &mut T,
+    window: &mut Window,
+    cx: &mut Context<T>,
     element: impl FnOnce(&T) -> Div,
 ) -> AnyElement {
-    let controller = host.reveal_controller();
-    if controller.occupancy_at(now) == OccupancyState::Released {
-        return div().into_any_element();
-    }
-    let extent = host.reveal_extent();
-    let Some(animation) = controller.animation_at(now) else {
-        let element = element(host);
-        return match controller.dimension() {
-            RevealDimension::Width => element.w(px(extent)),
-            RevealDimension::Height => element.h(px(extent)),
-        }
-        .into_any_element();
-    };
-    animation
-        .animate(element(host), controller.spec, extent)
-        .into_any_element()
+    compose(host, window, cx, |host, shown| {
+        shown.surface(|| element(host))
+    })
 }
 
 #[cfg(test)]
@@ -618,7 +638,7 @@ mod tests {
     const HIDE_DELAY: Duration = Duration::from_millis(160);
 
     #[test]
-    fn an_immediate_close_releases_space_without_reusing_animation_identity() {
+    fn an_immediate_close_releases_space_and_invalidates_the_old_release() {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Open, now);
         let ticket = transition_at(&mut host, TargetState::Closed, now)
@@ -629,7 +649,6 @@ mod tests {
         assert!(!host.is_target_open());
         assert!(!host.is_occupied(now));
         assert_eq!(host.current_size(now), 0.);
-        assert!(host.reveal.animation_at(now).is_none());
         assert!(host.reveal.epoch > closing_epoch);
         let released_epoch = host.reveal.epoch;
         transition_at(&mut host, TargetState::Open, now);
@@ -646,7 +665,6 @@ mod tests {
         let mut host = TestHost::with_timing(TargetState::Open, Timing::Panel, now);
         assert_eq!(host.current_size(now), TEST_EXTENT);
         assert_eq!(host.current_size(now + PANEL_DURATION), TEST_EXTENT);
-        assert!(host.reveal_controller().animation_at(now).is_none());
         // 拖拽改宽不创建动画,初始静态尺寸也必须读取实时端点。
         host.extent = 280.;
         assert_eq!(host.current_size(now), 280.);
@@ -654,11 +672,7 @@ mod tests {
         assert_eq!(host.current_size(now), 280.);
         let halfway = host.current_size(now + PANEL_DURATION / 2);
         assert!(halfway > 0. && halfway < 280.);
-        assert_eq!(
-            host.reveal_controller().animation_at(now).unwrap().timing,
-            Timing::Panel,
-            "首次手动开合仍使用面板档"
-        );
+        assert!((halfway - 140.).abs() < 1e-6, "面板档的半程应在一半宽度");
         assert_eq!(host.current_size(now + PANEL_DURATION), 0.);
     }
 
@@ -743,12 +757,10 @@ mod tests {
         transition_at(&mut host, TargetState::Closed, close_at);
 
         let reopen_at = close_at + ANIMATION_DURATION / 2;
-        let closing = host.reveal_controller().animation_at(close_at).unwrap();
-        let current = closing.size_at(ease_out_quint_copy(0.5), TEST_EXTENT);
+        let current = host.current_size(reopen_at);
+        assert!((current - 0.96875).abs() < 1e-6);
         transition_at(&mut host, TargetState::Open, reopen_at);
-        let reopening = host.reveal_controller().animation_at(reopen_at).unwrap();
-
-        assert!((reopening.size_at(0., TEST_EXTENT) - current).abs() < 1e-6);
+        assert_eq!(host.current_size(reopen_at), current);
     }
 
     /// **端点重定**(进出全屏)必须从**当前画面**接着走,而不是从旧端点或从 0 重来。
@@ -773,30 +785,26 @@ mod tests {
             "展开态下端点重定应当生效"
         );
 
-        let animation = host.reveal_controller().animation_at(settled).unwrap();
         assert!(
-            (animation.size_at(0., 200.) - 31.).abs() < 1e-6,
+            (host.current_size(settled) - 31.).abs() < 1e-6,
             "重定后的第一帧必须停在原宽度,否则画面会跳"
         );
-        assert!((animation.size_at(1., 200.) - 200.).abs() < 1e-6);
+        assert_eq!(host.current_size(settled + ANIMATION_DURATION), 200.);
         assert!(
-            (animation.size_at(0.5, 200.) - 31.).abs() > 1.,
+            (host.current_size(settled + ANIMATION_DURATION / 2) - 31.).abs() > 1.,
             "中途必须真的在动,否则等于硬跳"
         );
 
         // **退出全屏那一半**:新端点更小,同一套式子必须是从大往小扫,而不是反向跳。
         host.extent = 31.;
-        assert!(retarget_at(&mut host, 200., settled + ANIMATION_DURATION));
-        let shrinking = host
-            .reveal_controller()
-            .animation_at(settled + ANIMATION_DURATION)
-            .unwrap();
+        let shrinking_at = settled + ANIMATION_DURATION;
+        assert!(retarget_at(&mut host, 200., shrinking_at));
         assert!(
-            (shrinking.size_at(0., 31.) - 200.).abs() < 1e-6,
+            (host.current_size(shrinking_at) - 200.).abs() < 1e-6,
             "退出方向的第一帧必须停在 200(全屏宽度),否则会先跳回小宽度"
         );
-        assert!((shrinking.size_at(1., 31.) - 31.).abs() < 1e-6);
-        assert!((shrinking.size_at(0.5, 31.) - 200.).abs() > 1.);
+        assert_eq!(host.current_size(shrinking_at + ANIMATION_DURATION), 31.);
+        assert!((host.current_size(shrinking_at + ANIMATION_DURATION / 2) - 200.).abs() > 1.);
     }
 
     /// **重定的起点就是传进来的那个值**,不由本模块回读/回推。
@@ -813,8 +821,8 @@ mod tests {
 
         assert!(retarget_at(&mut host, 137., settled));
         assert_eq!(
-            host.reveal_controller().animation_from,
-            Some(137.),
+            host.current_size(settled),
+            137.,
             "起点必须原样采用传进来的宽度(那正是「现在画面多宽」)"
         );
     }
@@ -825,7 +833,6 @@ mod tests {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Closed, now);
         transition_at(&mut host, TargetState::Open, now);
-        let before = host.reveal_controller().animation_at(now).unwrap();
         host.extent = 500.;
         assert!(retarget_at(
             &mut host,
@@ -838,13 +845,8 @@ mod tests {
             host.is_occupied(now + ANIMATION_DURATION),
             "重定不该释放占用:面板还在屏上"
         );
-        let after = host
-            .reveal_controller()
-            .animation_at(now + ANIMATION_DURATION);
-        assert!(
-            after.unwrap().epoch > before.epoch,
-            "必须换动画身份才会重放"
-        );
+        assert_eq!(host.current_size(now + ANIMATION_DURATION), TEST_EXTENT);
+        assert_eq!(host.current_size(now + ANIMATION_DURATION * 2), 500.);
     }
 
     /// 收起中(或已释放)不许重定——那会把正在收窄的画面重新撑开。
@@ -860,20 +862,18 @@ mod tests {
         let mut closing = TestHost::new(TargetState::Closed, now);
         transition_at(&mut closing, TargetState::Open, now);
         transition_at(&mut closing, TargetState::Closed, now);
-        let closing_animation = closing.reveal_controller().animation_at(now).unwrap();
+        let at10 = now + Duration::from_millis(10);
+        let closing_size = closing.current_size(at10);
         assert!(
-            !retarget_at(&mut closing, TEST_EXTENT, now + Duration::from_millis(10)),
+            !retarget_at(&mut closing, TEST_EXTENT, at10),
             "收起途中不许重定"
         );
         assert_eq!(
-            closing.reveal_controller().animation_at(now).unwrap(),
-            closing_animation,
+            closing.current_size(at10),
+            closing_size,
             "被拒绝的重定不该留下任何痕迹"
         );
-        assert_eq!(
-            closing.reveal_controller().direction,
-            RevealDirection::Closing
-        );
+        assert_eq!(closing.target(), TargetState::Closed);
     }
 
     /// **构造时就是展开态、从没跑过动画的 host 也能重定。**
@@ -893,62 +893,24 @@ mod tests {
     }
 
     #[test]
-    fn animation_directions_end_at_their_declared_targets() {
-        let opening = RevealAnimation {
-            direction: RevealDirection::Opening,
-            epoch: 1,
-            from: 7.,
-            timing: Timing::Spacer,
-        };
-        let closing = RevealAnimation {
-            direction: RevealDirection::Closing,
-            epoch: 2,
-            from: 19.,
-            timing: Timing::Spacer,
-        };
-
-        assert_eq!(opening.size_at(1., TEST_EXTENT), TEST_EXTENT);
-        assert_eq!(closing.size_at(1., TEST_EXTENT), 0.);
-    }
-
-    #[test]
-    fn repeated_targets_are_noops_and_keep_the_animation_identity() {
+    fn repeated_targets_do_not_restart_progress_or_release() {
         let now = Instant::now();
         let mut host = TestHost::new(TargetState::Closed, now);
         assert!(transition_at(&mut host, TargetState::Open, now).changed);
-        let opening = host.reveal_controller().animation_at(now).unwrap();
 
         let at10 = now + Duration::from_millis(10);
+        let opening_size = host.current_size(at10);
         assert!(!transition_at(&mut host, TargetState::Open, at10).changed);
-        assert_eq!(
-            host.reveal_controller().animation_at(at10).unwrap(),
-            opening
-        );
+        assert_eq!(host.current_size(at10), opening_size);
+        assert_eq!(host.current_size(now + ANIMATION_DURATION), TEST_EXTENT);
 
         let at20 = now + Duration::from_millis(20);
         assert!(transition_at(&mut host, TargetState::Closed, at20).changed);
-        let closing = host.reveal_controller().animation_at(at20).unwrap();
-        assert!(closing.epoch > opening.epoch);
         let at30 = now + Duration::from_millis(30);
+        let closing_size = host.current_size(at30);
         assert!(!transition_at(&mut host, TargetState::Closed, at30).changed);
-        assert_eq!(
-            host.reveal_controller().animation_at(at30).unwrap(),
-            closing
-        );
-    }
-
-    /// 反向续走的采样式必须与 gpui 实际渲染使用的缓动逐点一致。
-    #[test]
-    fn hand_copy_matches_gpui_ease_out_quint() {
-        let gpui_easing = gpui::ease_out_quint();
-        for i in 0..=100 {
-            let t = i as f32 / 100.;
-            let (ours, theirs) = (ease_out_quint_copy(t), gpui_easing(t));
-            assert!(
-                (ours - theirs).abs() < 1e-6,
-                "缓动式与 gpui 漂移:t={t} 手抄={ours} gpui={theirs}"
-            );
-        }
+        assert_eq!(host.current_size(at30), closing_size);
+        assert!(!host.is_occupied(at20 + HIDE_DELAY));
     }
 
     /// **两档时长必须真的不同档,而且按位移量级分**:让位块是 31px 级(150ms),面板是
@@ -986,13 +948,6 @@ mod tests {
             assert!(value >= previous, "缓动回退了:i={i}");
             previous = value;
         }
-    }
-
-    /// `AnimationElement` 不暴露 id，只能钉住送进去的身份组合。
-    #[test]
-    fn the_animation_id_carries_both_the_key_and_the_epoch() {
-        assert_ne!(anim_id("spacer", 1), anim_id("spacer", 2));
-        assert_ne!(anim_id("left-spacer", 1), anim_id("top-spacer", 1));
     }
 
     /// **2026-09-07 真机 bug 的回归测试**:释放定时器一次都不跑,占用也必须在
@@ -1060,7 +1015,6 @@ mod tests {
         for after in [0, 160, 1_000, 60_000] {
             let t = now + Duration::from_millis(after);
             assert!(host.is_occupied(t), "展开态在 +{after}ms 被判成已释放");
-            assert!(host.reveal_controller().animation_at(t).is_some());
         }
     }
 

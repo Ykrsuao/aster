@@ -1,7 +1,7 @@
 use gpui::*;
 use gpui_component::{h_flex, v_flex};
 
-use crate::ai_input::{AiInput, INPUT_MIN_WIDTH};
+use crate::ai_input::AiInput;
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
@@ -11,9 +11,10 @@ use crate::pane_header;
 use crate::project::Project;
 // `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
 use crate::reveal::RevealHost as _;
-use crate::right_panel::{RightPanel, DRAW_PRIORITY as RIGHT_PANEL_PRIORITY};
+use crate::right_panel::{self, RightPanel};
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
+use crate::space_budget;
 use crate::status_bar::status_bar;
 use crate::theme;
 use crate::title_bar::{logo_img, title_bar};
@@ -127,9 +128,6 @@ impl Render for RivusApp {
             Page::Chat => true,
             Page::Workbench | Page::Library => false,
         };
-        // 右面板的让位宽度要读「此刻占着行的那部分」,与它这一帧渲染的尺寸同源,
-        // 所以这里也把时钟取出来。
-        let now = cx.background_executor().now();
         // 纸上放什么:会话页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
         //
@@ -156,26 +154,20 @@ impl Render for RivusApp {
         .inset_0();
         let right_panel = self.right_panel.clone();
         let sidebar_panel = self.sidebar_panel.clone();
-        let primary_min_width = match page {
-            Page::Chat => INPUT_MIN_WIDTH,
-            Page::Workbench | Page::Library => 0.,
-        };
         // 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
+        // 本 canvas 只量宽度;怎么分在 `space_budget::allocate`。
         let content_bounds = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
                 // 仍以实际布局为准,扣过左面板和边栏,不重复推导窗口几何。
+                let width = f32::from(bounds.size.width);
+                let budget =
+                    space_budget::allocate(width, page, right_panel.read(cx).budget_state());
                 // 关掉左面板后不自动重开,否则临界宽度附近会来回开合。
-                if primary_min_width > 0.
-                    && width
-                        < right_panel
-                            .read(cx)
-                            .minimum_content_width(primary_min_width)
-                {
+                if budget.release_sidebar {
                     sidebar_panel.update(cx, |panel, cx| panel.close_for_space(cx));
                 }
                 right_panel.update(cx, |panel, cx| {
-                    panel.set_content_width(width, primary_min_width, cx);
+                    panel.set_content_width(width, budget.right_normal_max, cx);
                 });
             },
             |_, _, _, _| {},
@@ -269,59 +261,44 @@ impl Render for RivusApp {
                                         .bg(rgb(theme::PANEL_SIDE_BG))
                                         .child(self.sidebar_panel.clone())
                                         .child(deferred(
-                                            elevated_surface(
-                                                div()
-                                                    .id("content")
-                                                    .debug_selector(|| "content".into()),
-                                                SurfaceLevel::ContentPaper,
-                                            )
-                                            .relative()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h_full()
-                                            .bg(rgb(theme::CONTENT_BG))
-                                            .flex()
-                                            .child(content_bounds)
-                                            .child(
-                                                div()
-                                                    .debug_selector(|| "primary-body".into())
-                                                    .relative()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .min_h_0()
-                                                    .h_full()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    // 标题栏属于主区内部，不能另扣一行高度，
-                                                    // 否则空白输入卡的居中位置会下移半个栏高。
-                                                    // 背景先画,输入卡沿用自己的居中布局。
-                                                    .children(show_title_bar.then(|| {
-                                                        div().absolute().inset_0().child(
-                                                            pane_header::title_bar(show_chat_title),
-                                                        )
-                                                    }))
-                                                    .children(paper),
-                                            )
-                                            .child(
-                                                // 右面板的**让位块**:面板本身是绝对定位的
-                                                // 覆盖层(见 `panel_surface`),不再占行宽,
-                                                // 行里这一块就是它的位置。宽度取面板**此刻
-                                                // 占着行的那部分**(普通宽度封顶),于是卡片
-                                                // 是被面板推着走的:开合/拖拽跟手,进全屏时
-                                                // 原地不动由面板盖上去,退出全屏时就地被揭开。
-                                                // 规则与三次真机反馈都在 `reserved_width`。
-                                                div()
-                                                    .w(px(self
-                                                        .right_panel
-                                                        .read(cx)
-                                                        .reserved_width(now)))
-                                                    .h_full()
-                                                    .flex_none(),
-                                            )
-                                            .child(
-                                                deferred(self.right_panel.clone())
-                                                    .with_priority(RIGHT_PANEL_PRIORITY),
+                                            right_panel::compose(
+                                                &self.right_panel,
+                                                elevated_surface(
+                                                    div()
+                                                        .id("content")
+                                                        .debug_selector(|| "content".into()),
+                                                    SurfaceLevel::ContentPaper,
+                                                )
+                                                .relative()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h_full()
+                                                .bg(rgb(theme::CONTENT_BG))
+                                                .flex()
+                                                .child(content_bounds)
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| "primary-body".into())
+                                                        .relative()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .min_h_0()
+                                                        .h_full()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        // 标题栏属于主区内部，不能另扣一行高度，
+                                                        // 否则空白输入卡的居中位置会下移半个栏高。
+                                                        // 背景先画,输入卡沿用自己的居中布局。
+                                                        .children(show_title_bar.then(|| {
+                                                            div().absolute().inset_0().child(
+                                                                pane_header::title_bar(
+                                                                    show_chat_title,
+                                                                ),
+                                                            )
+                                                        }))
+                                                        .children(paper),
+                                                ),
                                             ),
                                         )),
                                     ),
