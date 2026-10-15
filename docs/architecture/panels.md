@@ -31,7 +31,7 @@
 - **四个入口**:NewTask(新建聊天) / Archive(归档) / Schedule / Extensions(扩展)。仅 Schedule 在 Work 出现;**NewTask、Archive 与 Extensions 两种模式都在**。NewTask 在 Work 与 Chat 模式统一显示「新建聊天」,入口文案不再依赖模式。归档共用相同图标与盒盖动效,切模式保留选中态。切模式时若选中行在新模式不可见,选中态回落到 NewTask,否则整个面板一处高亮都没有,读不出当前所在页;这条规则由 `ModeSwitch::set_mode` 与其他模式状态一起执行、一起测试。共有行与空选中保持不变,切回 Work 不恢复已经回落掉的旧选中项。
 - `PanelEntry::ALL` 是数组字面量,**加变体时编译器不点它**(其余几个 `match` 会点),由 `idx_is_a_bijection_over_all_entries` 兜底;漏登记的另一个后果是那个变体没人构造,`dead_code` 也会响。
 - **反馈规格(三档信号各司其职,不重叠)**:图标动效 = 可点提示(**只在 hover 时发生**),底色 = 当前所在页,**选中态不改图标**。三档底色的取值与 Δ 关系见 `theme.rs`。
-- **动效熄灯必须交给定时器,不能用 hover 的 false 边沿**:① 鼠标半程撤走会让动层从当前位置瞬跳回原位,让它自然播完才无跳变(三种 `Motion` 都以原位收尾);② 面板收回时整行卸载,false 边沿根本发不出来,状态会永久卡在播放中。**规则本身在 `row_icon.rs::RowMotion::start` / `finish`**(纯转移、连测试):已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。`play_row_motion` 只剩「起个定时器、到点回来问一句」——`cx.spawn` 是接线不是规则。
+- **图标播放与定时收尾共用 `row_icon::play_once`**:`SidebarPanel` 继续持有固定的 `row_motion` 数组,`play_row_motion` 只选择入口规格和起播时的槽位索引,将稳定访问闭包交给播放入口。减少动态效果、重入、epoch、起止通知与定时器都由模块处理,面板不直接调用纯转移。鼠标离开或触发元素卸载不打断这轮播放,持续悬停不循环;收尾仍从任务获调度起等完整图标时长加 20ms。与栏图标共用的接口、弱宿主约定及真实调度测试 `row_icon/lifecycle_tests.rs` 见 `entry-and-pages.md`。
 
 ### 一轮拖拽的接线 `drag_session.rs`
 

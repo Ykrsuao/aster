@@ -20,7 +20,7 @@ use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
-use crate::row_icon::{row_icon, Motion, RowIcon, RowMotion};
+use crate::row_icon::{play_once, row_icon, Motion, RowIcon, RowMotion};
 use crate::{scrollbar, theme};
 
 const REVEAL_KEY: &str = "sidepanel-reveal";
@@ -350,29 +350,15 @@ impl SidebarPanel {
 
     /// 入口行图标的一次性动效:悬停进入时点起,定时器到点熄灭。
     ///
-    /// 规则本身在 [`RowMotion::start`] / [`RowMotion::finish`] 里(纯转移,连测试):
-    /// 已在播放中不重放、起播必须递增 epoch、熄灯余量、票据防串台。这里只剩
-    /// 「起个定时器、到点回来问一句」——`cx.spawn` 是接线,不是规则。
+    /// 播放与定时收尾归 [`play_once`]；面板只选择本行固定的状态槽位。
     fn play_row_motion(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
-        if cx.reduce_motion() {
-            return;
-        }
         let i = entry.idx();
-        let Some(wait) = self.row_motion[i].start(entry.icon()) else {
-            return;
-        };
-        let ticket = self.row_motion[i].epoch();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |panel, cx| {
-                if panel.row_motion[i].finish(ticket) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        play_once(
+            self,
+            entry.icon(),
+            move |panel| &mut panel.row_motion[i],
+            cx,
+        );
     }
 
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。

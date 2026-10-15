@@ -32,6 +32,8 @@ const HANDLE_FLIP_MS: u64 = 400;
 
 #[cfg(test)]
 mod flip_tests;
+#[cfg(test)]
+mod lifecycle_tests;
 
 /// 分层图标的动层或整枚图标的运动方式。
 #[derive(Clone, Copy)]
@@ -55,7 +57,7 @@ impl Motion {
     }
 
     /// 进度 delta(0→1)处的变换。所有动效都以原位收尾,播完不留位移——
-    /// 这是「让它自然播完」能无跳变的前提(见 `SidebarPanel::play_row_motion`)。
+    /// 这是「让它自然播完」能无跳变的前提(见 [`play_once`])。
     fn at(self, delta: f32) -> Transformation {
         match self {
             // 整圈:360° 在画面上即原位
@@ -90,7 +92,7 @@ const EXTINGUISH_MARGIN_MS: u64 = 20;
 /// 两者原先塞在同一个 enum 变体里,后果是每个构造点都要把状态元组拆成两个
 /// 字段写进图标定义中间,四行入口重复了八处。
 ///
-/// **两个字段不对外开放写**——只能经 [`Self::start`] / [`Self::finish`] 转移。
+/// **两个字段不对外开放写**——宿主经 [`play_once`] 播放，纯转移只在模块内部使用。
 /// 原先它们是 `pub`,调用方得记住「置 `playing` 的同时必须递增 `epoch`」:
 /// 只置前者的话 [`layer_anim_id`] 算出的 id 不变,gpui 的 oneshot 播完即停,
 /// 动效永不重放;而类型拦不住那种写法。
@@ -106,15 +108,15 @@ impl RowMotion {
     /// 悬停点火。返回**该等多久熄灯**;已在播放中则返回 `None`(不重放,
     /// 避免半程跳回起点的抽搐)。
     ///
-    /// 返回的时长已含 [`EXTINGUISH_MARGIN_MS`] 余量,调用方直接拿去起定时器,
-    /// 不必自己加——余量与 [`RowIcon::hold_ms`] 现在同在本模块。
+    /// 返回的时长已含 [`EXTINGUISH_MARGIN_MS`] 余量,由 [`play_once`] 安排定时收尾;
+    /// 余量与 [`RowIcon::hold_ms`] 同在本模块。
     ///
     /// **熄灯必须交给定时器,不能用 hover 的 false 边沿**,这是两个坑换来的:
     /// - 半程撤走鼠标,原先立刻切回静止分支,动层从当前位置瞬跳回原位;
     ///   改成让它自然播完(所有 [`Motion`] 都以原位收尾),收尾无跳变。
     /// - 面板收回时整行卸载,hover 的 false 边沿再也发不出来,状态会永久卡在
     ///   播放中,重开后首次悬停不动(得先移出行一次才恢复);定时器不依赖 hover 事件。
-    pub fn start(&mut self, icon: RowIcon) -> Option<Duration> {
+    fn start(&mut self, icon: RowIcon) -> Option<Duration> {
         if self.playing {
             return None;
         }
@@ -126,7 +128,7 @@ impl RowMotion {
     /// 熄灯。`epoch` 是起播时拿到的票据:不匹配说明期间又起过新一轮,本次作废
     /// (与 `reveal` 的过期释放票据同式)。返回是否真的熄了,
     /// 调用方据此决定要不要重绘。
-    pub fn finish(&mut self, epoch: usize) -> bool {
+    fn finish(&mut self, epoch: usize) -> bool {
         if !self.playing || self.epoch != epoch {
             return false;
         }
@@ -135,9 +137,42 @@ impl RowMotion {
     }
 
     /// 当前纪元:起播后取来当熄灯定时器的票据。
-    pub fn epoch(&self) -> usize {
+    fn epoch(&self) -> usize {
         self.epoch
     }
+}
+
+/// 播放一轮并负责定时收尾。两种宿主只提供稳定的状态位置：栏图标的状态本身，
+/// 或会话面板里按入口索引固定的数组槽位；起播与到期都访问这个位置。
+///
+/// 重入、减少动态效果、票据和通知只在这里处理。离开或卸载触发元素不截断动画，
+/// 宿主释放后则由弱句柄安静结束；访问闭包只捕获索引，不保活宿主。
+pub(crate) fn play_once<T: 'static>(
+    host: &mut T,
+    icon: RowIcon,
+    access: impl Fn(&mut T) -> &mut RowMotion + 'static,
+    cx: &mut Context<T>,
+) {
+    if cx.reduce_motion() {
+        return;
+    }
+    let state = access(host);
+    let Some(wait) = state.start(icon) else {
+        return;
+    };
+    let ticket = state.epoch();
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        // 保留原来的等待起点：任务获调度后等完整一轮，包含最后一帧的收尾余量。
+        cx.background_executor().timer(wait).await;
+        this.update(cx, |host, cx| {
+            if access(host).finish(ticket) {
+                cx.notify();
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// 图标的动效形态,一律只在 hover 时发生。

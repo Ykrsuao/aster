@@ -12,7 +12,7 @@ use gpui::*;
 use gpui_component::{tooltip::ManagedTooltipExt as _, Icon, Placement};
 
 use crate::assets::icons;
-use crate::row_icon::{row_icon, RowIcon, RowMotion};
+use crate::row_icon::{play_once, row_icon, RowIcon, RowMotion};
 use crate::theme;
 
 /// 栏体尺寸:三条边一律 31px。
@@ -277,26 +277,11 @@ impl RenderOnce for ChromeIcon {
             .h(px(icons::box_px(self.path)))
             .child(row_icon(self.path, icon, snapshot))
             .on_hover(move |hovered, _, cx| {
-                if !*hovered || cx.reduce_motion() {
+                if !*hovered {
                     return;
                 }
                 state.update(cx, |state, cx| {
-                    let Some(wait) = state.start(icon) else {
-                        return;
-                    };
-                    let ticket = state.epoch();
-                    cx.notify();
-                    // 离开不截断动画;底栏收回也由定时器正常收尾,下次进入可重播。
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(wait).await;
-                        this.update(cx, |state, cx| {
-                            if state.finish(ticket) {
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    })
-                    .detach();
+                    play_once(state, icon, |state| state, cx);
                 });
             });
         icon_shell_with_content(
