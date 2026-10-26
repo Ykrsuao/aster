@@ -875,6 +875,99 @@ fn settle(cx: &mut VisualTestContext) {
     wait(cx, 500);
 }
 
+/// 真实点击切模式,离页卸载后再回来,滑块必须仍覆盖当前选项。
+/// 只测 ModeSwitch 的快照抓不到元素自己的动画时钟被重新创建。
+#[gpui::test]
+fn mode_slider_does_not_replay_after_returning_to_the_agent_page(cx: &mut TestAppContext) {
+    for page in [Page::Workbench, Page::Library] {
+        for elapsed in [50, 200] {
+            let (app, mut cx) = app_with_right_panel(cx);
+            cx.update(|_, cx| cx.set_reduce_motion(false));
+            let router = cx.read(|cx| app.read(cx).router.clone());
+            click_control(&mut cx, "panel-mode-code");
+            wait(&mut cx, elapsed);
+            let chat = bounds(&mut cx, "panel-mode-code");
+            let slider = bounds(&mut cx, "panel-mode-slider");
+            if elapsed == 200 {
+                assert_eq!(slider.origin.x, chat.origin.x);
+            } else {
+                let work = bounds(&mut cx, "panel-mode-work");
+                assert!(slider.origin.x > work.origin.x && slider.origin.x < chat.origin.x);
+            }
+
+            router.update(&mut cx, |router, cx| router.go_to(page, cx));
+            assert!(cx.debug_bounds("panel-mode-slider").is_none());
+            wait(&mut cx, 25);
+            router.update(&mut cx, |router, cx| router.go_to(Page::Chat, cx));
+            let chat = bounds(&mut cx, "panel-mode-code");
+            assert_eq!(
+                bounds(&mut cx, "panel-mode-slider").origin.x,
+                chat.origin.x,
+                "从 {page:?} 返回 Agent 时旧转场不能重新起播，离开前已过 {elapsed}ms",
+            );
+            assert!(
+                cx.debug_bounds("panel-entry-schedule").is_none(),
+                "模式仍应是 Chat"
+            );
+            wait(&mut cx, 50);
+            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, chat.origin.x);
+
+            click_control(&mut cx, "panel-mode-work");
+            wait(&mut cx, 200);
+            let work = bounds(&mut cx, "panel-mode-work");
+            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, work.origin.x);
+        }
+    }
+}
+
+/// 收回途中和完全卸载后，两种正式重开入口都应直接显示当前模式。
+#[gpui::test]
+fn mode_slider_is_settled_after_reopening_with_buttons_or_a_held_drag(cx: &mut TestAppContext) {
+    for dragging in [false, true] {
+        for hidden_ms in [25, panel_close_ms()] {
+            let (app, mut cx) = app_with_right_panel(cx);
+            cx.update(|_, cx| cx.set_reduce_motion(false));
+            let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
+            click_control(&mut cx, "panel-mode-code");
+            wait(&mut cx, 50);
+            let start = if dragging {
+                let width = bounds(&mut cx, "sidepanel").size.width;
+                let start = begin_panel_drag(&mut cx, "sidepanel-resize-handle", 1.);
+                let closed = point(start.x + px(104. - f32::from(width)), start.y);
+                cx.simulate_mouse_move(closed, MouseButton::Left, Modifiers::none());
+                Some(start)
+            } else {
+                panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+                None
+            };
+            assert!(!panel.read_with(&cx, |panel, _| panel.is_target_open()));
+            wait(&mut cx, hidden_ms);
+            if hidden_ms == panel_close_ms() {
+                assert!(cx.debug_bounds("panel-mode-slider").is_none());
+            }
+
+            if let Some(start) = start {
+                let reopened = point(start.x + px(124.), start.y);
+                cx.simulate_mouse_move(reopened, MouseButton::Left, Modifiers::none());
+                cx.simulate_mouse_up(reopened, MouseButton::Left, Modifiers::none());
+            } else {
+                panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+            }
+            assert!(panel.read_with(&cx, |panel, _| panel.is_target_open()));
+            wait(&mut cx, 16);
+            let chat = bounds(&mut cx, "panel-mode-code");
+            assert_eq!(
+                bounds(&mut cx, "panel-mode-slider").origin.x,
+                chat.origin.x,
+                "重开后滑块应落在 Chat: dragging={dragging}, hidden_ms={hidden_ms}",
+            );
+            wait(&mut cx, 200);
+            let chat = bounds(&mut cx, "panel-mode-code");
+            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, chat.origin.x);
+        }
+    }
+}
+
 /// 推进 `milliseconds` 毫秒,再把这一帧画出来。
 ///
 /// 显隐采样与绘制共用 executor 时钟；只推进虚拟时间并送下一帧，

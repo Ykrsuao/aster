@@ -7,7 +7,7 @@
 
 `reveal.rs::RevealController` 是显隐生命周期的深模块,由 **3 个 adapter / 5 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel` + `RightPanel`)。seam 是 `RevealHost` 的默认方法——`set_target` / `target` / `is_target_open` / `is_occupied` / `current_size` / `retarget_extent` / `open` / `close`——以及展示交接 `render` / `compose`。adapter 实现**控制器存放处**(`reveal_controller` / `reveal_controller_mut`)与**实时端点** `reveal_extent()`(让位块是 `BAR_SIZE`,面板是实时拖拽宽度),调用方不接触转场起点、`epoch` 或释放票据。
 
-- **默认方法直接承担转移和接线**:三个 adapter 共用 `open` / `close` 等动词,只有额外记账才覆盖。`SidebarPanel::open` 在接受展开操作时收束模式滑块起点;`drag_session::ResizeHost` 只管载荷类型与 `drag_to` / `stop_drag`。以前 trait、同名自由函数、控制器形成三层转发,测试绕过调用方的 seam;现在生命周期测试直接调用生产使用的方法。
+- **默认方法直接承担转移和接线**:三个 adapter 共用 `open` / `close` 等动词,只有额外记账才覆盖;目前没有 adapter 覆盖(`SidebarPanel::open` 曾在展开时收束模式滑块起点,够不到切页路径,2026-10-15 改由 `ModeSwitch::present` 处理,见 `panels.md`)。`drag_session::ResizeHost` 只管载荷类型与 `drag_to` / `stop_drag`。以前 trait、同名自由函数、控制器形成三层转发,测试绕过调用方的 seam;现在生命周期测试直接调用生产使用的方法。
 - **稳定规格与初始态**:`RevealController::new(RevealSpec { key, dimension, timing }, target, cx)` 在构造时确定元素身份、尺寸维度和档位。初始 Open 直接按实时完整尺寸展示,初始 Closed 不占用;构造本身不启动转场。以 Open 构造的会话面板也能直接进行端点重定,不要求此前播放过动画。
 - **目标态与占用态**:目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开立即取得,正常收回到释放期限才交还。收回期间允许 `Closed + Occupied`。底栏按钮与同边反向读目标态,其它边的排他读占用态。`target()` 不需要时钟,`is_occupied(now)` 同时检查释放期限;两者保持独立读口。
 - **档位按位移量级选择**:`Timing::Spacer` 为 150ms `ease_out_quint`,两个面板使用 `Timing::Panel` 的 400ms `ease_in_out`。开合、反向与端点重定都使用本实例的完整档位。面板曾共用 150ms quint,几百像素的位移集中在前几帧,用户读成硬跳;300ms 减速也被反馈过快,因此改为当前缓入缓出。`Timing::sample` 直接调用 GPUI 缓动函数,插值只在 `lerp_size` 一处。**正常收回的释放期限是本档时长 + 10ms**(`hide_delay()`):面板若沿用让位块的 160ms 期限,会在动画中途退出布局。
@@ -26,5 +26,5 @@
 
 - **真实接线与中途几何在 `reveal/lifecycle_tests.rs` 测**:测试 host 经 `RevealHost` 和展示入口覆盖展开、到期释放、晚调度、重复目标、反向、连续开关、实例隔离、重定准入与通知。减少动态效果的用例直接对齐采样尺寸、实际布局与占用;正常动画推进虚拟时钟并调用 `Window::simulate_next_frame`,可量中途尺寸、终点停帧与设置切换后不重播。原有释放测试仍观察通知和自动退出布局,不人工兑现票据。制造晚调度时使用 `dispatcher.scheduler().clock().advance`,再显式调度;`executor.advance_clock` 会先运行排队任务,无法制造同一条件。
 - **纯转移契约与应用几何各测所在 seam**:`reveal.rs` 的内部测试守早到/重复/旧票据、正常两档时长和释放余量、初始 Open、反向与实时端点重定、目标态/占用态不变,以及任务完全不运行时的期限兜底。`app/tests.rs` 用虚拟时钟和模拟帧守两侧面板开合、全屏进出、拖拽后重定、输入卡位置与右面板几何,等待助手不再依赖真实 `sleep`。测试数量与本次执行结果以 `cargo test` 输出为准。
-- **其它动效独立**:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeView::animation_id`)和入口行图标(`row_icon.rs`,`layer_anim_id`)仍有自己的动画身份,不走 reveal 展示交接。
+- **其它动效独立**:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeSwitch` 自持起点与 executor 时钟,`present` 采样并自行请求帧)和入口行图标(`row_icon.rs`,`layer_anim_id`)各自计时,不走 reveal 展示交接。
 

@@ -369,7 +369,8 @@ impl RevealController {
 /// `is_occupied`,`SidebarPanel` 有一份私有的 `expand`/`collapse`,`RightPanel` 走
 /// `drag_session` 的 `open`/`close`;而 `is_target_open` 那句 `target() == Open` 在三处
 /// **逐字相同**。现在三个 host 对同一件事用同一个词,只有需要额外记账的 host 才覆盖
-/// (`SidebarPanel` 就是:开合要顺带收束模式滑块起点)。新加一块显隐区域时,要实现的
+/// (目前没有:`SidebarPanel` 曾覆盖 `open` 收束模式滑块起点,2026-10-15 起改由
+/// `ModeSwitch::present` 在重新展示时落定)。新加一块显隐区域时,要实现的
 /// 仍然只有「控制器放哪、我现在多宽」——外加可选的覆盖。稳定身份(key / 维度 / 档位)
 /// 不在这里:它随 [`RevealController::new`] 进控制器,见 [`RevealSpec`]。
 ///

@@ -3,7 +3,6 @@ mod mode_switch;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use gpui::{prelude::FluentBuilder, *};
@@ -221,14 +220,6 @@ impl RevealHost for SidebarPanel {
     fn reveal_extent(&self) -> f32 {
         self.resize.width()
     }
-
-    /// 展开。**按钮开合与拖拽共用这一条**——两条入口都要收束模式滑块的起点,
-    /// 分两份写迟早只改一处。`close` 用默认实现(`set_target(Closed)`)。
-    fn open(&mut self, cx: &mut Context<Self>) {
-        if self.set_target(TargetState::Open, cx) {
-            self.mode_switch.on_panel_expand();
-        }
-    }
 }
 
 /// 拖拽会话的三段接线(柄、监听、松手兜底)都在 [`crate::drag_session`];这里只回答
@@ -309,7 +300,7 @@ impl SidebarPanel {
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if self.mode_switch.set_mode(mode) {
+        if self.mode_switch.set_mode(mode, cx) {
             cx.notify();
         }
     }
@@ -364,11 +355,11 @@ impl SidebarPanel {
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
     ///
     /// 当前页由 `Render` 先 read 出来，目录与历史另取共享状态快照。
-    fn view(&self, page: Page) -> PanelView {
+    fn view(&self, page: Page, mode: ModeView) -> PanelView {
         PanelView {
             width: self.resize.width(),
             page,
-            mode: self.mode_switch.view(),
+            mode,
             row_motion: self.row_motion,
             sections_expanded: self.sections_expanded,
             session_scroll: self.session_scroll.clone(),
@@ -502,8 +493,9 @@ fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl IntoEleme
         .relative()
         .child({
             div()
+                .debug_selector(|| "panel-mode-slider".into())
                 .absolute()
-                .left(px(inset + mode.slider_position(1.) * item_w))
+                .left(px(inset + mode.slider_position * item_w))
                 .top(px(inset))
                 .w(px(item_w))
                 .h(px(switcher_h - 2. * inset))
@@ -511,13 +503,6 @@ fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl IntoEleme
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgba(theme::CARD_BORDER))
-                .with_animation(
-                    mode.animation_id(),
-                    Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
-                    move |slider, progress| {
-                        slider.left(px(inset + mode.slider_position(progress) * item_w))
-                    },
-                )
         })
         .child(mode_item(
             Mode::Work,
@@ -1030,6 +1015,8 @@ impl Render for SidebarPanel {
         // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
         // `Router::go_to` 的 notify 据此让整窗失效(机制同 `project::Project`)。
         let page = self.router.read(cx).current();
+        let shown = page == Page::Chat && self.is_target_open();
+        let mode = self.mode_switch.present(shown, window, cx);
         let history = HistoryView::new(
             self.project.read(cx).folders(),
             &self.collapsed_workspace_folders,
@@ -1050,7 +1037,7 @@ impl Render for SidebarPanel {
                     |panel, _| panel.resize.begin(),
                 ))
                 // 滚动条后绘制，先消费轨道内的按下，避免调宽柄也记下同一轮拖动。
-                .child(panel_body(panel.view(page), &entity, &history))
+                .child(panel_body(panel.view(page, mode), &entity, &history))
         })
     }
 }

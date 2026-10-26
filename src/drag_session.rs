@@ -90,8 +90,8 @@ pub(crate) const PANEL_DIVIDER_W: f32 = 1.;
 /// 一次拖拽会话的宿主:规则给出动作,会话把它落到显隐生命周期上。
 ///
 /// 只有两件事与拖拽有关——**开合的动词 (`open` / `close`) 不在这里**:它们是
-/// [`RevealHost`] 那五个操作的一部分,两侧面板共用同一套默认实现(会话面板覆盖 `open`
-/// 以收束模式滑块起点),所以本 trait 不再各写一份。
+/// [`RevealHost`] 那五个操作的一部分,两侧面板共用同一套默认实现,所以本 trait
+/// 不再各写一份。
 ///
 /// `Sized` 从 [`RevealHost`] 继承而来。
 pub(crate) trait ResizeHost: RevealHost {
