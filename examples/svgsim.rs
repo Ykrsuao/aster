@@ -1,92 +1,125 @@
-//! 复现 gpui 的 SVG 管线,量图标在屏上的像素覆盖率——**含装载时的像素吸附**。
+//! 复现 GPUI 的 SVG 管线,量每个目标像素的墨量(0–9)。
 //!
-//! gpui 的 `Window::paint_svg` 先按 `SMOOTH_SVG_SCALE_FACTOR`(2×)栅格化,再让 GPU 用线性
-//! 采样把贴图画到 1× 的四边形上,等价于 2×2 盒式降采样;这里走同一条路,所以打印出来的
-//! 网格就是屏上每个像素的墨量(0–9)。真机截图两次之间有亚像素相位差、不能逐像素比
-//! (CLAUDE.md「常用命令」),这个工具是确定性的,适合逐枚核「直线有没有盖满整列」。
+//! 默认只传路径,自动使用应用的尺寸、描边、吸附与派生处理;读取的原图及依赖
+//! 来自所选文件的目录。GPUI 的 2 倍栅格与 2×2 盒式降采样也在此复现。
 //!
 //! ```text
-//! cargo run --example svgsim -- 13 1 assets/icons/*.svg              # 吸附后,每枚一行统计
-//! GRID=1 cargo run --example svgsim -- 13 1 assets/icons/folder.svg  # 顺带打印网格
-//! DOTS=1 GRID=1 cargo run --example svgsim -- 17 1 assets/icons/ellipsis.svg # 实心点吸附
-//! CROSS=1 GRID=1 cargo run --example svgsim -- 11 1 assets/icons/window-close.svg # 斜向分量补偿
-//! CLOCK_RING=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/clock-dial.svg # 外圈收边
-//! RING_EDGES=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/shapes.svg # 扩展小圆收边
-//! TRIANGLE_EDGES=1 GRID=1 cargo run --example svgsim -- 13 1 assets/icons/shapes-tri.svg # 三角形灰边
-//! RAW=1 cargo run --example svgsim -- 13 0 assets/icons/folder.svg      # 不吸附,看原版直接缩的样子
+//! cargo run --example svgsim -- assets/icons/*.svg
+//! GRID=1 cargo run --example svgsim -- assets/icons/search-handle.svg
+//! RAW=1 GRID=1 cargo run --example svgsim -- assets/icons/window-close.svg
+//! cargo run --example svgsim -- 13 0.85 assets/icons/folder.svg
+//! DOTS=1 GRID=1 cargo run --example svgsim -- 17 1 assets/icons/ellipsis.svg
 //! ```
 //!
-//! 第一个参数是盒子边长(像素),第二个是线宽(像素,`RAW=1` 时不用)。窗控钮那族登记的是 11、
-//! 发送箭头 14,核它们时把第一个参数换掉。「灰像素」指覆盖率低于线宽 85% 的墨迹像素:
-//! 直线类图标里它们只该出现在圆角、圆端与斜线上;一条轴向直线打成两列(两行)4–5,
-//! 就是没吸附到像素中心。曲线为主的图标(search / globe / paperclip)灰像素比例天然高,那是
-//! 抗锯齿本身。
-//!
-//! 吸附逻辑与运行时是同一份代码:`#[path]` 直接把 `src/icon_hint.rs` 编进来。
+//! 前两项是正式验收与覆盖率网格;RAW 按登记尺寸查看原文件。显式给出尺寸与描边
+//! 则进入实验模式,保留旧参数形式与策略开关:DOTS(三点实心圆盘)、CROSS(关闭叉)、
+//! CLOCK_RING(时钟外圈收边)、PRESERVE_GEOMETRY(只统一描边)。实验直接处理所选
+//! SVG,不派生图层。扩展入口的 shapes / shapes-tri 是按图标盒手绘的像素画,只看默认模式。
+//! GRID/RAW/DOTS 等环境变量按是否存在判断;Windows PowerShell 用 $env:GRID='1' 设置。
+
+#[path = "../src/icon_asset.rs"]
+mod icon_asset;
 #[path = "../src/icon_hint.rs"]
 mod icon_hint;
+#[path = "svgsim/input.rs"]
+mod input;
 
-use std::{env, fs, path::Path};
-
-use icon_hint::{
-    hint, hint_close_cross, hint_dots, hint_ring_edges, hint_triangle_edges, with_stroke_width,
-    HintSpec,
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
 };
+
+use anyhow::{bail, ensure, Context as _, Result};
+use icon_asset::PreparedIcon;
+use icon_hint::{hint, hint_close_cross, hint_dots, hint_ring_edges, with_stroke_width, HintSpec};
 use resvg::{tiny_skia, usvg};
 
-/// 与 gpui 的 `SMOOTH_SVG_SCALE_FACTOR` 同值。
+/// 与 GPUI 的 SMOOTH_SVG_SCALE_FACTOR 同值。
 const SUPERSAMPLE: u32 = 2;
+const USAGE: &str = "用法:svgsim <svg 文件…>\n实验:svgsim <盒子 px> <线宽 px> <svg 文件…>\nGRID=1 打印网格; RAW=1 查看原文件";
 
-fn main() {
-    let mut args = env::args().skip(1);
-    let usage = "用法:svgsim <盒子 px> <线宽 px> <svg 文件…>";
-    let size: u32 = args.next().and_then(|s| s.parse().ok()).expect(usage);
-    let stroke_px: f32 = args.next().and_then(|s| s.parse().ok()).expect(usage);
+fn main() -> Result<()> {
+    let mut args = env::args().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let experiment = if let Some(size) = args.peek().and_then(|arg| arg.parse::<u32>().ok()) {
+        args.next();
+        let stroke_px: f32 = args.next().context(USAGE)?.parse().context(USAGE)?;
+        ensure!(
+            size > 0 && size <= u32::MAX / SUPERSAMPLE,
+            "图标盒必须为有效的正整数像素"
+        );
+        ensure!(
+            stroke_px.is_finite() && stroke_px >= 0.,
+            "描边必须是有限的非负像素数"
+        );
+        Some(HintSpec {
+            box_px: size as f32,
+            stroke_px,
+        })
+    } else {
+        None
+    };
     let raw = env::var_os("RAW").is_some();
-    // 与发送箭头的资源入口相同:统一描边但保留原始几何。
     let preserve_geometry = env::var_os("PRESERVE_GEOMETRY").is_some();
     let solid_dots = env::var_os("DOTS").is_some();
     let close_cross = env::var_os("CROSS").is_some();
-    let ring_edges = env::var_os("CLOCK_RING").is_some() || env::var_os("RING_EDGES").is_some();
-    let triangle_edges = env::var_os("TRIANGLE_EDGES").is_some();
+    let clock_ring = env::var_os("CLOCK_RING").is_some();
     let print_grid = env::var_os("GRID").is_some();
+    if experiment.is_none()
+        && !raw
+        && [preserve_geometry, solid_dots, close_cross, clock_ring]
+            .into_iter()
+            .any(|enabled| enabled)
+    {
+        bail!("策略开关用于实验,请显式提供尺寸与描边;正式验收只传图标路径");
+    }
+    let paths = svg_paths(args)?;
+    ensure!(!paths.is_empty(), "{USAGE}");
     let options = usvg::Options::default();
-    for path in args {
-        let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("读不到 {path}:{e}"));
-        let svg = if raw {
-            source
-        } else {
-            let spec = HintSpec {
-                box_px: size as f32,
-                stroke_px,
-            };
-            let result = if solid_dots {
-                hint_dots(&source, spec)
-            } else if close_cross {
-                hint_close_cross(&source, spec)
-            } else if ring_edges {
-                hint_ring_edges(&source, spec)
-            } else if triangle_edges {
-                hint_triangle_edges(&source, spec)
-            } else if preserve_geometry {
-                with_stroke_width(&source, spec)
+    for path in paths {
+        let PreparedIcon { svg, spec } = if let Some(spec) = experiment {
+            let source =
+                fs::read_to_string(&path).with_context(|| format!("读不到 {}", path.display()))?;
+            let svg = if raw {
+                source
             } else {
-                hint(&source, spec)
+                let result = if solid_dots {
+                    hint_dots(&source, spec)
+                } else if close_cross {
+                    hint_close_cross(&source, spec)
+                } else if clock_ring {
+                    hint_ring_edges(&source, spec)
+                } else if preserve_geometry {
+                    with_stroke_width(&source, spec)
+                } else {
+                    hint(&source, spec)
+                };
+                result.with_context(|| format!("{} 吸附失败", path.display()))?
             };
-            result.unwrap_or_else(|e| panic!("{path} 吸附失败:{e}"))
+            PreparedIcon { svg, spec }
+        } else {
+            input::load(&path, raw)?
         };
+        let size = spec.box_px as u32;
         let tree = usvg::Tree::from_data(svg.as_bytes(), &options)
-            .unwrap_or_else(|e| panic!("{path} 不是合法 svg:{e}"));
+            .with_context(|| format!("{} 不是合法 SVG", path.display()))?;
         let coverage = rasterize(&tree, size);
-        let name = Path::new(&path)
+        let name = path
             .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
+            .map(|stem| stem.to_string_lossy())
             .unwrap_or_default();
-        // 「实」的门槛跟着线宽走。tiny-skia 竖向只有 4 条子扫描线,2× 栅格里一条 0.85px
-        // 的横线落成 0.75 的覆盖率、0.9 以上落成约 0.95,不是线宽多少覆盖率就多少,
-        // 所以门槛取线宽的 85%;RAW 模式线宽是 0,按 1px 实线的门槛看。
-        let solid_min = if stroke_px > 0. {
-            stroke_px * 0.85
+        // 门槛跟随真实描边,加号的 1.2px 等逐枚校正也由资源登记表提供。超过 1px 的线
+        // 中心列本就满格,门槛封顶在 1px 线那一档:否则加号的 1.02 超过覆盖率上限,
+        // 每个墨迹像素都会被算成灰。RAW 的线宽为 0 时仍按 1px 实线的门槛看,保持原来的
+        // 实验对照习惯。
+        let solid_min = if spec.stroke_px > 0. {
+            spec.stroke_px.min(1.) * 0.85
         } else {
             0.85
         };
@@ -116,6 +149,42 @@ fn main() {
             println!();
         }
     }
+    Ok(())
+}
+
+/// PowerShell 不替原生命令展开 *.svg,因此工具自己支持文档里的整目录验收写法。
+/// 文件顺序固定,便于保存与比较覆盖率输出;派生依赖仍由 input 的同目录读取处理。
+fn svg_paths(args: impl Iterator<Item = String>) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for arg in args {
+        let path = PathBuf::from(arg);
+        if path.file_name().is_some_and(|name| name == "*.svg") {
+            let directory = path
+                .parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut matches = Vec::new();
+            for entry in fs::read_dir(directory)
+                .with_context(|| format!("读不到目录 {}", directory.display()))?
+            {
+                let entry = entry?;
+                if entry.file_type()?.is_file()
+                    && entry
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == "svg")
+                {
+                    matches.push(entry.path());
+                }
+            }
+            matches.sort();
+            ensure!(!matches.is_empty(), "{} 没有匹配的 SVG", path.display());
+            paths.extend(matches);
+        } else {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
 }
 
 /// 每个目标像素的覆盖率(0..=1):2× 栅格化后取每个 2×2 块的平均 alpha。

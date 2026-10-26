@@ -7,7 +7,8 @@ mod edge_gesture;
 mod edge_spacer;
 // 目录选择器的缝跨平台编译;平台差异关在模块内部(见该文件头注释)
 mod folder_picker;
-// 图标装载时的像素吸附(Lucide 原版 → 13px 像素网格),见该文件头注释
+// 图标准备与验收共用登记规则;纯吸附算法仍在 icon_hint。
+mod icon_asset;
 mod icon_hint;
 mod page;
 mod pane_header;

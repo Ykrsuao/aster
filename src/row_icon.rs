@@ -25,8 +25,8 @@ const LID_MS: u64 = LID_FADE_MS * 2 + LID_HOLD_MS;
 const LID_LIFT_PX: f32 = 1.;
 /// 「落笔」动效的位移峰值(像素):13px 图标上约 9%,看得见又不越出图标盒。
 const DIP_PX: f32 = 1.2;
-/// 扩展三角形上浮峰值:只动斜边层,保住方块直边与圆环的像素实度。
-const LIFT_PX: f32 = 1.4;
+/// 扩展三角形只轻抬一个整像素,避免清晰的贴图在移动中被重新插值成灰边。
+const LIFT_PX: f32 = 1.;
 /// 镜圈只翻半圈,视觉上收窄再展开一次;播放与状态收尾共用时长。
 const HANDLE_FLIP_MS: u64 = 400;
 
@@ -66,7 +66,7 @@ impl Motion {
                 let t = half_wave(delta, DIP_PX);
                 Transformation::translate(point(px(-t), px(t)))
             }
-            Self::Lift => Transformation::translate(point(px(0.), px(-half_wave(delta, LIFT_PX)))),
+            Self::Lift => Transformation::translate(point(px(0.), px(-lift_offset(delta)))),
         }
     }
 }
@@ -78,6 +78,10 @@ impl Motion {
 /// 拿到变换值之后反而验不了——包络留在这一层才够得着。
 fn half_wave(delta: f32, peak: f32) -> f32 {
     (delta * std::f32::consts::PI).sin() * peak
+}
+
+fn lift_offset(delta: f32) -> f32 {
+    half_wave(delta, LIFT_PX).round()
 }
 
 /// 熄灯定时器比动画多等的余量(毫秒):确保熄灯落在最后一帧之后,不切掉收尾定格。
@@ -391,7 +395,7 @@ fn lid_fade_layer(
 #[cfg(test)]
 mod tests {
     use super::{
-        half_wave, layer_anim_id, lid_opacity, Motion, RowIcon, RowMotion, DIP_PX,
+        half_wave, layer_anim_id, lid_opacity, lift_offset, Motion, RowIcon, RowMotion, DIP_PX,
         EXTINGUISH_MARGIN_MS, HANDLE_FLIP_MS, LID_FADE_MS, LID_HOLD_MS, LID_LIFT_PX, LID_MS,
         LIFT_PX,
     };
@@ -536,7 +540,7 @@ mod tests {
     fn the_lid_lift_preserves_pixel_alignment_and_stays_inside_the_box() {
         const {
             assert!(LID_LIFT_PX > 0.);
-            assert!(1.5 - LID_LIFT_PX - crate::chrome::ICON_STROKE_PX / 2. >= 0.);
+            assert!(1.5 - LID_LIFT_PX - crate::icon_asset::ICON_STROKE_PX / 2. >= 0.);
         }
         assert_eq!(LID_LIFT_PX.fract(), 0.);
         assert_eq!(LID_LIFT_PX, 1.);
@@ -627,6 +631,18 @@ mod tests {
                 let v = half_wave(d, peak);
                 assert!((-1e-5..=peak + 1e-5).contains(&v), "包络越界于 {d}: {v}");
             }
+        }
+    }
+
+    #[test]
+    fn the_triangle_lift_never_crosses_fractional_pixels() {
+        assert_eq!(lift_offset(0.), 0.);
+        assert_eq!(lift_offset(1.), 0.);
+        assert_eq!(lift_offset(0.5), LIFT_PX);
+        for i in 0..=1000 {
+            let offset = lift_offset(i as f32 / 1000.);
+            assert_eq!(offset.fract(), 0., "三角形不能停在分数像素上");
+            assert!((0.0..=LIFT_PX).contains(&offset));
         }
     }
 

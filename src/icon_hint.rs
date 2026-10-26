@@ -1,5 +1,5 @@
 //! 图标的像素吸附(hinting):把 Lucide 原版 svg 里**横平竖直的线**按目标像素盒吸附到
-//! 像素中心、描边改成指定的像素数,再交给 gpui 栅格化。`assets.rs` 在装载 `icons/*.svg` 时调用。
+//! 像素中心、描边改成指定的像素数,再交给 gpui 栅格化。`icon_asset.rs` 按登记规则选择算法。
 //!
 //! **为什么要有这一层**(2026-09-22):13px 的图标盒装 24 网格的 Lucide,每格 0.54px、
 //! 描边 2 落成 1.08px,没有一条直边能落到像素边界上——每条线按各自的落点变成一列
@@ -39,8 +39,8 @@
 //! 测试对每枚图标跑一遍,不让不认识的写法静默漏过吸附。路径命令支持 M/L/H/V/Z/A/C/S/Q/T
 //! 的绝对与相对形式,输出一律化成绝对命令。
 //!
-//! **本文件刻意不依赖 crate 里任何东西**:`examples/svgsim.rs` 用 `#[path]` 把它当自己的
-//! 模块编进去,工具与运行时走的是同一份吸附逻辑。
+//! **本文件刻意不依赖 crate 里任何东西**:`examples/svgsim.rs` 用 `#[path]` 复用本模块
+//! 与 `icon_asset.rs`,工具的默认验收因此包含与运行时相同的策略、尺寸和派生处理。
 
 use std::fmt;
 
@@ -100,6 +100,68 @@ pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError>
     let rewritten = set_attr(root, "stroke-width", spec.stroke_px * grid / spec.box_px)
         .ok_or(HintError::NoStrokeWidth)?;
     Ok(svg.replacen(root, &rewritten, 1))
+}
+
+/// 手绘像素画:源文件直接画在目标像素网格上,装载时只校验、原样交付。
+///
+/// 扩展入口的小圆与三角形只有五六像素宽,吸附只管横平竖直的线,弧与斜边的灰像素
+/// 先后试过覆盖率整形与对比度校正都去不干净,2026-10-26 用户要求重画。所以这一族
+/// 不经吸附:viewBox 必须等于图标盒,只允许整数坐标、不带描边与变换的 `<rect>`,
+/// 每格至多画一次——落在半格上会被插值成两列灰,重叠的半透明格会叠深。
+pub fn pixel_art(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let size = viewbox_size(svg)?;
+    if size != spec.box_px || size.fract() != 0. {
+        return Err(HintError::BadAttribute(format!(
+            "像素画的 viewBox 有 {size} 格,图标盒是 {}px",
+            spec.box_px
+        )));
+    }
+    let n = size as usize;
+    let mut painted = vec![false; n * n];
+    for tag in tags(svg)? {
+        // 注释与闭合标签的元素名为空。
+        match element_name(tag).as_str() {
+            "" => continue,
+            "svg" | "rect" => {}
+            other => return Err(HintError::UnsupportedElement(other.to_owned())),
+        }
+        for name in ["stroke", "transform", "rx", "ry"] {
+            if let Some((start, end)) = attr_span(tag, name) {
+                if name != "stroke" || &tag[start..end] != "none" {
+                    return Err(HintError::BadAttribute(format!(
+                        "像素画不能带 {name}:{tag}"
+                    )));
+                }
+            }
+        }
+        if is_element(tag, "svg") {
+            continue;
+        }
+        let (x, y) = (attr(tag, "x")?, attr(tag, "y")?);
+        let (w, h) = (attr(tag, "width")?, attr(tag, "height")?);
+        let on_grid = [x, y, w, h].iter().all(|v| v.fract() == 0.)
+            && x >= 0.
+            && y >= 0.
+            && w >= 1.
+            && h >= 1.
+            && x + w <= size
+            && y + h <= size;
+        if !on_grid {
+            return Err(HintError::BadAttribute(format!(
+                "像素画的方块不在整像素网格内:{tag}"
+            )));
+        }
+        for row in y as usize..(y + h) as usize {
+            for col in x as usize..(x + w) as usize {
+                if std::mem::replace(&mut painted[row * n + col], true) {
+                    return Err(HintError::BadAttribute(format!(
+                        "像素 ({col}, {row}) 画了两次"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(svg.to_owned())
 }
 
 /// 三点本是实心点,缩细描边却会在 r=1 的小圆里留下内孔。仅为这类图标把圆
@@ -187,7 +249,7 @@ pub fn hint_close_cross(svg: &str, spec: HintSpec) -> Result<String, HintError> 
 /// 圆环保留主线的覆盖率,只收窄边缘的灰像素。直接把整圈改为不足 1px 的
 /// 描边会连最深处一起变浅;这里对圆环面积覆盖率做连续整形,接近满覆盖的主线
 /// 仍继承整行的颜色,外围低覆盖像素减弱。其余路径与矩形仍走普通吸附。
-/// 用于时钟外圈与扩展小圆;与关闭叉相同,按当前 100% 缩放的物理像素生成实心矩形,
+/// 用于时钟外圈;与关闭叉相同,按当前 100% 缩放的物理像素生成实心矩形,
 /// 不改变常规曲线的保形规则,也不改变图标盒子与圆心、半径。
 pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let result = hint(svg, spec)?;
@@ -222,9 +284,9 @@ pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
                 }
             }
             let coverage = covered as f32 / (SAMPLES * SAMPLES) as f32;
-            // smoothstep 在两端的一阶导数为零:灰边连续收窄,≥90% 的主线原样保留,
-            // 不用硬阈值切出断点,也不以整枚透明度去补偿颜色。
-            let t = (coverage / 0.9).min(1.);
+            // 0.9 的收边阈值让整圈偏细;降到 0.65,补回中等覆盖的连接部位,
+            // 满覆盖主线仍原样保留,整体分量处于旧细圈与标准圆之间。
+            let t = (coverage / 0.65).min(1.);
             let coverage = coverage * t * t * (3. - 2. * t);
             if coverage == 0. {
                 continue;
@@ -238,24 +300,6 @@ pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
         }
     }
     Ok(result.replacen(circle, &pixels, 1))
-}
-
-/// 扩展三角形的灰边轻收,实线和原始轮廓保留。整层降透明度会让主线一起变浅,
-/// 改几何又会影响小三角的圆角;只在 SVG 栅格化时对边缘 alpha 取 1.5 次方。
-/// 不透明部分仍为 1,不改前景色。结果随 SVG 贴图缓存,悬停位移仍由原动层负责。
-pub fn hint_triangle_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
-    let result = hint(svg, spec)?;
-    let grid = fmt_num(viewbox_size(&result)?);
-    let path = tags(&result)?
-        .into_iter()
-        .find(|tag| is_element(tag, "path"))
-        .ok_or_else(|| HintError::BadPath("扩展三角形缺少路径".into()))?;
-    let filtered = path.replacen("<path", r#"<path filter="url(#triangle-edge)""#, 1);
-    // 滤镜区域使用整个图标盒,避免默认包围盒裁去尖端或圆角的抗锯齿像素。
-    let filter = format!(
-        r#"<defs><filter id="triangle-edge" filterUnits="userSpaceOnUse" x="0" y="0" width="{grid}" height="{grid}" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="gamma" amplitude="1" exponent="1.5" offset="0"/></feComponentTransfer></filter></defs>"#,
-    );
-    Ok(result.replacen(path, &format!("{filter}{filtered}"), 1))
 }
 
 /// 把一份 svg 文本按 `spec` 吸附,返回新的 svg 文本。
@@ -1115,6 +1159,53 @@ mod tests {
     fn unknown_elements_are_rejected() {
         let err = hint(&svg(r#"<line x1="1" y1="1" x2="5" y2="5"/>"#), SPEC_13).unwrap_err();
         assert_eq!(err, HintError::UnsupportedElement("line".to_owned()));
+    }
+
+    /// 手绘像素画只校验、原样交付。落在半格、出界、重叠、带描边或变换、不是 rect、
+    /// viewBox 与图标盒不符都要报错:放过去就是屏上多出两列灰,或半透明格叠深。
+    #[test]
+    fn pixel_art_passes_through_only_whole_pixel_rects() {
+        let art = |body: &str| {
+            format!(
+                r#"<!-- 注释 --><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 13 13" fill="currentColor">{body}</svg>"#
+            )
+        };
+        let good = art(concat!(
+            r#"<rect x="6" y="1" width="1" height="1"/>"#,
+            r#"<rect x="4" y="3" width="2" height="1" fill-opacity="0.5"/>"#,
+            r#"<rect x="8" y="4" width="1" height="1" stroke="none"/>"#,
+        ));
+        assert_eq!(pixel_art(&good, SPEC_13).unwrap(), good);
+        for (why, body) in [
+            ("落在半格", r#"<rect x="6.5" y="1" width="1" height="1"/>"#),
+            ("出界", r#"<rect x="12" y="1" width="2" height="1"/>"#),
+            ("负坐标", r#"<rect x="-1" y="1" width="1" height="1"/>"#),
+            ("零宽", r#"<rect x="6" y="1" width="0" height="1"/>"#),
+            (
+                "重叠",
+                r#"<rect x="4" y="3" width="2" height="1"/><rect x="5" y="3" width="1" height="1"/>"#,
+            ),
+            (
+                "带描边",
+                r#"<rect x="6" y="1" width="1" height="1" stroke="currentColor"/>"#,
+            ),
+            (
+                "带变换",
+                r#"<rect x="6" y="1" width="1" height="1" transform="translate(0.5 0)"/>"#,
+            ),
+            (
+                "带圆角",
+                r#"<rect x="6" y="1" width="1" height="1" rx="0.5"/>"#,
+            ),
+            ("不是 rect", r#"<circle cx="6.5" cy="1.5" r="0.5"/>"#),
+        ] {
+            assert!(pixel_art(&art(body), SPEC_13).is_err(), "{why}应被拒绝");
+        }
+        let wrong_box = good.replace(r#"viewBox="0 0 13 13""#, r#"viewBox="0 0 24 24""#);
+        assert!(
+            pixel_art(&wrong_box, SPEC_13).is_err(),
+            "viewBox 与图标盒不符应被拒绝"
+        );
     }
 
     /// 没有 viewBox 或 stroke-width 的文件不是本仓库认的 Lucide 规格。

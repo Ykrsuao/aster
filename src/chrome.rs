@@ -67,32 +67,8 @@ pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel) -> E {
     element.shadow(level.shadows())
 }
 
-/// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
-/// 数值相同是巧合,不要拿这个常量去设 `text_size`。
-///
-/// 24 网格的 Lucide 缩到 13px,每格 0.54px,没有一条直边能落到像素边界上——这就是
-/// 「图标不干净」的根因(2026-09-22 查明),而不是盒子或描边的问题。解法不在这里改
-/// 尺寸(12px 盒能让原版坐标对齐,但会强迫矩形取偶数格、图标变样,用户否掉),而是
-/// 装载时按这个盒子做像素吸附(`icon_hint.rs`),文件里的 Lucide 原版一个坐标不动。
-/// 13 是奇数,24 网格的正中正好落在第 7 列的中心,对称图形的中线天然干净。
-///
-/// 每枚图标实际画多大以 `assets::icons::box_px` 为准(登记表上可按枚覆盖,如窗控钮 11),
-/// 这个常量只是它的默认值。
-pub const ICON_SIZE: f32 = 13.;
-
-/// 图标线宽(**物理像素**),吸附时写进 svg 的描边。
-///
-/// 吸附把每条直线的轴放到像素中心上,所以线宽只要不超过 1px 就整条落在同一列里,想要
-/// 多轻就多轻、不会洇到隔壁列——线的分量在这里调,不再靠 svg 里的描边数字。
-/// 1.0 = 一列实像素,与文字的笔画同一分量。此前取 0.85:那是原先 13px 盒里 1.5 描边落成
-/// 的实际宽度(0.81px),吸附落地当天用户觉得 1px 实线比原来的灰线重了三成;同日晚些
-/// 又反过来要「1px 绝对笔画」——图标比旁边 ClearType 文字轻一档更刺眼,拍板 1.0。
-///
-/// **落到屏上的覆盖率不等于线宽**:tiny-skia 竖向只有 4 条子扫描线,在 gpui 的 2× 栅格里
-/// 0.7–0.875 的线一律落成 0.75 的覆盖率、0.9 以上一律约 0.95,横竖两向一致(用
-/// `examples/svgsim.rs` 量过)。所以这个数实际只有「轻」(≤0.875)与「重」(≥0.9)两档,
-/// 1.0 是「重」档。整线落在一列里由 `the_icon_stroke_fits_in_one_pixel_column` 守。
-pub const ICON_STROKE_PX: f32 = 1.;
+/// 图标的源规格与资源准备同处,这里保留布局侧的公共名字。
+pub use crate::icon_asset::ICON_SIZE;
 
 /// 图标在栏里居中的内缩:`(BAR_SIZE - ICON_SIZE) / 2`。
 ///
@@ -489,8 +465,9 @@ mod tests {
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
     use super::{
         elevated_surface, hover_ink, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W,
-        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE, ICON_STROKE_PX,
+        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
     };
+    use crate::icon_asset::ICON_STROKE_PX;
 
     #[test]
     fn content_paper_shadow_stays_close_to_the_edge() {
