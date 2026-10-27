@@ -6680,6 +6680,60 @@ mod tests {
         );
     }
 
+    // Rivus 曾为此打过 vendor 补丁(重复聚焦把刚出现的光标反转为隐藏),上游 #3515
+    // 已原样修掉、却没有对应测试;留着这条,刷新快照时上游改回去就会红。
+    #[gpui::test]
+    fn test_textarea_focus_immediately_shows_cursor(cx: &mut TestAppContext) {
+        let view = InputView::build_textarea(cx, |state| state.auto_grow(1, 8));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        for transition in ["initial focus", "repeated focus", "focus after blur"] {
+            if transition == "focus after blur" {
+                cx.update(|window, cx| window.blur(cx));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    let state = view.input.read(cx);
+                    assert!(!state.focus_handle.is_focused(window));
+                    assert!(!state.blink_cursor.read(cx).visible());
+                });
+            }
+
+            // 卡片鼠标处理器调用这个公开 API。绘制时还会派发聚焦通知,
+            // 必须覆盖第二次 start,确保它不会把刚出现的光标藏起来。
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| state.focus(window, cx));
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let state = view.input.read(cx);
+                assert!(window.is_window_active());
+                assert!(state.focus_handle.is_focused(window), "{transition}");
+                assert!(
+                    state.show_cursor(window, cx),
+                    "{transition} must show the cursor before the first blink interval"
+                );
+            });
+
+            for (elapsed_ms, visible) in [(499, true), (1, false), (500, true)] {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(elapsed_ms));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    assert_eq!(
+                        view.input.read(cx).show_cursor(window, cx),
+                        visible,
+                        "{transition}: cursor visibility after advancing {elapsed_ms} ms"
+                    );
+                });
+            }
+        }
+    }
+
     #[gpui::test]
     fn test_set_value_on_unfocused_input_stays_quiet(cx: &mut TestAppContext) {
         use std::{cell::Cell, rc::Rc};

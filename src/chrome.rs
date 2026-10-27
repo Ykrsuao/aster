@@ -112,6 +112,18 @@ fn card_shadow() -> Vec<BoxShadow> {
     ]
 }
 
+/// tooltip 悬停延迟。上游 500ms 在图标密集的 chrome 上偏迟钝(2026-08-16 用户反馈);
+/// 200ms 仍能滤掉划过图标的光标,与常见系统悬停延迟一致。
+/// 曾是 vendor 补丁直接改常量,上游有了 `TooltipDefaults` 后改为启动时配置。
+pub const TOOLTIP_SHOW_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// 装载全应用的 tooltip 时序;必须在 `gpui_component::init` 之后、开窗之前调用。
+pub fn install_tooltip_defaults(cx: &mut App) {
+    gpui_component::tooltip::TooltipDefaults::new()
+        .with_show_delay(TOOLTIP_SHOW_DELAY)
+        .install(cx);
+}
+
 /// 精致 tooltip:白底浮层、12px 蓝灰字、圆角 6px、发丝边框、两层软阴影
 /// 比默认 tooltip 更轻、更贴合 Rivus 的视觉体系。
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
@@ -468,6 +480,26 @@ mod tests {
         ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
     };
     use crate::icon_asset::ICON_STROKE_PX;
+
+    /// 悬停延迟曾由 vendor 补丁守着;改成配置后由这里守:装载后全局读到的是 200ms,
+    /// 而不是上游默认的 500ms。
+    #[gpui::test]
+    fn tooltip_defaults_use_the_short_show_delay(cx: &mut gpui::TestAppContext) {
+        use gpui_component::tooltip::TooltipDefaults;
+        cx.update(|cx| {
+            assert_ne!(
+                TooltipDefaults::global(cx).show_delay(),
+                super::TOOLTIP_SHOW_DELAY
+            );
+            super::install_tooltip_defaults(cx);
+            let defaults = TooltipDefaults::global(cx);
+            assert_eq!(defaults.show_delay(), std::time::Duration::from_millis(200));
+            assert_eq!(
+                defaults.grace_period(),
+                TooltipDefaults::new().grace_period()
+            );
+        });
+    }
 
     #[test]
     fn content_paper_shadow_stays_close_to_the_edge() {

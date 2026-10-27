@@ -1093,7 +1093,16 @@ impl Scrollbar {
                 THUMB_ACTIVE_RADIUS,
             ),
         );
-        (thumb, track, border, width, inset, radius, min_length, length_scale)
+        (
+            thumb,
+            track,
+            border,
+            width,
+            inset,
+            radius,
+            min_length,
+            length_scale,
+        )
     }
 
     fn style_for_hovered_thumb(
@@ -1119,7 +1128,16 @@ impl Scrollbar {
                 THUMB_ACTIVE_RADIUS,
             ),
         );
-        (thumb, track, border, width, inset, radius, min_length, length_scale)
+        (
+            thumb,
+            track,
+            border,
+            width,
+            inset,
+            radius,
+            min_length,
+            length_scale,
+        )
     }
 
     fn style_for_hovered_bar(
@@ -1145,7 +1163,16 @@ impl Scrollbar {
                 THUMB_RADIUS,
             ),
         );
-        (thumb, track, border, width, inset, radius, min_length, length_scale)
+        (
+            thumb,
+            track,
+            border,
+            width,
+            inset,
+            radius,
+            min_length,
+            length_scale,
+        )
     }
 
     fn style_for_normal(
@@ -1172,7 +1199,16 @@ impl Scrollbar {
                 THUMB_RADIUS,
             ),
         );
-        (thumb, track, border, width, inset, radius, min_length, length_scale)
+        (
+            thumb,
+            track,
+            border,
+            width,
+            inset,
+            radius,
+            min_length,
+            length_scale,
+        )
     }
 }
 
@@ -1469,26 +1505,34 @@ impl Element for Scrollbar {
             let is_hovered_on_bar = state.get().hovered_axis == Some(axis);
             let is_hovered_on_thumb = state.get().hovered_on_thumb == Some(axis);
 
-            let (thumb_bg, bar_bg, bar_border, mut thumb_width, inset, radius, min_length, length_scale) =
-                if state.get().dragged_axis == Some(axis) {
-                    self.style_for_active(cx)
-                } else if (is_hover_to_show || mode == ScrollbarMode::Scrolling)
-                    && (is_hovered_on_bar || is_hovered_on_thumb)
-                {
-                    if is_hovered_on_thumb {
-                        self.style_for_hovered_thumb(cx)
-                    } else {
-                        self.style_for_hovered_bar(cx)
-                    }
-                } else if is_always_to_show && (is_hovered_on_bar || is_hovered_on_thumb) {
-                    if is_hovered_on_thumb {
-                        self.style_for_hovered_thumb(cx)
-                    } else {
-                        self.style_for_hovered_bar(cx)
-                    }
+            let (
+                thumb_bg,
+                bar_bg,
+                bar_border,
+                mut thumb_width,
+                inset,
+                radius,
+                min_length,
+                length_scale,
+            ) = if state.get().dragged_axis == Some(axis) {
+                self.style_for_active(cx)
+            } else if (is_hover_to_show || mode == ScrollbarMode::Scrolling)
+                && (is_hovered_on_bar || is_hovered_on_thumb)
+            {
+                if is_hovered_on_thumb {
+                    self.style_for_hovered_thumb(cx)
                 } else {
-                    self.style_for_normal(cx)
-                };
+                    self.style_for_hovered_bar(cx)
+                }
+            } else if is_always_to_show && (is_hovered_on_bar || is_hovered_on_thumb) {
+                if is_hovered_on_thumb {
+                    self.style_for_hovered_thumb(cx)
+                } else {
+                    self.style_for_hovered_bar(cx)
+                }
+            } else {
+                self.style_for_normal(cx)
+            };
 
             let mut width_animation = if is_vertical {
                 state.get().vertical_width
@@ -2493,6 +2537,118 @@ mod tests {
         });
     }
 
+    // Covers the fork's `length_scale` patch: unset means 1, values clamp to
+    // 0..=1, and each state resolves instance → instance thumb → theme the same
+    // way as the other thumb fields.
+    #[gpui::test]
+    fn thumb_length_scale_resolves_per_state(cx: &mut TestAppContext) {
+        assert!(ScrollbarThumbStyle::default().length_scale.is_none());
+        for (scale, expected) in [(-0.2, 0.), (0.6, 0.6), (1.2, 1.)] {
+            assert_eq!(
+                ScrollbarThumbStyle::default()
+                    .length_scale(scale)
+                    .length_scale,
+                Some(expected)
+            );
+        }
+        cx.update(|cx| {
+            let unstyled = Scrollbar::new(&TestHandle::new(Size::default()));
+            assert_eq!(unstyled.style_for_normal(cx).7, 1.);
+
+            crate::Theme::global_mut(cx).scrollbar = crate::ScrollbarTheme::new()
+                .with_mode(ScrollbarMode::Always)
+                .with_motion(ScrollbarMotion::default())
+                .with_styles(
+                    ScrollbarStyles::default()
+                        .thumb(|style| style.length_scale(0.8))
+                        .thumb_hover(|style| style.length_scale(0.9))
+                        .thumb_active(|style| style.length_scale(1.)),
+                );
+            let themed = Scrollbar::new(&TestHandle::new(Size::default()));
+            assert_eq!(themed.style_for_normal(cx).7, 0.8);
+            assert_eq!(themed.style_for_hovered_thumb(cx).7, 0.9);
+            assert_eq!(themed.style_for_active(cx).7, 1.);
+
+            let instance = themed.styles(|styles| styles.thumb(|style| style.length_scale(0.6)));
+            assert_eq!(instance.style_for_normal(cx).7, 0.6);
+            assert_eq!(instance.style_for_hovered_bar(cx).7, 0.6);
+            assert_eq!(instance.style_for_hovered_thumb(cx).7, 0.6);
+            assert_eq!(instance.style_for_active(cx).7, 0.6);
+            let instance =
+                instance.styles(|styles| styles.thumb_active(|style| style.length_scale(0.5)));
+            assert_eq!(instance.style_for_active(cx).7, 0.5);
+        });
+    }
+
+    // The scaled thumb still follows content and viewport, keeps the minimum
+    // length and the track as bounds, and maps the full real scroll range.
+    #[test]
+    fn thumb_length_scale_tracks_content_and_viewport() {
+        for (viewport, content, minimum, scale, expected_length) in [
+            (400., 800., 48., 1., 200.),
+            (400., 800., 48., 0.6, 120.),
+            (400., 1000., 48., 0.6, 96.),
+            (500., 1000., 48., 0.6, 150.),
+            (400., 4000., 48., 0.6, 48.),
+            (40., 500., 64., 0.6, 40.),
+        ] {
+            let geometry = ThumbGeometry::new(
+                px(20.),
+                px(viewport),
+                px(viewport),
+                px(content),
+                px(0.),
+                px(0.),
+                px(minimum),
+                scale,
+            );
+            assert!((f32::from(geometry.length) - expected_length).abs() < 0.001);
+            assert!((f32::from(geometry.travel) - (viewport - expected_length)).abs() < 0.001);
+            assert_eq!(geometry.extent, px(content - viewport));
+        }
+    }
+
+    #[test]
+    fn scaled_thumb_offsets_round_trip_at_top_middle_and_bottom() {
+        let close = |actual: Pixels, expected: f32| {
+            assert!((f32::from(actual) - expected).abs() < 0.001);
+        };
+        let geometry = ThumbGeometry::new(
+            px(20.),
+            px(400.),
+            px(400.),
+            px(800.),
+            px(16.),
+            px(4.),
+            px(48.),
+            0.6,
+        );
+        // track 400 - 16 = 384, logical 384 * 0.5 * 0.6 = 115.2, minus 2 * 4 inset.
+        close(geometry.length, 107.2);
+        let grab = px(12.);
+        for (offset, expected_start) in [(0., 24.), (-200., 158.4), (-400., 292.8)] {
+            let start = geometry.start(px(offset));
+            close(start, expected_start);
+            // Scaling leaves float residue; the top can even map back to -0px.
+            close(geometry.offset(start + grab, grab), offset);
+            for axis in [Axis::Horizontal, Axis::Vertical] {
+                let actual = geometry.drag_offset(
+                    axis,
+                    point(start + grab, start + grab),
+                    point(grab, grab),
+                    point(px(-7.), px(-11.)),
+                );
+                let expected = if axis.is_vertical() {
+                    point(-7., offset)
+                } else {
+                    point(offset, -11.)
+                };
+                close(actual.x, expected.x);
+                close(actual.y, expected.y);
+            }
+        }
+    }
+
     #[gpui::test]
     fn auto_hide_modes_use_a_six_pixel_resting_thumb(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -2764,8 +2920,16 @@ mod tests {
 
     #[test]
     fn full_track_thumb_does_not_reset_the_scroll_offset() {
-        let geometry =
-            ThumbGeometry::new(px(20.), px(40.), px(40.), px(500.), px(0.), px(4.), px(64.), 1.);
+        let geometry = ThumbGeometry::new(
+            px(20.),
+            px(40.),
+            px(40.),
+            px(500.),
+            px(0.),
+            px(4.),
+            px(64.),
+            1.,
+        );
         let offset = point(px(0.), px(-100.));
         assert_eq!(
             geometry.drag_offset(
@@ -2780,16 +2944,32 @@ mod tests {
 
     #[test]
     fn thumb_geometry_maps_content_viewport_to_padded_track() {
-        let geometry =
-            ThumbGeometry::new(px(20.), px(96.), px(80.), px(160.), px(0.), px(0.), px(0.), 1.);
+        let geometry = ThumbGeometry::new(
+            px(20.),
+            px(96.),
+            px(80.),
+            px(160.),
+            px(0.),
+            px(0.),
+            px(0.),
+            1.,
+        );
 
         assert_eq!(geometry.length, px(48.));
         assert_eq!(geometry.travel, px(48.));
         assert_eq!(geometry.extent, px(80.));
         assert_eq!(geometry.offset(px(68.), px(0.)), px(-80.));
 
-        let barely_overflowing =
-            ThumbGeometry::new(px(20.), px(96.), px(80.), px(85.), px(0.), px(0.), px(0.), 1.);
+        let barely_overflowing = ThumbGeometry::new(
+            px(20.),
+            px(96.),
+            px(80.),
+            px(85.),
+            px(0.),
+            px(0.),
+            px(0.),
+            1.,
+        );
         assert_eq!(barely_overflowing.extent, px(5.));
         assert!(barely_overflowing.travel > px(0.));
         assert_eq!(
