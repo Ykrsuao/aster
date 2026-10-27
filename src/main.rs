@@ -35,6 +35,12 @@ fn main() {
 
     app.run(move |cx| {
         gpui_component::init(cx);
+        // 上游 500ms 悬停延迟在图标密集的 chrome 上偏迟钝(2026-08-16 用户反馈);
+        // 200ms 仍能滤掉划过图标的光标,与常见系统悬停延迟一致。
+        // (旧 vendor 补丁 ④ 直接改常量,上游有了 `TooltipDefaults` 后改为配置。)
+        gpui_component::tooltip::TooltipDefaults::new()
+            .with_show_delay(std::time::Duration::from_millis(200))
+            .install(cx);
         // 字体沿用组件库默认的系统字体;这里只覆盖占位符与光标颜色。
         let global = gpui_component::Theme::global_mut(cx);
         // 组件库「muted」文字(输入框占位符等)取 gray-400/gray-300 之间:真实输入框

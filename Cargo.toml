@@ -7,10 +7,10 @@ edition = "2021"
 # gpui 改从 crates.io 取 gpui-pre 系列——上游 gpui-kit 把 zed 某个提交的 gpui 打包成
 # `gpui-pre` / `gpui-pre-platform`(lib 名仍是 gpui / gpui_platform,代码里 `use` 不变)。
 # 版本必须与 vendor/gpui-component/Cargo.toml 里 `[workspace.dependencies]` 钉的**同一个**,
-# 否则两份 gpui 类型不兼容、编译不过(见 CLAUDE.md 依赖铁律)。0.3.6 = zed@bcf6582(2026-09-21)。
+# 否则两份 gpui 类型不兼容、编译不过(见 CLAUDE.md 依赖铁律)。0.3.10 = zed@08cbb88(2026-10-26)。
 # 2026-09-21 升级:此前是 git 钉 zed rev cc053a4a(08-07)+ vendor 快照 fd3bc2b。
-gpui = { package = "gpui-pre", version = "=0.3.6" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["font-kit"] }
+gpui = { package = "gpui-pre", version = "=0.3.10" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit"] }
 # 组件库直接指向 vendor 快照(本地 fork,文件已入库,换机可编译、不需要任何 git 拉取)。
 # 以前是 `git = …` + `[patch]` 转到 vendor:那要求先能解析上游 git 仓库,而仓库已改名
 # (longbridge/gpui-component → longbridge/gpui-kit),path 依赖把这层中转整个去掉。
@@ -24,7 +24,7 @@ anyhow = "1"
 futures = "0.3"
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.6", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
 # 给 examples/svgsim.rs 与图标对称回归测试用:复现 gpui 的 SVG 栅格化管线量覆盖率。
 # gpui 自己就依赖这一版 resvg(它 re-export 了 usvg 与 tiny-skia),不引入新的下载。
 resvg = "0.46"

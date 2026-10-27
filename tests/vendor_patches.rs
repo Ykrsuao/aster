@@ -1,14 +1,16 @@
-//! `vendor/gpui-component/` 八处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 五处本地补丁的存在性护栏。
 //!
 //! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
-//! 只有跑起来才看得出光标变粗或聚焦时先消失、tooltip 变迟钝或离开后拖尾、输入卡凭空长高 16px。
+//! 只有跑起来才看得出 tooltip 离开后拖尾、输入卡凭空长高 16px、滚动条滑块变回原长。
 //! CLAUDE.md 的「依赖铁律」记着要重打,但那是给人看的;这里让它变成红灯。
-//! (2026-09-21 随上游改名重核过一遍:`crates/ui` 现在叫 `crates/component`。)
+//! (2026-09-21 随上游改名重核过一遍:`crates/ui` 现在叫 `crates/component`。
+//! 2026-10-27 升到 gpui-kit@611b55e 时由八处减为五处:光标 1px、重复聚焦不藏光标、
+//! 跨触发者防串台已被上游修掉,悬停延迟改由 `main.rs` 安装 `TooltipDefaults` 配置。)
 //!
 //! 两层校验各有分工:
-//! - **标记计数**恰为 8 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//! - **标记计数**恰为 5 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
 //!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
-//!   数的是标记**出现次数**而不是文件数:④ 与 ⑤ 同住 `base/src/tooltip.rs`,① 与 ⑥ 同住光标文件。
+//!   数的是标记**出现次数**而不是文件数,一个文件可以住两处补丁。
 //! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
 //!
 //! 本 crate 是 binary 无 lib target,这里只读文件、不 `use` 主 crate,所以能当
@@ -17,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// 补丁标记:八处补丁的注释统一以此开头,兼作计数锚点。
+/// 补丁标记:五处补丁的注释统一以此开头,兼作计数锚点。
 const MARKER: &str = "Local fork patch";
 const VENDOR: &str = "vendor/gpui-component/crates";
 
@@ -34,46 +36,31 @@ fn read(relative: &str) -> String {
 /// 特征串取「补丁改出来的那个值」或决定行为的语句顺序,不取无关周边代码。
 const PATCHES: &[(&str, &str, &str)] = &[
     (
-        "base/src/input/base/blink_cursor.rs",
-        "① 桌面端光标宽钉 1px(上游 2026-08 起为 2)",
-        "pub(super) const CURSOR_WIDTH: Pixels = px(1.);",
-    ),
-    (
         "component/src/tooltip.rs",
-        "② ManagedTooltipExt 由 pub(crate) 放开为 pub,\
+        "① ManagedTooltipExt 由 pub(crate) 放开为 pub,\
          否则外部应用没有给裸 div 挂自绘 tooltip 的入口",
         "pub trait ManagedTooltipExt",
     ),
     (
         "component/src/input/input.rs",
-        "③ set_editor_paddings 加 appearance 守卫,\
+        "② set_editor_paddings 加 appearance 守卫,\
          否则 appearance(false) 的生输入框被塞进上下各 8px 隐藏 padding",
         "&& self.appearance",
     ),
     (
         "base/src/tooltip.rs",
-        "④ tooltip 悬停延迟 500→200ms",
-        "const SHOW_DELAY: Duration = Duration::from_millis(200);",
-    ),
-    (
-        "base/src/tooltip.rs",
-        "⑤ tooltip 离开即隐藏:request_hide 不再等 300ms 宽限期,\
-         请求带触发者 ElementId、邻居的 hover-out 不能撤别人的提示",
-        "trigger_id: Option<&ElementId>,",
-    ),
-    (
-        "base/src/input/base/blink_cursor.rs",
-        "⑥ 每次 start 都立即显示光标并重启计时,重复聚焦不能把已显示的光标反转为隐藏",
-        "self.paused = false;\n        self.visible = false;\n        self.blink(self.epoch, cx);",
+        "③ tooltip 离开即隐藏:request_hide 立即清掉内容,宽限期只留给「下一枚免等待」",
+        "        self.content = None;\n        self.previous_bounds = None;\n        \
+         self.is_switching = false;\n        self.had_recent_tooltip = true;",
     ),
     (
         "base/src/scrollbar.rs",
-        "⑦ 滑块可配置长度缩放比例,绘制、命中与拖动共用缩放后的几何",
+        "④ 滑块可配置长度缩放比例,绘制、命中与拖动共用缩放后的几何",
         "length_scale: Option<f32>,",
     ),
     (
         "component/src/message_scroller.rs",
-        "⑧ 消息区可单独绘制绑定内部列表的滚动条,无需修改全局主题",
+        "⑤ 消息区可单独绘制绑定内部列表的滚动条,无需修改全局主题",
         "pub fn with_scrollbar_renderer<E: IntoElement>(",
     ),
 ];
@@ -94,7 +81,7 @@ fn all_vendor_patches_are_still_applied() {
     }
 }
 
-/// 补丁总数锁死为 8:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 补丁总数锁死为 5:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
 /// 那份清单是换机重打补丁时唯一的依据。数的是标记出现次数(一个文件可以住两处补丁)。
 #[test]
 fn vendor_patch_count_is_pinned() {

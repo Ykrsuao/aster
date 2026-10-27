@@ -2325,7 +2325,7 @@ fn long_workspace_lists_do_not_move_the_input_card_or_grow_the_main_content(
         extensions.center(),
         point(viewport.center().x, viewport.top() - px(1.)),
     ] {
-        visual.simulate_event(gpui::ScrollWheelEvent {
+        visual.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
             ..Default::default()
@@ -2339,7 +2339,7 @@ fn long_workspace_lists_do_not_move_the_input_card_or_grow_the_main_content(
         assert!(scroll_divider(&mut visual).is_none());
     }
 
-    visual.simulate_event(gpui::ScrollWheelEvent {
+    visual.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
         ..Default::default()

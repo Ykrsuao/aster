@@ -44,5 +44,6 @@ awk -v member="$member" '
 ' "$backup" > "$vendor/Cargo.toml"
 cp "$root/Cargo.lock" "$vendor/Cargo.lock"
 
+# 上游 2026-10 起部分单测依赖 `test-support` 特性下的 test_support 模块(base 与 component 都有)。
 CARGO_TARGET_DIR="$root/target" cargo test \
-    --manifest-path "$vendor/Cargo.toml" -p "$package" "$@"
+    --manifest-path "$vendor/Cargo.toml" -p "$package" --features test-support "$@"

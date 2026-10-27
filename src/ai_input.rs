@@ -497,7 +497,7 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
         // 包裹层是点击热区:图标行以上的整片(顶留白+文本行+下方空白,约卡面上 2/3)按下即聚焦出光标,
         // 不只文字基线;点在文字上时输入组件自会精确定位,这里的 focus 幂等不冲突。
         // 竖向节奏改成常量了(见 `CARD_TOP_PAD` 那一段,那里记着总高怎么算、
-        // 以及「矮一点」该动哪一段)。引擎曾各塞 8px 内边距(卡高 141)已靠 vendor 补丁③
+        // 以及「矮一点」该动哪一段)。引擎曾各塞 8px 内边距(卡高 141)已靠 vendor 补丁②
         // 归零,勿再调 pb 补偿引擎。
         .child(
             v_flex()
