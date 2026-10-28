@@ -14,7 +14,7 @@ use crate::folder_picker::{pick_folder, PickOutcome};
 type FolderPicker =
     Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
 
-/// 已添加的工作文件夹与当前选择:点工作区加号或输入卡上方的项目托盘直接弹系统目录选择框,
+/// 已添加的工作文件夹与当前选择:点工作区加号或输入卡下方的项目托盘直接弹系统目录选择框,
 /// 新目录加入工作区列表并在托盘选中;托盘图标此时变 ×,点它只清掉当前选择。
 /// 没有「项目」这层概念,也没有弹窗——一次点击 = 一次文件夹选择。
 pub struct Project {

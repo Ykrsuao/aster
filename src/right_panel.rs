@@ -334,6 +334,7 @@ fn panel_element(panel: &RightPanel, entity: &Entity<RightPanel>, visible_width:
             surface.child(drag_session::resize_handle(
                 "right-panel-resize-handle",
                 ResizeEdge::Left,
+                drag_session::Grip::None,
                 entity,
                 // 全屏下进不来(拖拽柄整块不渲染),`begin_resize` 自己也会拒。
                 |panel, _| panel.layout.begin_resize(),

@@ -48,7 +48,10 @@ fn main() {
             titlebar: Some(TitleBar::title_bar_options()),
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(120.), px(80.)),
-                size: size(px(1600.), px(900.)),
+                // 2026-10-28 用户嫌 1600×900 太大,当场调出来的:先 1440×900 嫌高、
+                // 1440×810 嫌矮、取中 855,再要宽一点取 1440 与 1600 的中点 1520。
+                // 测试仍在 1600×900 下跑,它们量的是布局规则,不依赖这个默认值。
+                size: size(px(1520.), px(855.)),
             })),
             // 最小尺寸兜底:宽度下限与它的依据(面板默认开时卡仍有舒适宽度)在
             // `ai_input::MIN_WINDOW_W`,关系由那边的编译期断言守;高度 600 只需常态可用。

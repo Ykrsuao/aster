@@ -32,16 +32,13 @@ pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
 #[derive(Clone, Copy)]
 pub enum SurfaceLevel {
     MiddlePaper,
-    ContentPaper,
     InputCard,
 }
 
 impl SurfaceLevel {
     fn shadows(self) -> Vec<BoxShadow> {
         let (near_color, far_color) = match self {
-            Self::MiddlePaper | Self::ContentPaper => {
-                (theme::SURFACE_SHADOW_NEAR, theme::SURFACE_SHADOW_FAR)
-            }
+            Self::MiddlePaper => (theme::SURFACE_SHADOW_NEAR, theme::SURFACE_SHADOW_FAR),
             Self::InputCard => (theme::INPUT_SHADOW_NEAR, theme::INPUT_SHADOW_FAR),
         };
         vec![
@@ -502,8 +499,8 @@ mod tests {
     }
 
     #[test]
-    fn content_paper_shadow_stays_close_to_the_edge() {
-        for shadow in SurfaceLevel::ContentPaper.shadows() {
+    fn paper_shadow_stays_close_to_the_edge() {
+        for shadow in SurfaceLevel::MiddlePaper.shadows() {
             assert!(shadow.blur_radius <= gpui::px(8.));
             assert!(shadow.offset.y <= gpui::px(2.));
             assert_eq!(shadow.spread_radius, gpui::px(0.));
@@ -512,17 +509,9 @@ mod tests {
     }
 
     #[test]
-    fn both_paper_layers_use_the_same_shadow() {
-        assert_eq!(
-            SurfaceLevel::MiddlePaper.shadows(),
-            SurfaceLevel::ContentPaper.shadows(),
-        );
-    }
-
-    #[test]
     fn input_card_shadow_is_lighter_with_the_same_geometry() {
         let card = SurfaceLevel::InputCard.shadows();
-        let paper = SurfaceLevel::ContentPaper.shadows();
+        let paper = SurfaceLevel::MiddlePaper.shadows();
         assert_eq!(card.len(), paper.len());
         for (card, paper) in card.iter().zip(&paper) {
             assert_eq!(card.offset, paper.offset);
@@ -538,11 +527,7 @@ mod tests {
 
     #[test]
     fn elevation_does_not_add_gaps_or_rounded_corners() {
-        for level in [
-            SurfaceLevel::MiddlePaper,
-            SurfaceLevel::ContentPaper,
-            SurfaceLevel::InputCard,
-        ] {
+        for level in [SurfaceLevel::MiddlePaper, SurfaceLevel::InputCard] {
             let style = elevated_surface(gpui::StyleRefinement::default(), level);
             assert!(style.corner_radii.top_left.is_none());
             assert!(style.corner_radii.top_right.is_none());

@@ -263,42 +263,44 @@ impl Render for RivusApp {
                                         .child(deferred(
                                             right_panel::compose(
                                                 &self.right_panel,
-                                                elevated_surface(
-                                                    div()
-                                                        .id("content")
-                                                        .debug_selector(|| "content".into()),
-                                                    SurfaceLevel::ContentPaper,
-                                                )
-                                                .relative()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .h_full()
-                                                .bg(rgb(theme::CONTENT_BG))
-                                                .flex()
-                                                .child(content_bounds)
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| "primary-body".into())
-                                                        .relative()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .min_h_0()
-                                                        .h_full()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        // 标题栏属于主区内部，不能另扣一行高度，
-                                                        // 否则空白输入卡的居中位置会下移半个栏高。
-                                                        // 背景先画,输入卡沿用自己的居中布局。
-                                                        .children(show_title_bar.then(|| {
-                                                            div().absolute().inset_0().child(
-                                                                pane_header::title_bar(
-                                                                    show_chat_title,
-                                                                ),
-                                                            )
-                                                        }))
-                                                        .children(paper),
-                                                ),
+                                                // 主内容白纸不投影:与左面板的分界只靠色差
+                                                // (2026-10-28 用户「分界线阴影不要了」)。
+                                                // 上下右三边仍有中间纸的投影。
+                                                div()
+                                                    .id("content")
+                                                    .debug_selector(|| "content".into())
+                                                    .relative()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .h_full()
+                                                    .bg(rgb(theme::CONTENT_BG))
+                                                    .flex()
+                                                    .child(content_bounds)
+                                                    .child(
+                                                        div()
+                                                            .debug_selector(|| {
+                                                                "primary-body".into()
+                                                            })
+                                                            .relative()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .min_h_0()
+                                                            .h_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            // 标题栏属于主区内部，不能另扣一行高度，
+                                                            // 否则空白输入卡的居中位置会下移半个栏高。
+                                                            // 背景先画,输入卡沿用自己的居中布局。
+                                                            .children(show_title_bar.then(|| {
+                                                                div().absolute().inset_0().child(
+                                                                    pane_header::title_bar(
+                                                                        show_chat_title,
+                                                                    ),
+                                                                )
+                                                            }))
+                                                            .children(paper),
+                                                    ),
                                             ),
                                         )),
                                     ),

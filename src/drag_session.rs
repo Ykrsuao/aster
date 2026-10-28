@@ -3,7 +3,7 @@
 //! 规则本身在 [`crate::resize_drag`]——纯决策,不碰 `Context` / `Entity` / `Window`。
 //! 本模块只做三段接线,并让**「一轮拖拽该怎么改状态」只有一处编码**:
 //!
-//! - **开始**:[`resize_handle`] —— 贴在面板被拖那条边上的透明热区;
+//! - **开始**:[`resize_handle`] —— 贴在面板被拖那条边上的透明热区,柄上按下左键即开一轮;
 //! - **进行**:`on_drag_move` —— 鼠标位置交给规则,动作落到显隐生命周期;
 //! - **结束**:两条 mouse-up 监听 + `on_drag_move` 里一条「左键已松」兜底。
 //!
@@ -36,6 +36,10 @@
 //! 收回动画已播完、整棵子树卸载),那两条 mouse-up 都无从触发,只有后续移动事件里的
 //! `pressed_button: None` 还回得来。少了这一格,拖拽后立刻收起面板就会把整轮拖拽
 //! 永久挂在「未结束」上。
+//!
+//! **按下未动(拖拽还没开始)时只有前两格**:那时没有 `active_drag`,`on_drag_move` 不响,
+//! 第三格够不着。这段若丢了松手,本轮停在 `Arming`(把手条保持深色),直到窗口里下一次
+//! 左键松开被前两格接住——与 gpui 自己的 `active` 按下态同一个代价,不另加监听。
 //!
 //! ## 2026-09-18 的删减实验:三条能不能少一条
 //!
@@ -75,9 +79,48 @@ use gpui::*;
 
 use crate::resize_drag::{ResizeAction, ResizeEdge};
 use crate::reveal::RevealHost;
+use crate::theme;
 
-/// 拖拽柄热区宽度(透明,只改光标、不画线——面板与纸靠色差分界)。
+/// 拖拽柄热区宽度。柄本身透明、只改光标,面板与纸靠色差分界;左面板的柄额外带一根
+/// 悬停/拖动才出现的把手条(见 [`Grip`])。
 pub(crate) const HANDLE_W: f32 = 8.;
+/// 柄中段把手条的尺寸。同日先后:4×32 → 4×48(「高度再高一点」)→ 2×56(「我要
+/// 细长的」)→ **3×48**(「太长了稍微小一些,太细了稍微粗一些」)。
+///
+/// 宽 3 是奇数,在 8px 柄里居中要落 2.5,边缘发虚;所以按 [`GRIP_INSET`] 取整,
+/// 左 2 右 1 骑线(面板侧多 1px),离几何居中差半像素,肉眼读不出来,换的是整像素边。
+const GRIP_W: f32 = 3.;
+const GRIP_H: f32 = 48.;
+/// 把手条距柄左缘的整像素内缩:`(柄宽 - 条宽) / 2` 向下取整。
+const GRIP_INSET: f32 = ((HANDLE_W - GRIP_W) / 2.) as i32 as f32;
+
+/// 柄中段的把手条:悬停时浅色出现,按住时加深(2026-10-28 用户要求,只给左面板)。
+///
+/// 「按住」= 本轮拖拽进行中,由调用方从 [`crate::resize_drag::ResizeDrag::is_dragging`]
+/// 读出来传入。不靠悬停:拖到上下限后光标会离开柄,单靠悬停条就会在拖动途中熄掉;
+/// 也不等拖拽真正开始:同日用户补充「按住左键就该是深色」,而 gpui 要移动超过 2px
+/// 才开始拖拽,所以一轮从按下算起(见 [`resize_handle`])。
+///
+/// 带把手条的柄**骑在分界线上**(用户要求把手「在线上并居中」):柄整体右移半个柄宽,
+/// 中线与面板右缘重合,把手条随之一半落在面板、一半落在主内容上。面板容器会裁掉
+/// 越界部分、主内容白纸又后画盖在面板上,所以柄改走 `deferred` 优先级 1(与输入卡
+/// 同层,两者不相交):既不受裁切,也画在白纸之上,命中区也就同样骑线。
+///
+/// `deferred` 不带裁切,代价有两条:
+/// - 面板可见宽度不足一个柄宽时,柄的左半会越出面板、落到左柱上——所以调用方在
+///   那时不渲染柄(见 `SidebarPanel::render`);
+/// - 它压在所有非 deferred 元素之上。将来启用 gpui-component 的弹窗/抽屉这类普通流
+///   覆盖层时,柄会露在遮罩上方,届时要让覆盖层取更高优先级或在遮罩期间不渲染柄。
+///
+/// 只支持右缘:左缘柄(右面板)没有骑线方案,传 `Grip::None` 以外的值会 panic。
+/// 真要给右面板加把手条,左缘柄要补回 [`PANEL_DIVIDER_W`] 描边、并补上骑线测试。
+#[derive(Clone, Copy)]
+pub(crate) enum Grip {
+    /// 不画把手条,柄贴边留在面板内(右面板)。
+    None,
+    Idle,
+    Dragging,
+}
 
 /// 面板内侧那条 1px 分隔线的宽度。**拖拽柄向左补回同一个量**,盖住那条线本身,
 /// 让细线也可拖;右侧面板的 `border_l` 也引这里——两个值必须相等才盖得住。
@@ -104,6 +147,13 @@ pub(crate) trait ResizeHost: RevealHost {
 
     /// 结束本轮拖拽:保留最后宽度,余下的移动一概忽略(下一轮开始才重新记锚)。
     fn stop_drag(&mut self);
+
+    /// 本轮拖拽是否进行中(柄上按下左键起,到松手为止)。渲染要据此换色的宿主(左面板的
+    /// 把手条)覆写它;它翻转时 [`resize_handle`](按下)与 [`track_resize`](结束)各自
+    /// 主动请求重绘。
+    fn is_dragging(&self) -> bool {
+        false
+    }
 }
 
 /// 会话面板(拖右缘)的拖拽载荷。**零大小、只在类型层面存在**——它的全部作用就是给
@@ -136,6 +186,11 @@ impl Render for RightPanelResizeDrag {
 ///
 /// 挂在**窗口根表面**而不是拖拽柄上:拖拽柄会随面板收起一起卸载,卸载之后还要继续
 /// 收到本轮余下的移动与松手(反向拉开就发生在这个窗口里)。
+///
+/// 拖动态([`ResizeHost::is_dragging`])只在按下([`resize_handle`])与结束(这里的三格
+/// 守卫)两处翻转,两处都自己 `notify`:两者都不改宽度。gpui 眼下在按下与松手后会顺手
+/// 刷新整窗,但那是实现细节(理由同下面「仍然三条都留」),不拿它当重绘依据。中间的移动
+/// 只推进锚点阶段、不改拖动态(由 `resize_drag` 的测试守)。
 pub(crate) fn track_resize<H>(entity: &Entity<H>, surface: Div) -> Div
 where
     H: ResizeHost,
@@ -147,7 +202,7 @@ where
         .on_drag_move::<H::Drag>(move |event, _, cx| {
             // 第三格:mouse-up 没送到时,只有这里还看得出左键已经松了。
             if event.event.pressed_button != Some(MouseButton::Left) {
-                resize.update(cx, |host, _| host.stop_drag());
+                resize.update(cx, stop);
                 return;
             }
             resize.update(cx, |host, cx| {
@@ -165,27 +220,43 @@ where
         .capture_any_mouse_up(move |event, _, cx| {
             // 第一格:松手落在本元素上。gpui 这条**按任何键都响**,所以自己判左键。
             if event.button == MouseButton::Left {
-                release_in.update(cx, |host, _| host.stop_drag());
+                release_in.update(cx, stop);
             }
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
             // 第二格:松手落在别处或窗口外——只有这条接得住。
-            release_out.update(cx, |host, _| host.stop_drag());
+            release_out.update(cx, stop);
         })
 }
 
-/// 拖拽柄:贴在面板被拖那条边上的透明热区。
+/// 三格守卫共用的结束动作:结束本轮,拖动态若因此翻转就重绘。
+fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
+    let was_dragging = host.is_dragging();
+    host.stop_drag();
+    if was_dragging {
+        cx.notify();
+    }
+}
+
+/// 拖拽柄:贴在面板被拖那条边上的透明热区;左面板的柄骑线并带把手条(见 [`Grip`])。
 ///
 /// 它的形状是接口的一部分,不是各面板的样式选择,所以整条收在这里:必须 `absolute`
-/// 贴边、必须 `occlude`(否则下层的手势会穿过去)、必须 `cursor_col_resize`,而且
-/// `on_drag` 里**必须重开一轮的锚点**——少调那一下,本轮会沿用上一轮的锚点、宽度当场
+/// 贴边(CLAUDE.md「不做像素绝对定位」的登记例外)、必须 `occlude`(否则下层的手势
+/// 会穿过去)、必须 `cursor_col_resize`,而且
+/// 柄上按下左键时**必须重开一轮的锚点**——少调那一下,本轮会沿用上一轮的锚点、宽度当场
 /// 跳一下(见 [`crate::resize_drag::ResizeDrag::begin`]),也不能只依赖松手事件清锚。
+///
+/// 重开放在按下、不放在 `on_drag`(2026-10-28 前在那里):gpui 要移动超过
+/// `DRAG_THRESHOLD`(2px)才调 `on_drag`,按住不动的那段就不在本轮里,把手条没法一按下
+/// 就加深。按下到拖拽开始之间不会有 `drag_move`(它要等 `active_drag`),锚点仍由拖拽
+/// 开始后的首个移动来记,与原先等价;`on_drag` 只剩把载荷交给 gpui。
 ///
 /// 返回**不透明元素**:柄的形状既然已经是接口的一部分,就不给调用方再叠样式的机会
 /// (同 `chrome::chrome_icon` 那条)。
 pub(crate) fn resize_handle<H>(
     id: &'static str,
     edge: ResizeEdge,
+    grip: Grip,
     entity: &Entity<H>,
     begin: impl Fn(&mut H, &mut Context<H>) + 'static,
 ) -> impl IntoElement
@@ -196,23 +267,59 @@ where
     let handle = div()
         .id(id)
         .debug_selector(move || id.into())
+        .group(id)
         .absolute()
         .top_0()
         .h_full()
         .w(px(HANDLE_W))
+        .flex()
+        .items_center()
+        // 横向用整像素内缩而不是 justify_center,理由见 `GRIP_W`。
+        .pl(px(GRIP_INSET))
         .cursor_col_resize()
         .occlude();
-    // 穷尽 match 而不是 `when`:加第三条可拖的边时编译器会点这里。
-    let handle = match edge {
-        // 拖右缘:贴面板右缘。
-        ResizeEdge::Right => handle.right_0(),
-        // 拖左缘:贴左缘并向左补回描边宽度,让 1px 细线本身也在热区里。
-        ResizeEdge::Left => handle.left(px(-PANEL_DIVIDER_W)),
+    let straddle = !matches!(grip, Grip::None);
+    let bar = || div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
+    let handle = match grip {
+        Grip::None => handle,
+        Grip::Idle => handle.child(
+            bar()
+                .bg(rgb(theme::RESIZE_GRIP))
+                .invisible()
+                .group_hover(id, |s| s.visible()),
+        ),
+        Grip::Dragging => handle.child(bar().bg(rgb(theme::RESIZE_GRIP_ACTIVE))),
     };
-    handle.on_drag(<H::Drag as Default>::default(), move |_, _, _, cx| {
-        host.update(cx, |host, cx| begin(host, cx));
-        cx.new(|_| <H::Drag as Default>::default())
-    })
+    // 穷尽 match 而不是 `when`:加第三条可拖的边时编译器会点这里。
+    let handle = match (edge, straddle) {
+        // 带把手条:柄中线落在面板右缘上(见 [`Grip`])。
+        (ResizeEdge::Right, true) => handle.right(px(-HANDLE_W / 2.)),
+        // 拖右缘:贴面板右缘。
+        (ResizeEdge::Right, false) => handle.right_0(),
+        // 拖左缘:贴左缘并向左补回描边宽度,让 1px 细线本身也在热区里。
+        (ResizeEdge::Left, false) => handle.left(px(-PANEL_DIVIDER_W)),
+        (ResizeEdge::Left, true) => {
+            unreachable!("左缘柄没有骑线方案,见 Grip 的文档注释")
+        }
+    };
+    let handle = handle
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            host.update(cx, |host, cx| {
+                let was_dragging = host.is_dragging();
+                begin(host, cx);
+                if host.is_dragging() != was_dragging {
+                    cx.notify();
+                }
+            });
+        })
+        .on_drag(<H::Drag as Default>::default(), |_, _, _, cx| {
+            cx.new(|_| <H::Drag as Default>::default())
+        });
+    if straddle {
+        deferred(handle).with_priority(1).into_any_element()
+    } else {
+        handle.into_any_element()
+    }
 }
 
 #[cfg(test)]

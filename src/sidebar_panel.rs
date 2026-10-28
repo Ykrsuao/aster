@@ -235,6 +235,11 @@ impl ResizeHost for SidebarPanel {
     fn stop_drag(&mut self) {
         self.resize.stop();
     }
+
+    /// 把手条按它换深浅,见 `drag_session::Grip`。
+    fn is_dragging(&self) -> bool {
+        self.resize.is_dragging()
+    }
 }
 
 impl SidebarPanel {
@@ -1021,23 +1026,36 @@ impl Render for SidebarPanel {
             self.project.read(cx).folders(),
             &self.collapsed_workspace_folders,
         );
-        reveal::render(self, window, cx, |panel| {
-            // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
-            div()
-                .debug_selector(|| "sidepanel".into())
-                .h_full()
-                .flex_none()
-                .overflow_hidden()
-                // 拖拽柄只负责开始一轮;余下的移动与松手交给挂在持久宿主上的
-                // `drag_session::track_resize`(柄会随面板收起卸载,挂自己身上就收不到松手)。
-                .child(drag_session::resize_handle(
-                    "sidepanel-resize-handle",
-                    ResizeEdge::Right,
-                    &entity,
-                    |panel, _| panel.resize.begin(),
-                ))
-                // 滚动条后绘制，先消费轨道内的按下，避免调宽柄也记下同一轮拖动。
-                .child(panel_body(panel.view(page, mode), &entity, &history))
+        reveal::compose(self, window, cx, |panel, shown| {
+            // 骑线的柄不受面板裁切(见 `drag_session::Grip`):收起动画末段可见宽度不足
+            // 一个柄宽时,柄的左半会越出面板落到左柱上,那几帧干脆不画柄。
+            let handle_fits = shown.size() >= drag_session::HANDLE_W;
+            shown.surface(|| {
+                // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
+                div()
+                    .debug_selector(|| "sidepanel".into())
+                    .h_full()
+                    .flex_none()
+                    .overflow_hidden()
+                    // 拖拽柄只负责开始一轮;余下的移动与松手交给挂在持久宿主上的
+                    // `drag_session::track_resize`(柄会随面板收起卸载,挂自己身上就收不到松手)。
+                    // 柄骑线后以 deferred 画在面板内容之上;滚动条向内让开一格
+                    // (`scrollbar::EDGE_GAP`),两者命中区不再重叠。
+                    .when(handle_fits, |panel_el| {
+                        panel_el.child(drag_session::resize_handle(
+                            "sidepanel-resize-handle",
+                            ResizeEdge::Right,
+                            if panel.resize.is_dragging() {
+                                drag_session::Grip::Dragging
+                            } else {
+                                drag_session::Grip::Idle
+                            },
+                            &entity,
+                            |panel, _| panel.resize.begin(),
+                        ))
+                    })
+                    .child(panel_body(panel.view(page, mode), &entity, &history))
+            })
         })
     }
 }

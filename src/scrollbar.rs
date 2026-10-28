@@ -8,7 +8,9 @@ use gpui_component::{
 
 use crate::theme;
 
-pub const EDGE_GAP: f32 = 3.;
+/// 滑块离视口右缘的留白。3 → 4(2026-10-28):左面板调宽柄骑线后占面板右缘内侧
+/// 半个柄宽(4px)且画在滚动条之上,留白不足 4 时滑块最右一列会被柄抢走按下。
+pub const EDGE_GAP: f32 = crate::drag_session::HANDLE_W / 2.;
 const THUMB_WIDTH: f32 = 6.;
 // 缩短的是比例长度，滚动范围仍由各自的真实内容决定。
 const LENGTH_SCALE: f32 = 0.6;

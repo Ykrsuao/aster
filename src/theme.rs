@@ -22,6 +22,10 @@ pub const SIDEBAR_SCROLL_DIVIDER: u32 = 0xE2E2E2;
 /// 左面板与消息区共用浅色滚动条，悬停与拖动时加深。
 pub const SCROLLBAR_THUMB: u32 = 0xE0E0E0;
 pub const SCROLLBAR_THUMB_HOVER: u32 = 0xC4C4C4;
+/// 左面板拖拽柄中段的把手条:悬停浅、拖动深。与滚动条同族中性灰,但取自己的值——
+/// 两者都是贴右缘的竖条,同值会让它们在屏上与测试里(按色找滑块)都分不清。
+pub const RESIZE_GRIP: u32 = 0xDADADA;
+pub const RESIZE_GRIP_ACTIVE: u32 = 0xADADAD;
 /// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
 /// 实线灰边是"工具感"来源,浮起感交给阴影,边只留一根极淡的定形线。
 pub const CARD_BORDER: u32 = 0x10182812;
@@ -466,5 +470,27 @@ mod tests {
         // 主内容、输入卡与滑块都取纯白,层次由阴影和边框体现。
         assert_eq!(INPUT_BG, CONTENT_BG, "输入卡与主内容同为纯白");
         assert_eq!(SWITCH_SLIDER_BG, INPUT_BG, "滑块应与输入卡同取纯白顶档");
+    }
+
+    #[test]
+    fn the_resize_grip_stays_apart_from_the_scrollbar_and_darkens_when_held() {
+        // 把手条与滚动条滑块都是贴面板右缘的竖条:同值时屏上分不清是哪根,
+        // `app/tests.rs` 按颜色认滑块与把手条的断言也会认错对象。
+        for grip in [RESIZE_GRIP, RESIZE_GRIP_ACTIVE] {
+            for thumb in [SCROLLBAR_THUMB, SCROLLBAR_THUMB_HOVER] {
+                assert_ne!(
+                    grip, thumb,
+                    "把手条 #{grip:06X} 与滚动条滑块同值,两根竖条分不清"
+                );
+            }
+        }
+        // 「悬停浅、按住深」(2026-10-28 用户要求)。把手条测试按两个令牌分辨状态,
+        // 两值对调它照样绿,深浅方向只有这里守。
+        assert!(
+            g(RESIZE_GRIP_ACTIVE) < g(RESIZE_GRIP),
+            "按住档(G={})必须比悬停档(G={})深",
+            g(RESIZE_GRIP_ACTIVE),
+            g(RESIZE_GRIP),
+        );
     }
 }

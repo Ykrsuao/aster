@@ -12,7 +12,7 @@ Rivus 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gp
 
 ```bash
 cargo check                              # UI 改动的最低验收
-cargo run                                # 开 1600×900 窗口
+cargo run                                # 开 1520×855 窗口(测试仍按 1600×900)
 cargo test                               # 全部测试
 cargo test all_required_icons_present    # 单测按名字过滤
 cargo test edge_gesture::                # 按模块前缀过滤(测试都在各模块的 mod tests 里)
@@ -24,7 +24,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
 - **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
-- **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找 `#E4E7EC` 竖线的 x → 反推右面板宽度(1600−x),再与 `space_budget::allocate` 给出的右面板上限对一遍。
+- **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找 `#E4E7EC` 竖线的 x → 反推右面板宽度(窗口宽−x,默认 1520),再与 `space_budget::allocate` 给出的右面板上限对一遍。
 - **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\rivus.exe`),不是命令写错:先关掉 rivus 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests.rs`、`reveal/lifecycle_tests.rs`、`row_icon/lifecycle_tests.rs`、`sidebar_panel/mode_switch/lifecycle_tests.rs`、`project/workflow_tests.rs`、`ai_input.rs`。
 - 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态与端点重定(全屏进出的续走起点、拒绝条件)、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容宽度怎么分(左面板让位、右面板上限,`space_budget.rs`)、拖拽载荷的类型配对(`drag_session.rs`)、右面板尺寸/模式与两侧真实拖拽事件(`right_panel/layout.rs`、`app/tests.rs`)、输入卡宽度上限、竖向节奏与主内容越界(`app/tests.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动效包络/动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性与扩展图标逐格锁定(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析、像素画校验(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)。UI 渲染代码不强套单测。
@@ -67,7 +67,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 **三条硬规矩(全局,每一页都适用):**
 
 - **chrome 默认使用与底同平面的裸图标**。例外:顶栏窗控钮的悬停底色(`title_bar.rs`),以及左柱当前页图标的圆角底块(`chrome_nav`,用户于 2026-10-07 确认;浅中性灰实心底色、无描边和阴影)。
-- **布局一律 flex,不做像素坐标绝对定位**,唯一例外是吸满窗口的 `inset_0` 覆盖层(缩放安全)。
+- **布局一律 flex,不做像素坐标绝对定位**,例外只有吸满窗口的 `inset_0` 覆盖层(缩放安全)与贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽)。
 - **派生尺寸一律从源头算、不抄字面量**:栏体 31、居中内缩 9、相邻目视距 17 由 `chrome.rs` 派生,图标盒 13 与描边来自 `icon_asset.rs`;改一处要跟着重算的地方(令牌阶梯、反馈底色 Δ、对比度)由 `chrome.rs` 与 `theme.rs` 的测试守。
 
 **UI 改动的验收线**:`cargo check` 零警告 + 真机截图(`powershell -File scripts/shot.ps1`);交互只做用户点名要求的,不顺手加。

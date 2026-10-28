@@ -792,7 +792,7 @@ fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
 /// 加起来,改完也没人告诉你总高变了多少。横向的上限早有常量 + 测试,竖向一直裸着。
 ///
 /// 加法逐项:顶留白 + 文本行 + **文本下方余量**(唯一的弹性段)+ 图标行 + 卡底留白,
-/// 再各加一条上下 1px 描边,加上卡顶托盘(`BAR_SIZE`,与底栏同规格)。
+/// 再各加一条上下 1px 描边,加上卡底托盘(`BAR_SIZE`,与底栏同规格)。
 /// 每一段都从 `ai_input` 的常量取,"2" 是上下两条描边。
 ///
 /// 这里**不再**重复断言「加法 == `CARD_TOTAL_H`」:那条已由 `ai_input.rs` 的
@@ -835,14 +835,14 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
 ///
 /// 与 `the_input_card_height_follows_its_rhythm` 的分工:那条守「渲染与加法用的是同一组数」,
 /// 这条守「渲染出来的就是用户要的那个数」。前者不能替代这条——把行高从 23 改成 30,
-/// 渲染和加法会一起漂,前者照样绿,而用户要的 135 已经没了。反过来这条也替代不了前者:
+/// 渲染和加法会一起漂,前者照样绿,而用户要的 151 已经没了。反过来这条也替代不了前者:
 /// 常量对得上而接线掉了(`pb` 用了别的值)时,只有前者会红。
 ///
 /// (成分之间「加法 == 总高」那一层不在这里也不在前者,已提到 `ai_input.rs` 的
 /// `const _: () = assert!(...)`,**编译期**就拦。)
 ///
-/// 用户 2026-09-19 直接报的数是 135(上一档 132、再上一档 140),所以这里断言的是需求,
-/// 不是巧合。要改它,先有用户的新数字。
+/// 用户 2026-09-19 直接报的数是 135(上一档 132、再上一档 140),2026-10-28 按「高一些」
+/// 升到 143、「再高一些」升到 151,所以这里断言的是需求,不是巧合。要改它,先有用户的新要求。
 #[gpui::test]
 fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
     let (_app, mut cx) = app_with_right_panel(cx);
@@ -873,6 +873,91 @@ fn pixel_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut Tes
 /// 等一档动画走完,再把这一帧画出来。
 fn settle(cx: &mut VisualTestContext) {
     wait(cx, 500);
+}
+
+/// 左面板把手条:悬停才出现(浅)、按住就加深,骑在面板右缘上、上下居中。
+/// 取真实绘制的色块,不复述组件里的尺寸;骑线要靠 `deferred` 逃出面板裁切,
+/// 裁切还在的话色块整个落在面板内、碰不到分界线。
+/// 「骑线」= 分界线严格落在条内、两边都有墨,且中线偏差不超过半像素(奇数条宽取整的余量)。
+/// 「按住」从按下算起、不等拖拽开始:gpui 要移动超过 2px 才开始拖拽,用户按住不动时
+/// 就要看到深色(2026-10-28)。
+#[gpui::test]
+fn the_sidebar_grip_rides_the_panel_edge(cx: &mut TestAppContext) {
+    fn grip(cx: &mut VisualTestContext, color: u32) -> Option<Bounds<Pixels>> {
+        cx.update(|window, _| {
+            let background: gpui::Background = gpui::rgb(color).into();
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| quad.background == background)
+                .map(|quad| {
+                    let visible = quad.bounds.intersect(&quad.content_mask.bounds);
+                    visible.map(|value| px(value.0 / scale))
+                })
+        })
+    }
+    fn rides(grip: Bounds<Pixels>, edge: Pixels) {
+        assert!(
+            grip.left() < edge && edge < grip.right(),
+            "把手条应骑在分界线上: {grip:?} vs {edge:?}"
+        );
+        assert!(
+            (grip.center().x - edge).abs() <= px(0.5),
+            "把手条中线偏离分界线"
+        );
+    }
+    let (_app, mut cx) = app_with_right_panel(cx);
+    settle(&mut cx);
+    let panel = bounds(&mut cx, "sidepanel");
+    let handle = bounds(&mut cx, "sidepanel-resize-handle");
+    assert_eq!(handle.center().x, panel.right(), "柄的中线应落在面板右缘");
+    assert!(grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    assert!(
+        grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        "启动时不该显示成按住"
+    );
+
+    let content = bounds(&mut cx, "content");
+    cx.simulate_mouse_move(
+        point(content.center().x, handle.center().y),
+        None,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(handle.center(), None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let idle = grip(&mut cx, crate::theme::RESIZE_GRIP).expect("悬停柄时应显示浅色把手条");
+    rides(idle, panel.right());
+    assert_eq!(idle.center().y, panel.center().y, "把手条应上下居中");
+    assert!(grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none());
+
+    // 按下不动:拖拽还没开始,把手条也要立即加深。
+    cx.simulate_mouse_down(handle.center(), MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let pressed =
+        grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).expect("按住柄时应显示深色把手条");
+    rides(pressed, panel.right());
+    assert!(grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    // 原地松手:回到悬停的浅色。
+    cx.simulate_mouse_up(handle.center(), MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        "原地松手后不该还是深色"
+    );
+    assert!(grip(&mut cx, crate::theme::RESIZE_GRIP).is_some());
+
+    let start = begin_panel_drag(&mut cx, "sidepanel-resize-handle", 1.);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let dragging = grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).expect("拖动时应显示深色把手条");
+    rides(dragging, bounds(&mut cx, "sidepanel").right());
+    assert!(grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        "拖完松手后不该还是深色"
+    );
 }
 
 /// 真实点击切模式,离页卸载后再回来,滑块必须仍覆盖当前选项。
@@ -2311,8 +2396,8 @@ fn long_workspace_lists_do_not_move_the_input_card_or_grow_the_main_content(
     assert_eq!(scrollbar_thumb(&mut visual), Some(initial_thumb));
     assert_eq!(
         initial_thumb.right(),
-        bounds(&mut visual, "sidepanel").right() - px(3.),
-        "滑块应与面板右缘保持三像素空隙"
+        bounds(&mut visual, "sidepanel").right() - px(crate::scrollbar::EDGE_GAP),
+        "滑块应贴着留白的内侧,与面板右缘保持 EDGE_GAP 的空隙"
     );
     let first_folder = bounds(&mut visual, "workspace-folder-0-toggle");
     let middle_folder = bounds(&mut visual, "workspace-folder-4-toggle");
@@ -2491,8 +2576,8 @@ fn long_workspace_lists_do_not_move_the_input_card_or_grow_the_main_content(
         scrollbar_thumb(&mut visual)
             .expect("调宽后滑块应继续显示")
             .right(),
-        wider.right() - px(3.),
-        "调宽后滑块应继续与面板右缘保持三像素空隙"
+        wider.right() - px(crate::scrollbar::EDGE_GAP),
+        "调宽后滑块应继续与面板右缘保持 EDGE_GAP 的空隙"
     );
 }
 
