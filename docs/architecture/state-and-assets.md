@@ -5,7 +5,7 @@
 
 ## 状态组件 vs 纯函数
 
-**Agent 接入暂时拆掉**(2026-10-14,用户决定先把界面做好再接):2026-10-08 起的 NOOA/ACP 接入(`Conversation`、`ConversationView`、`agent_config`、`agent_runtime` 及其文档、测试和验收脚本)完整保存在本地分支 `backup/agent-integration`(未推送),主干上不再有会话或进程通信。
+**Agent 接入暂时拆掉**(2026-10-14,用户决定先把界面做好再接):2026-10-08 起的 NOOA/ACP 接入(`Conversation`、`ConversationView`、`agent_config`、`agent_runtime` 及其文档、测试和验收脚本)当时存进本地分支 `backup/agent-integration`(从未推送),该分支已丢失(2026-10-28 核实,见 `CLAUDE.md`「项目概述」),接回时要重写;主干上不再有会话或进程通信。
 
 - **字标**：`AiInput` 持有 `Wordmark`，用户确认的 OD 像素构筑预览保存在 `docs/design/rivus-wordmark-pixel-motion.html`。原生字形与轨迹算法集中在 `src/wordmark/motion.rs`：254 个 3px 方块、1px 间隙，完整字形 223×55；启动首帧直接显示完整字形，停留五秒后按三组路径分批重组（每段 2.4 秒 + 五秒停留）；不再播放首次逐格拼字动画。字标单独上移 16px，输入卡单独下移 16px，两者净距为 100px；各自上下边距等量补偿，整体居中占位不变。轨迹额外保留四格外扩以免裁切。渲染只在下个方块变化时唤醒，整块按屏幕像素吸附；减少动态效果时完整静止。墨色由 `theme::WORDMARK_INK` 提供；运行时不读取该 HTML。
 

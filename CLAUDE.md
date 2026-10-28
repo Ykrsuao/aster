@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Rivus 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱三页切换(工作台与知识库尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、主内容内的右面板(开合/拖宽/全屏)、项目托盘选工作文件夹、自绘窗控钮;右侧文件树与交互终端尚未实现。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)完整保存在本地分支 `backup/agent-integration`(提交 `0380082`,未推送),接回时从那里取,别从头重写。
+Rivus 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱三页切换(工作台与知识库尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、主内容内的右面板(开合/拖宽/全屏)、项目托盘选工作文件夹、自绘窗控钮;右侧文件树与交互终端尚未实现。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
 
 **界面不再对照早期 Pencil 设计稿。** 现由用户即兴决定;用户提供的截图作为当次改动参考,不读取旧 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -88,7 +88,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 ## 仓库现状与约定
 
-- **当前树不接后端**(2026-10-14 起,见「项目概述」):接回 Agent 时以 `backup/agent-integration` 分支为起点——它在外部 NOOA 进程上通过 ACP 驱动,不在 Rust 界面内实现 Agent 循环;接入文档 `docs/architecture/agent-integration.md` 也在那条分支上。补丁 ⑤(`MessageScroller` 滚动条回调)当前无调用方,是给接回后的消息区留的,别当死补丁删掉。
+- **当前树不接后端**(2026-10-14 起,见「项目概述」):备份分支已丢失,接回 Agent 要重写。原先的做法留作参考:在外部 NOOA 进程上通过 ACP 驱动,不在 Rust 界面内实现 Agent 循环(接入文档 `docs/architecture/agent-integration.md` 随分支一起丢了)。补丁 ⑤(`MessageScroller` 滚动条回调)当前无调用方,是给接回后的消息区留的,别当死补丁删掉。
 - **仓库历史被刻意清空过**:只有 `main` 一条分支(原名 `feat/shell-dnfzt`,后随主干改名切成 `main`,CI 的触发分支同步改过),与远端 `origin`(`Ykrsuao/Rivus`)同步。包名曾短暂改叫 aether,现已改回 `rivus`。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/refactor/docs/test/polish/chore/ci)+ **中文**描述。代码注释、文档一律中文。

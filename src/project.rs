@@ -48,7 +48,7 @@ impl Project {
     /// 已登记的绝对目录即使暂时离线也保留,避免下一次保存把它误删;离线目录不自动选中。
     ///
     /// **文件夹列表的跨重启持久化尚未接入**(原先随 Agent 配置一起存,Agent 暂时拆掉,
-    /// 见 `backup/agent-integration` 分支),目前只有测试借它批量登记目录。
+    /// 备份分支已丢失),目前只有测试借它批量登记目录。
     #[cfg(test)]
     pub fn restore_folders(
         &mut self,
