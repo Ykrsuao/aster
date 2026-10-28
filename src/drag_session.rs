@@ -93,6 +93,17 @@ const GRIP_W: f32 = 3.;
 const GRIP_H: f32 = 48.;
 /// 把手条距柄左缘的整像素内缩:`(柄宽 - 条宽) / 2` 向下取整。
 const GRIP_INSET: f32 = ((HANDLE_W - GRIP_W) / 2.) as i32 as f32;
+/// 骑线柄的 deferred 优先级:比右面板高一档。右面板全屏时左缘正好压在分界线上,
+/// 柄得同时**画在**它上面、**命中**也在它上面;gpui-component 的弹层(100)与
+/// 提示(200)仍画在柄之上(命中顺序另说,见 [`Grip`] 的代价一条)。
+///
+/// 光提高优先级只管得住绘制。gpui 的命中按 prepaint 顺序叠放,而 deferred 是逐轮
+/// prepaint 的:嵌套在别的 deferred 里的要等下一轮,同一轮之内才按优先级排。右面板
+/// 嵌在主内容的 deferred 里,在第二轮;柄若只包一层就在第一轮,画在右面板之上,
+/// 命中却仍在它之下——全屏时悬停柄伸进主内容的那半边,条不出现、光标不变
+/// (2026-10-28 审查时实测)。所以柄外面再包一层默认优先级的 deferred,推到第二轮,
+/// 再靠这档优先级排在右面板之后。
+const STRADDLE_PRIORITY: usize = crate::right_panel::DRAW_PRIORITY + 1;
 
 /// 柄中段的把手条:悬停时浅色出现,按住时加深(2026-10-28 用户要求,只给左面板)。
 ///
@@ -103,14 +114,15 @@ const GRIP_INSET: f32 = ((HANDLE_W - GRIP_W) / 2.) as i32 as f32;
 ///
 /// 带把手条的柄**骑在分界线上**(用户要求把手「在线上并居中」):柄整体右移半个柄宽,
 /// 中线与面板右缘重合,把手条随之一半落在面板、一半落在主内容上。面板容器会裁掉
-/// 越界部分、主内容白纸又后画盖在面板上,所以柄改走 `deferred` 优先级 1(与输入卡
-/// 同层,两者不相交):既不受裁切,也画在白纸之上,命中区也就同样骑线。
+/// 越界部分、主内容白纸又后画盖在面板上,所以柄改走 `deferred`(层级见
+/// [`STRADDLE_PRIORITY`]):既不受裁切,也画在白纸之上,命中区也就同样骑线。
 ///
 /// `deferred` 不带裁切,代价有两条:
 /// - 面板可见宽度不足一个柄宽时,柄的左半会越出面板、落到左柱上——所以调用方在
 ///   那时不渲染柄(见 `SidebarPanel::render`);
-/// - 它压在所有非 deferred 元素之上。将来启用 gpui-component 的弹窗/抽屉这类普通流
-///   覆盖层时,柄会露在遮罩上方,届时要让覆盖层取更高优先级或在遮罩期间不渲染柄。
+/// - 它的命中排在所有非 deferred 元素与第一轮 deferred 之上。将来启用 gpui-component
+///   的弹窗/抽屉时,遮罩画得比柄高、命中却在柄之下,柄会隔着遮罩被按到,届时要在
+///   遮罩期间不渲染柄。
 ///
 /// 只支持右缘:左缘柄(右面板)没有骑线方案,传 `Grip::None` 以外的值会 panic。
 /// 真要给右面板加把手条,左缘柄要补回 [`PANEL_DIVIDER_W`] 描边、并补上骑线测试。
@@ -316,7 +328,8 @@ where
             cx.new(|_| <H::Drag as Default>::default())
         });
     if straddle {
-        deferred(handle).with_priority(1).into_any_element()
+        // 外层 deferred 只负责把柄推到第二轮,理由见 `STRADDLE_PRIORITY`。
+        deferred(deferred(handle).with_priority(STRADDLE_PRIORITY)).into_any_element()
     } else {
         handle.into_any_element()
     }

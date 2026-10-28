@@ -229,7 +229,7 @@ impl Render for AiInput {
             .on_mouse_down_out(|_, window, cx| window.blur(cx))
             // 托盘放在卡片下方,排在卡后绘制,盖住落向托盘的下方投影;卡顶与两侧
             // 保留投影(托盘在上方时为它裁掉的卡顶投影随之恢复)。
-            // 整体仍在独立层(1),提示保持在最上层(2)。
+            // 整体仍在独立层(1),提示在 gpui-component 的 200 层,仍在最上。
             .child(
                 deferred(
                     v_flex()

@@ -64,9 +64,10 @@ fn entry_column_width(inner: f32, fullscreen_progress: f32) -> f32 {
     let normal = inner.min(NORMAL_ENTRY_COLUMN_W);
     normal + (FULLSCREEN_ENTRY_COLUMN_W - normal) * fullscreen_progress.clamp(0., 1.)
 }
-// 与输入卡同为 1,在主内容内后注册、后绘制;低于 tooltip 的 2。
-// 嵌套 deferred 晚注册,若也用 2 就会反过来盖住 Root 的提示。
-const DRAW_PRIORITY: usize = 1;
+// 与输入卡同为 1,在主内容内后注册、后绘制;gpui-component 的弹层(100)与提示(200)
+// 远在其上。左面板骑线的调宽柄取它 + 1,全屏时压在本面板左缘之上
+// (见 `drag_session::STRADDLE_PRIORITY`)。
+pub(crate) const DRAW_PRIORITY: usize = 1;
 
 /// 主内容区内的独立纸面;尺寸偏好跨页保留,全屏也不越出主内容区。
 pub struct RightPanel {
