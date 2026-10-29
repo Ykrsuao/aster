@@ -22,14 +22,14 @@ const SLIDE_DURATION: Duration = Duration::from_millis(200);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
     Work,
-    Chat,
+    Code,
 }
 
 impl Mode {
     fn slider_pos(self) -> f32 {
         match self {
             Self::Work => 0.,
-            Self::Chat => 1.,
+            Self::Code => 1.,
         }
     }
 }
@@ -151,11 +151,11 @@ fn mode_item(
     h_flex()
         .id(match mode {
             Mode::Work => "panel-mode-work",
-            Mode::Chat => "panel-mode-chat",
+            Mode::Code => "panel-mode-code",
         })
         .debug_selector(move || match mode {
             Mode::Work => "panel-mode-work".into(),
-            Mode::Chat => "panel-mode-chat".into(),
+            Mode::Code => "panel-mode-code".into(),
         })
         .flex_1()
         .min_w_0()
@@ -227,10 +227,10 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
             entity,
         ))
         .child(mode_item(
-            Mode::Chat,
+            Mode::Code,
             current,
-            icons::MESSAGES_SQUARE,
-            "Chat",
+            icons::CODE_XML,
+            "Code",
             entity,
         ))
 }

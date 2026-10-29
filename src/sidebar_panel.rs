@@ -62,7 +62,7 @@ pub struct SidebarPanel {
     /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
     /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
     row_motion: [RowMotion; PanelEntry::COUNT],
-    /// 默认展开;切换 Work/Chat 或开合面板不重置列表分组。
+    /// 默认展开;切换 Work/Code 或开合面板不重置列表分组。
     sections_expanded: [bool; 2],
     /// 按完整目录分别记折叠状态；新增文件夹默认展开，不复位已有目录。
     collapsed_workspace_folders: HashSet<PathBuf>,
@@ -272,7 +272,7 @@ fn panel_body(
         Page::Agent => body
             .child(mode_switcher(&v, entity))
             .child(entry_rows(&v, entity))
-            // 列表区:两组在 Work/Chat 模式下共用标题、空态文案与组内间距。
+            // 列表区:两组在 Work/Code 模式下共用标题、空态文案与组内间距。
             // 两组共用滚动区,历史条目多时不挤掉上方模式与新建入口。
             .child(session_lists(&v, entity, history)),
         Page::Workbench | Page::Library => body,

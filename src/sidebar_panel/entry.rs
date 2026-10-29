@@ -188,7 +188,7 @@ fn panel_entry_row(
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],用 [`PanelEntry::visible_in`] 过滤本模式该排哪几行。
 ///
-/// Work 四行(新建聊天 / 归档 / 定时任务 / 扩展);Chat 三行(新建聊天 / 归档 / 扩展)。
+/// Work 四行(新建聊天 / 归档 / 定时任务 / 扩展);Code 三行(新建聊天 / 归档 / 扩展)。
 /// 图标规格与文案都向 entry 自己要(`icon()` / `label()`),这里不再
 /// 复述一遍——**曾经这里另写了一份 `match v.mode`,与有测试守着的 `visible_in` 各说
 /// 一套,而决定屏上内容的是这里那份**(2026-08-26 收口)。
@@ -202,7 +202,7 @@ pub(super) fn entry_rows(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl I
         }
         // 首行 mt12,与切换器拉开一档;
         // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
-        // 取「首个可见行」而非「首个变体」——Chat 模式跳过定时任务,
+        // 取「首个可见行」而非「首个变体」——Code 模式跳过定时任务,
         // 隐藏行不占位,间距不该跟着漏。
         let mt = if first { 12. } else { 3. };
         first = false;
@@ -223,7 +223,7 @@ mod tests {
     fn every_entry_is_reachable_in_some_mode() {
         for entry in PanelEntry::ALL {
             assert!(
-                entry.visible_in(Mode::Work) || entry.visible_in(Mode::Chat),
+                entry.visible_in(Mode::Work) || entry.visible_in(Mode::Code),
                 "{entry:?} 在两个模式下都不可见,永远进不了界面"
             );
         }
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn the_fallback_target_is_always_visible() {
         assert!(PanelEntry::NewChat.visible_in(Mode::Work));
-        assert!(PanelEntry::NewChat.visible_in(Mode::Chat));
+        assert!(PanelEntry::NewChat.visible_in(Mode::Code));
     }
 
     /// `ALL` 是数组字面量,加变体时编译器**不会**点它;而漏一个的后果不显眼:
@@ -286,13 +286,13 @@ mod tests {
             "Work 应是四行,且按 idx 顺序"
         );
         assert_eq!(
-            visible(Mode::Chat),
+            visible(Mode::Code),
             vec![
                 PanelEntry::NewChat,
                 PanelEntry::Archive,
                 PanelEntry::Extensions,
             ],
-            "Chat 显示新建聊天、归档与扩展三行"
+            "Code 显示新建聊天、归档与扩展三行"
         );
     }
 

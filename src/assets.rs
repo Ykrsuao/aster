@@ -203,8 +203,8 @@ mod tests {
         // 早期主页与 Chat 用过的单气泡保留备查。
         "icons/message-square.svg",
         "icons/message-circle.svg",
-        // 模式切换器改用 Chat 气泡后保留旧代码图标备查。
-        "icons/code-xml.svg",
+        // 模式切换器 Chat 项用过的双气泡保留备查。
+        "icons/messages-square.svg",
         "icons/file-diff.svg",
         "icons/folders.svg",
         "icons/square-browser.svg",

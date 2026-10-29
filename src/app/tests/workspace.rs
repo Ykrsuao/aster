@@ -4,7 +4,7 @@ use super::*;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const MODES: [&str; 2] = ["panel-mode-work", "panel-mode-chat"];
+const MODES: [&str; 2] = ["panel-mode-work", "panel-mode-code"];
 
 fn show_actions(cx: &mut VisualTestContext, selector: &'static str) {
     let actions = bounds(cx, selector);
@@ -97,7 +97,7 @@ fn a_folded_folder_stays_folded_across_section_mode_and_panel_changes(cx: &mut T
     assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
     assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
 
-    for mode in ["panel-mode-chat", "panel-mode-work"] {
+    for mode in ["panel-mode-code", "panel-mode-work"] {
         click_control(&mut cx, mode);
         assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
         assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
@@ -538,7 +538,7 @@ fn same_named_folder_folds_survive_mode_section_and_panel_changes(cx: &mut TestA
     click_control(&mut cx, "workspace-folder-1-toggle");
     assert_folders(&mut cx, [true, false]);
 
-    for mode in ["panel-mode-chat", "panel-mode-work"] {
+    for mode in ["panel-mode-code", "panel-mode-work"] {
         click_control(&mut cx, mode);
         assert_folders(&mut cx, [true, false]);
     }

@@ -151,7 +151,7 @@ fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppCont
         None,
     ] {
         app.select(selected);
-        for mode in [Mode::Chat, Mode::Work] {
+        for mode in [Mode::Code, Mode::Work] {
             assert!(app.set_mode(mode));
             assert_eq!(app.view().current, mode);
             assert_eq!(app.view().selected, selected, "共有入口和空选中必须保留");
@@ -159,7 +159,7 @@ fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppCont
     }
 
     assert!(app.select(Some(PanelEntry::Schedule)));
-    assert!(app.set_mode(Mode::Chat));
+    assert!(app.set_mode(Mode::Code));
     assert_eq!(app.view().selected, Some(PanelEntry::NewChat));
     assert!(app.set_mode(Mode::Work));
     assert_eq!(
@@ -172,7 +172,7 @@ fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppCont
 #[gpui::test]
 fn the_slider_uses_200ms_and_stops_at_its_endpoint(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
-    assert!(app.set_mode(Mode::Chat));
+    assert!(app.set_mode(Mode::Code));
     app.assert_position(0.);
     app.advance(50);
     app.assert_position(1. - 0.75_f32.powi(5));
@@ -187,11 +187,11 @@ fn the_slider_uses_200ms_and_stops_at_its_endpoint(cx: &mut TestAppContext) {
 fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
     assert!(!app.set_mode(Mode::Work));
-    app.set_mode(Mode::Chat);
+    app.set_mode(Mode::Code);
     app.advance(50);
     let before = app.view();
     let mut notifications = app.visual.notifications(&app.host);
-    assert!(!app.set_mode(Mode::Chat));
+    assert!(!app.set_mode(Mode::Code));
     assert!(!app.select(Some(PanelEntry::NewChat)));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(app.view(), before);
@@ -206,7 +206,7 @@ fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut Tes
     app.assert_position(1. - 0.5_f32.powi(5));
     app.advance(100);
     let settled = app.view();
-    assert!(!app.set_mode(Mode::Chat));
+    assert!(!app.set_mode(Mode::Code));
     assert_eq!(app.view(), settled);
     app.assert_no_more_frames();
 }
@@ -215,9 +215,9 @@ fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut Tes
 fn successive_switches_start_from_the_previous_mode_endpoint(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
     for (mode, from, halfway) in [
-        (Mode::Chat, 0., 1. - 0.75_f32.powi(5)),
+        (Mode::Code, 0., 1. - 0.75_f32.powi(5)),
         (Mode::Work, 1., 0.75_f32.powi(5)),
-        (Mode::Chat, 0., 1. - 0.75_f32.powi(5)),
+        (Mode::Code, 0., 1. - 0.75_f32.powi(5)),
     ] {
         assert!(app.set_mode(mode));
         app.assert_position(from);
@@ -230,7 +230,7 @@ fn successive_switches_start_from_the_previous_mode_endpoint(cx: &mut TestAppCon
 fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAppContext) {
     for elapsed in [50, 250] {
         let mut app = Mounted::new(cx);
-        app.set_mode(Mode::Chat);
+        app.set_mode(Mode::Code);
         app.select(Some(PanelEntry::Extensions));
         app.advance(elapsed);
         app.show(false);
@@ -238,7 +238,7 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
         app.assert_no_more_frames();
         app.advance(25);
         app.show(true);
-        assert_eq!(app.view().current, Mode::Chat);
+        assert_eq!(app.view().current, Mode::Code);
         assert_eq!(app.view().selected, Some(PanelEntry::Extensions));
         app.assert_position(1.);
         app.assert_no_more_frames();
@@ -255,7 +255,7 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
 #[gpui::test]
 fn reducing_motion_settles_and_never_revives_an_old_slide(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
-    app.set_mode(Mode::Chat);
+    app.set_mode(Mode::Code);
     app.advance(50);
     app.reduce_motion(true);
     app.assert_position(1.);
@@ -270,7 +270,7 @@ fn reducing_motion_settles_and_never_revives_an_old_slide(cx: &mut TestAppContex
     app.assert_position(0.75_f32.powi(5));
     app.reduce_motion(true);
     app.assert_position(0.);
-    app.set_mode(Mode::Chat);
+    app.set_mode(Mode::Code);
     app.assert_position(1.);
     app.assert_no_more_frames();
     app.reduce_motion(false);

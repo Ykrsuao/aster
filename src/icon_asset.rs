@@ -69,7 +69,7 @@ macro_rules! catalog {
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
-            MESSAGES_SQUARE = "messages-square";
+            CODE_XML = "code-xml";
 
             // 17px 盒内的加号墨迹为 11px,与工作区 12px 中文的实际字形高度一致。
             PLUS = "plus" @ 17., 1.2;

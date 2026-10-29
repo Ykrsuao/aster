@@ -69,7 +69,7 @@ fn approach_and_click_header(
 #[gpui::test]
 fn every_part_of_a_section_header_folds_only_its_own_section(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
-    for mode in ["panel-mode-work", "panel-mode-chat"] {
+    for mode in ["panel-mode-work", "panel-mode-code"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         for header in [&WORKSPACE_HEADER, &RECENT_HEADER] {
@@ -108,7 +108,7 @@ fn every_part_of_a_section_header_folds_only_its_own_section(cx: &mut TestAppCon
 #[gpui::test]
 fn a_folded_section_leaves_no_placeholder(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
-    for mode in ["panel-mode-work", "panel-mode-chat"] {
+    for mode in ["panel-mode-work", "panel-mode-code"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         for (header, shift) in [(&WORKSPACE_HEADER, 30.), (&RECENT_HEADER, 0.)] {
@@ -140,7 +140,7 @@ fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_i
     });
     let (_, mut cx) = app_with_project(cx, project);
     click_control(&mut cx, "workspace-section-toggle");
-    click_control(&mut cx, "panel-mode-chat");
+    click_control(&mut cx, "panel-mode-code");
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("workspace-section-empty").is_none());
     assert!(cx.debug_bounds("recent-section-empty").is_some());
@@ -254,7 +254,7 @@ const FIXED: [&str; 9] = [
     "sidepanel",
     "sidepanel-resize-handle",
     "panel-mode-work",
-    "panel-mode-chat",
+    "panel-mode-code",
     "panel-entry-new-chat",
     "panel-entry-archive",
     "panel-entry-extensions",

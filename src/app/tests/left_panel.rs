@@ -166,33 +166,33 @@ fn mode_slider_does_not_replay_after_returning_to_the_agent_page(cx: &mut TestAp
             let (app, mut cx) = open_app(cx);
             cx.update(|_, cx| cx.set_reduce_motion(false));
             let router = cx.read(|cx| app.read(cx).router.clone());
-            click_control(&mut cx, "panel-mode-chat");
+            click_control(&mut cx, "panel-mode-code");
             wait(&mut cx, elapsed);
-            let chat = bounds(&mut cx, "panel-mode-chat");
+            let code = bounds(&mut cx, "panel-mode-code");
             let slider = bounds(&mut cx, "panel-mode-slider");
             if elapsed == 200 {
-                assert_eq!(slider.origin.x, chat.origin.x);
+                assert_eq!(slider.origin.x, code.origin.x);
             } else {
                 let work = bounds(&mut cx, "panel-mode-work");
-                assert!(slider.origin.x > work.origin.x && slider.origin.x < chat.origin.x);
+                assert!(slider.origin.x > work.origin.x && slider.origin.x < code.origin.x);
             }
 
             router.update(&mut cx, |router, cx| router.go_to(page, cx));
             assert!(cx.debug_bounds("panel-mode-slider").is_none());
             wait(&mut cx, 25);
             router.update(&mut cx, |router, cx| router.go_to(Page::Agent, cx));
-            let chat = bounds(&mut cx, "panel-mode-chat");
+            let code = bounds(&mut cx, "panel-mode-code");
             assert_eq!(
                 bounds(&mut cx, "panel-mode-slider").origin.x,
-                chat.origin.x,
+                code.origin.x,
                 "从 {page:?} 返回 Agent 时旧转场不能重新起播，离开前已过 {elapsed}ms",
             );
             assert!(
                 cx.debug_bounds("panel-entry-schedule").is_none(),
-                "模式仍应是 Chat"
+                "模式仍应是 Code"
             );
             wait(&mut cx, 50);
-            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, chat.origin.x);
+            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, code.origin.x);
 
             click_control(&mut cx, "panel-mode-work");
             wait(&mut cx, 200);
@@ -210,7 +210,7 @@ fn mode_slider_is_settled_after_reopening_with_buttons_or_a_held_drag(cx: &mut T
             let (app, mut cx) = open_app(cx);
             cx.update(|_, cx| cx.set_reduce_motion(false));
             let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
-            click_control(&mut cx, "panel-mode-chat");
+            click_control(&mut cx, "panel-mode-code");
             wait(&mut cx, 50);
             let start = if dragging {
                 let width = bounds(&mut cx, "sidepanel").size.width;
@@ -237,15 +237,15 @@ fn mode_slider_is_settled_after_reopening_with_buttons_or_a_held_drag(cx: &mut T
             }
             assert!(panel.read_with(&cx, |panel, _| panel.is_target_open()));
             wait(&mut cx, 16);
-            let chat = bounds(&mut cx, "panel-mode-chat");
+            let code = bounds(&mut cx, "panel-mode-code");
             assert_eq!(
                 bounds(&mut cx, "panel-mode-slider").origin.x,
-                chat.origin.x,
-                "重开后滑块应落在 Chat: dragging={dragging}, hidden_ms={hidden_ms}",
+                code.origin.x,
+                "重开后滑块应落在 Code: dragging={dragging}, hidden_ms={hidden_ms}",
             );
             wait(&mut cx, 200);
-            let chat = bounds(&mut cx, "panel-mode-chat");
-            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, chat.origin.x);
+            let code = bounds(&mut cx, "panel-mode-code");
+            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, code.origin.x);
         }
     }
 }
