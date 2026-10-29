@@ -4,14 +4,12 @@ use gpui_component::{h_flex, v_flex};
 use crate::ai_input::AiInput;
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
 use crate::drag_session;
-use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
+use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
-use crate::pane_header;
 use crate::project::Project;
 // `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
 use crate::reveal::RevealHost as _;
-use crate::right_panel::{self, RightPanel};
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::SidebarPanel;
 use crate::space_budget;
@@ -34,8 +32,6 @@ pub struct RivusApp {
     /// **三页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
     /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
-    /// 主内容区内的右面板,默认收起;与左侧一样跨页保留开合状态。
-    right_panel: Entity<RightPanel>,
     /// 输入卡(Agent 页的纸面内容)。启动时构造一次,换页保留草稿;
     /// 编辑与焦点由它自己管理。
     ai_input: Entity<AiInput>,
@@ -70,7 +66,6 @@ impl RivusApp {
         Self {
             spacers,
             sidebar_panel,
-            right_panel: cx.new(RightPanel::new),
             ai_input,
             router,
             gesture: EdgeGesture::new(),
@@ -95,11 +90,8 @@ impl RivusApp {
         // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
         let now = cx.background_executor().now();
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
-        // 两侧面板提供各自的实际交互范围，根视图只合并接线；手势规则集中在纯决策模块。
-        let region = match self.sidebar_panel.read(cx).pointer_region(ev.position, cx) {
-            PointerRegion::Normal => self.right_panel.read(cx).pointer_region(ev.position),
-            region => region,
-        };
+        // 面板提供实际交互范围，根视图只做接线；手势规则集中在纯决策模块。
+        let region = self.sidebar_panel.read(cx).pointer_region(ev.position, cx);
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,
@@ -119,8 +111,8 @@ impl RivusApp {
         }
     }
 
-    /// 全窗手势的接收层。不依赖根 div 的 hitbox,否则会被右面板等 occlude 浮层挡住;
-    /// 捕获阶段只接收窗口内的移动,不改变面板对下层点击的遮挡。
+    /// 全窗手势的接收层。不依赖根 div 的 hitbox,否则会被 occlude 的元素(调宽柄等)挡住;
+    /// 捕获阶段只接收窗口内的移动,不改变它们对下层点击的遮挡。
     fn edge_mouse_events(&self, cx: &Context<Self>) -> impl IntoElement {
         let on_edge_mouse_move = cx.listener(Self::handle_mouse_move);
         canvas(
@@ -138,7 +130,7 @@ impl RivusApp {
     }
 
     /// 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标钉死在这张底上:
-    /// 左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、左柱导航、底条左右两组。纸(图层2)
+    /// 左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、左柱导航、底条左组。纸(图层2)
     /// 盖在上面,三缘垫片推开纸时,露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
     fn chrome_layer(&self, window: &Window, cx: &App) -> impl IntoElement {
         div()
@@ -178,7 +170,7 @@ impl RivusApp {
                     .w(px(BAR_SIZE))
                     .child(sidebar_rail(&self.router, cx)),
             )
-            // 底条:下缘 31px(左右两组图标)
+            // 底条:下缘 31px(左组图标)
             .child(
                 div()
                     .absolute()
@@ -186,17 +178,13 @@ impl RivusApp {
                     .left_0()
                     .right_0()
                     .h(px(BAR_SIZE))
-                    .child(status_bar(&self.sidebar_panel, &self.right_panel, cx)),
+                    .child(status_bar(&self.sidebar_panel, cx)),
             )
     }
 
-    /// 图层2:三缘垫片围着中间纸;左侧面板与主内容共用这张纸,输入卡和右面板都排在
-    /// 主内容内部。
-    fn paper_layer(&self, page: Page, cx: &App) -> impl IntoElement {
-        let main_content = deferred(right_panel::compose(
-            &self.right_panel,
-            self.main_content(page, cx),
-        ));
+    /// 图层2:三缘垫片围着中间纸;左侧面板与主内容共用这张纸,输入卡排在主内容内部。
+    fn paper_layer(&self, page: Page) -> impl IntoElement {
+        let main_content = deferred(self.main_content(page));
         v_flex()
             .size_full()
             .child(self.spacers[Edge::Top.index()].clone())
@@ -230,13 +218,8 @@ impl RivusApp {
             .child(self.spacers[Edge::Bottom.index()].clone())
     }
 
-    /// 主内容白纸:量宽度的 canvas、按需显示的标题栏背景,以及这一页纸上的内容。
-    fn main_content(&self, page: Page, cx: &App) -> Stateful<Div> {
-        let show_title_bar = self.right_panel.read(cx).is_target_open();
-        let show_chat_title = match page {
-            Page::Agent => true,
-            Page::Workbench | Page::Library => false,
-        };
+    /// 主内容白纸:量宽度的 canvas,以及这一页纸上的内容。
+    fn main_content(&self, page: Page) -> Stateful<Div> {
         // 纸上放什么:Agent 页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
         //
@@ -270,37 +253,20 @@ impl RivusApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // 标题栏属于主区内部，不能另扣一行高度，
-                    // 否则空白输入卡的居中位置会下移半个栏高。
-                    // 背景先画,输入卡沿用自己的居中布局。
-                    .children(show_title_bar.then(|| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(pane_header::title_bar(show_chat_title))
-                    }))
                     .children(paper),
             )
     }
 
-    /// 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
-    /// 本 canvas 只量宽度;怎么分在 `space_budget::allocate`。
+    /// 量主内容宽度,放不下本页内容时让左面板让位;判据在 `space_budget::release_sidebar`。
     fn content_bounds(&self, page: Page) -> impl IntoElement {
-        let right_panel = self.right_panel.clone();
         let sidebar_panel = self.sidebar_panel.clone();
         canvas(
             move |bounds, _, cx| {
-                // 仍以实际布局为准,扣过左面板和边栏,不重复推导窗口几何。
-                let width = f32::from(bounds.size.width);
-                let budget =
-                    space_budget::allocate(width, page, right_panel.read(cx).budget_state());
+                // 以实际布局为准,扣过左面板和边栏,不重复推导窗口几何。
                 // 关掉左面板后不自动重开,否则临界宽度附近会来回开合。
-                if budget.release_sidebar {
+                if space_budget::release_sidebar(f32::from(bounds.size.width), page) {
                     sidebar_panel.update(cx, |panel, cx| panel.close_for_space(cx));
                 }
-                right_panel.update(cx, |panel, cx| {
-                    panel.set_content_width(width, budget.right_normal_max, cx);
-                });
             },
             |_, _, _, _| {},
         )
@@ -318,10 +284,9 @@ impl Render for RivusApp {
             .bg(rgb(theme::APP_BG))
             .child(self.edge_mouse_events(cx))
             .child(self.chrome_layer(window, cx))
-            .child(self.paper_layer(page, cx));
+            .child(self.paper_layer(page));
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
-        // `drag_session`(两侧必须是两个载荷类型,理由见该模块头注释)。
-        let surface = drag_session::track_resize(&self.sidebar_panel, surface);
-        drag_session::track_resize(&self.right_panel, surface)
+        // `drag_session`(见该模块头注释)。
+        drag_session::track_resize(&self.sidebar_panel, surface)
     }
 }

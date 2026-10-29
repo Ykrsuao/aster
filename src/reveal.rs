@@ -7,7 +7,7 @@ use gpui::{
 
 /// 让位块的动画时长:0→31 这种小位移,150ms 足够。
 const ANIMATION_DURATION: Duration = Duration::from_millis(150);
-/// **面板**的动画时长:0→280、360↔1320 这类几百像素的位移。
+/// **面板**的动画时长:0→210 到 0→420 这类几百像素的位移。
 ///
 /// 与让位块共用 150ms 时真机读成「一下就切过去了」(2026-09-18 用户反馈,先在全屏进出上、
 /// 后在左侧面板开合上):按 25fps 只有三四帧,而 `ease_out_quint` 把七成距离压在前两帧。
@@ -18,7 +18,7 @@ const PANEL_DURATION: Duration = Duration::from_millis(400);
 const RELEASE_MARGIN: Duration = Duration::from_millis(10);
 
 /// 一次转场用哪一档时长与缓动。**按位移量级分档,挂在 host 的规格上**(见
-/// [`RevealSpec::timing`]):同一块区域的开合与端点重定走同一档,不再按转场种类各取一套。
+/// [`RevealSpec::timing`]):同一块区域的每次开合都走同一档。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Timing {
     /// 让位块:0→31 这类小位移,150ms ease_out_quint。
@@ -94,9 +94,9 @@ pub(crate) enum RevealDimension {
 pub(crate) struct RevealSpec {
     key: &'static str,
     dimension: RevealDimension,
-    /// 这一块区域用哪一档时长与缓动。**按位移量级挑,不按转场种类挑**:
+    /// 这一块区域用哪一档时长与缓动。**按位移量级挑**:
     /// 让位块是 31px 级(`Timing::Spacer`),面板是几百像素级(`Timing::Panel`)。
-    /// 开合与端点重定都读这一个值,所以同一块区域不会有两种手感。
+    /// 展开与收回都读这一个值,所以同一块区域不会有两种手感。
     timing: Timing,
 }
 
@@ -159,7 +159,7 @@ pub(crate) struct RevealController {
     occupancy: OccupancyState,
     direction: RevealDirection,
     epoch: usize,
-    /// 初始目标态已经落定,没有转场起点;只有显式开合或端点重定才建立动画。
+    /// 初始目标态已经落定,没有转场起点;只有显式开合才建立动画。
     animation_from: Option<f32>,
     animation_started: Instant,
     /// 本轮收回的占用释放时刻。**占用到期即视为已释放,不等票据**——
@@ -310,45 +310,6 @@ impl RevealController {
         true
     }
 
-    /// **端点重定**:宽度目标变了(进出全屏这类),让动画从当前画面重新走到新宽度。
-    ///
-    /// 与 [`Self::set_target_at`] 的区别是**目标态与占用态都不动,只换端点**。少了这一步,
-    /// 原转场早已到达终点,新宽度会在一帧内跳到位——那正是「进出全屏是硬跳」的形状
-    /// (2026-09-18 用户要求两个方向都要动画)。起点取当前采样尺寸,所以与
-    /// [`Self::set_target_at`] 的反向续走同一条规矩:中途改主意也从不跳。
-    ///
-    /// **拖拽调宽不走这里**:跟手的宽度必须逐像素贴着鼠标,不能有缓动。
-    ///
-    /// `from` 是调用点在**改端点之前**采下的「现在画面多宽」。它必须由调用点现采(**实时
-    /// 端点**),不能让本模块回头去猜:本模块唯一能拿到的「动画自己的端点」在拖拽之后是
-    /// **旧的**(拖拽绕过动画直接改 `resize.width()`),拿它采样会让画面从旧宽度重新铺——
-    /// 真机上就是「进全屏时面板先往右走了一下」(2026-09-18 用户报的;回归测试见
-    /// `app/tests/right_panel_layout.rs::entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first`)。
-    ///
-    /// 只在 [`Self::can_retarget`] 放行时生效。
-    fn retarget_at(&mut self, from: f32, now: Instant) -> bool {
-        if !self.can_retarget(now) {
-            return false;
-        }
-
-        self.animation_from = Some(from);
-        self.animation_started = now;
-        self.direction = RevealDirection::Opening;
-        // 重定也是新一轮转场，旧票据不能影响它。
-        self.epoch += 1;
-        true
-    }
-
-    /// 端点重定的准入:画面不在屏上(已释放)或意图已经是收回时不重定——那会把正在收窄
-    /// 的画面重新撑开。
-    ///
-    /// 单独成一个读口是为了让 [`RevealHost::retarget_extent`] 能在**执行 `change` 之前**问
-    /// 一遍:以前 `change` 先翻了全屏标志、重定才被拒,标志与画面就此分家,调用方只能自己
-    /// 先判一次 `is_target_open` 挡在前面——那条「你得先判 open 再调我」的规矩没写在 seam 上。
-    fn can_retarget(&self, now: Instant) -> bool {
-        self.target == TargetState::Open && self.occupancy_at(now) == OccupancyState::Occupied
-    }
-
     fn size_now(&self, extent: f32, now: Instant) -> f32 {
         if self.occupancy_at(now) == OccupancyState::Released {
             return 0.;
@@ -363,13 +324,13 @@ impl RevealController {
     }
 }
 
-/// 显隐区域共用的接口:控制器存放处、本实例的实时尺寸,外加**八项操作**(都有默认实现)。
+/// 显隐区域共用的接口:控制器存放处、本实例的实时尺寸,外加**六项操作**(都有默认实现)。
 ///
 /// 操作收成默认方法,而不是散在模块里的自由函数 + 每个 host 自己抄一遍,是因为「打开这块
 /// 区域」原先在三个 adapter 上各有一个名字:`EdgeSpacer` 有 `expand`/`collapse` 与
 /// `is_occupied`,`SidebarPanel` 有一份私有的 `expand`/`collapse`,`RightPanel` 走
 /// `drag_session` 的 `open`/`close`;而 `is_target_open` 那句 `target() == Open` 在三处
-/// **逐字相同**。现在三个 host 对同一件事用同一个词,只有需要额外记账的 host 才覆盖
+/// **逐字相同**。现在各 host 对同一件事用同一个词,只有需要额外记账的 host 才覆盖
 /// (目前没有:`SidebarPanel` 曾覆盖 `open` 收束模式滑块起点,2026-10-15 起改由
 /// `ModeSwitch::present` 在重新展示时落定)。新加一块显隐区域时,要实现的
 /// 仍然只有「控制器放哪、我现在多宽」——外加可选的覆盖。稳定身份(key / 维度 / 档位)
@@ -444,60 +405,6 @@ pub(crate) trait RevealHost: Sized + 'static {
     fn is_occupied(&self, now: Instant) -> bool {
         self.reveal_controller().occupancy_at(now) == OccupancyState::Occupied
     }
-    /// 按给定时刻采样，供事件中途反向与端点重定使用；已释放时为 0。
-    /// 同一帧里的绘制和让位通过 [`compose`] 共用一次 [`Presentation`]，不各自取时间。
-    fn current_size(&self, now: Instant) -> f32 {
-        self.reveal_controller().size_now(self.reveal_extent(), now)
-    }
-    /// 宽度端点变了(进出全屏这类),让动画从**现在画面**走到新端点。
-    ///
-    /// `change` 就是**改端点的那一步**(右侧面板:翻全屏标志),顺序与「现在多宽」都由本模块管:
-    ///
-    /// ```text
-    /// ① 先问控制器此刻能不能重定——不能就**连 change 都不执行**
-    /// ② 采「现在画面多宽」——必须用**实时端点**,且必须在 change 之前
-    /// ③ 再执行 change(此后 reveal_extent 才是新值)
-    /// ④ 从 ② 采到的宽度走到新端点
-    /// ```
-    ///
-    /// 后三步只要有一件交给调用方就会错,而且**两种错法都是静默的**:
-    /// - **采样放在 change 之后**:端点已是新值,起点等于终点,动画等于没跑;
-    /// - **采样拿「动画自己的端点」当替身**(曾经就是这么写的):拖拽调宽是**绕过动画**直接改
-    ///   `resize.width()` 的,那时动画端点还停在旧值——重定就从旧宽度起跳,**先缩回去再铺开**。
-    ///   真机上就是「进全屏时面板先往右走了一下」(2026-09-18 用户报的),而它只在**拖过之后**
-    ///   才出现,只看结束态的测试抓不住。
-    ///
-    /// 第 ① 步是 2026-09-19 加的:以前拒绝重定发生在 `change` **之后**,标志翻了、画面没动,
-    /// 调用方只能自己先判一次 `is_target_open`。现在不必。
-    ///
-    /// 只在**仍占着布局**、目标态仍是展开、且 `change` 真的改了端点时生效；返回是否接受了
-    /// 变化，减少动态效果时也为 true。调用方是全屏切换；拖拽仍直接跟随鼠标，不进入缓动。
-    fn retarget_extent(
-        &mut self,
-        change: impl FnOnce(&mut Self) -> bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let now = cx.background_executor().now();
-        if !self.reveal_controller().can_retarget(now) {
-            return false;
-        }
-        let from = self.current_size(now);
-        if !change(self) {
-            return false;
-        }
-        if cx.reduce_motion() {
-            self.reveal_controller_mut()
-                .settle_at(TargetState::Open, now);
-            // 即使原先已经静止，端点变化也要重绘，并向焦点接线报告操作已接受。
-            cx.notify();
-            return true;
-        }
-        let changed = self.reveal_controller_mut().retarget_at(from, now);
-        if changed {
-            cx.notify();
-        }
-        changed
-    }
     /// 展开。需要顺带做别的事的 host 覆盖它。
     fn open(&mut self, cx: &mut Context<Self>) {
         self.set_target(TargetState::Open, cx);
@@ -537,7 +444,7 @@ impl Presentation {
     }
 }
 
-/// 一次采样可生成多个布局投影。主要内容即使面板关闭也要显示，所以 build 总会执行。
+/// 一次采样交给 build:同一帧里的表面尺寸与其它取舍(如调宽柄放不放得下)读同一个样本。
 /// 状态、时钟、减少动态效果与下一帧请求都在这里；adapter 只负责怎样使用样本。
 pub(crate) fn compose<T: RevealHost, R>(
     host: &mut T,
@@ -586,7 +493,7 @@ mod tests {
 
     struct TestHost {
         reveal: RevealController,
-        /// 端点可变:端点重定(全屏进出)测的就是「宽度换了」这件事。
+        /// 端点可变:拖拽改宽不经过动画,测的就是「宽度换了」这件事。
         extent: f32,
     }
 
@@ -603,6 +510,11 @@ mod tests {
                 reveal: RevealController::new_at(spec, target, now),
                 extent: TEST_EXTENT,
             }
+        }
+
+        /// 按给定时刻采样;已释放时为 0。
+        fn current_size(&self, now: Instant) -> f32 {
+            self.reveal.size_now(self.extent, now)
         }
     }
 
@@ -626,10 +538,6 @@ mod tests {
     fn transition_at(host: &mut TestHost, target: TargetState, now: Instant) -> TargetChange {
         let extent = host.extent;
         host.reveal.set_target_at(target, extent, now)
-    }
-
-    fn retarget_at(host: &mut TestHost, from: f32, now: Instant) -> bool {
-        host.reveal.retarget_at(from, now)
     }
 
     fn release_at(host: &mut TestHost, ticket: ReleaseTicket, now: Instant) -> bool {
@@ -676,24 +584,6 @@ mod tests {
         assert!(halfway > 0. && halfway < 280.);
         assert!((halfway - 140.).abs() < 1e-6, "面板档的半程应在一半宽度");
         assert_eq!(host.current_size(now + PANEL_DURATION), 0.);
-    }
-
-    /// 重定的准入在**本模块**:已释放与收起途中都拒。`retarget_extent` 拿它在执行
-    /// `change` 之前把关(那一半要 `Context`,由 `lifecycle_tests` 里
-    /// `a_refused_retarget_never_runs_the_change` 守)。
-    #[test]
-    fn retarget_admission_refuses_released_and_closing_hosts() {
-        let now = Instant::now();
-        let released = TestHost::new(TargetState::Closed, now);
-        assert!(!released.reveal_controller().can_retarget(now));
-
-        let mut closing = TestHost::new(TargetState::Closed, now);
-        transition_at(&mut closing, TargetState::Open, now);
-        assert!(closing.reveal_controller().can_retarget(now));
-        transition_at(&mut closing, TargetState::Closed, now);
-        assert!(!closing
-            .reveal_controller()
-            .can_retarget(now + Duration::from_millis(10)));
     }
 
     // 内部冗余护栏:真实定时器路径不会主动提交早到或重复票据。
@@ -763,135 +653,6 @@ mod tests {
         assert!((current - 0.96875).abs() < 1e-6);
         transition_at(&mut host, TargetState::Open, reopen_at);
         assert_eq!(host.current_size(reopen_at), current);
-    }
-
-    /// **端点重定**(进出全屏)必须从**当前画面**接着走,而不是从旧端点或从 0 重来。
-    ///
-    /// 少了这条,动画的 delta 早已是 1,新宽度一帧到位——真机上就是「全屏是硬跳」。
-    #[test]
-    fn retargeting_the_extent_continues_from_the_current_size() {
-        let now = Instant::now();
-        // 与生产同路:收起态构造,再走一次真实的展开转移。
-        let mut host = TestHost::new(TargetState::Closed, now);
-        transition_at(&mut host, TargetState::Open, now);
-
-        // 展开动画已走完,画面停在 TEST_EXTENT。
-        let settled = now + ANIMATION_DURATION;
-        assert_eq!(host.reveal_controller().size_now(host.extent, settled), 31.);
-
-        // 换端点(生产里是全屏标志翻转),再重定。**起点由调用点现采**——这里是翻转之前的
-        // 实时宽度 31;`host.extent` 是渲染那一侧读的 spec,翻完才变成 200。
-        host.extent = 200.;
-        assert!(
-            retarget_at(&mut host, 31., settled),
-            "展开态下端点重定应当生效"
-        );
-
-        assert!(
-            (host.current_size(settled) - 31.).abs() < 1e-6,
-            "重定后的第一帧必须停在原宽度,否则画面会跳"
-        );
-        assert_eq!(host.current_size(settled + ANIMATION_DURATION), 200.);
-        assert!(
-            (host.current_size(settled + ANIMATION_DURATION / 2) - 31.).abs() > 1.,
-            "中途必须真的在动,否则等于硬跳"
-        );
-
-        // **退出全屏那一半**:新端点更小,同一套式子必须是从大往小扫,而不是反向跳。
-        host.extent = 31.;
-        let shrinking_at = settled + ANIMATION_DURATION;
-        assert!(retarget_at(&mut host, 200., shrinking_at));
-        assert!(
-            (host.current_size(shrinking_at) - 200.).abs() < 1e-6,
-            "退出方向的第一帧必须停在 200(全屏宽度),否则会先跳回小宽度"
-        );
-        assert_eq!(host.current_size(shrinking_at + ANIMATION_DURATION), 31.);
-        assert!((host.current_size(shrinking_at + ANIMATION_DURATION / 2) - 200.).abs() > 1.);
-    }
-
-    /// **重定的起点就是传进来的那个值**,不由本模块回读/回推。
-    ///
-    /// 这条钉的是那个真机 bug 的修法:曾经本模块拿「动画自己的端点」采样,而拖拽绕过动画改了
-    /// 宽度,于是起点是旧值 → 面板先缩回去再铺开。现在起点是调用点在翻转之前现采的实时宽度,
-    /// 本模块照用不误。
-    #[test]
-    fn retargeting_starts_from_the_size_it_was_given() {
-        let now = Instant::now();
-        let mut host = TestHost::new(TargetState::Closed, now);
-        transition_at(&mut host, TargetState::Open, now);
-        let settled = now + ANIMATION_DURATION;
-
-        assert!(retarget_at(&mut host, 137., settled));
-        assert_eq!(
-            host.current_size(settled),
-            137.,
-            "起点必须原样采用传进来的宽度(那正是「现在画面多宽」)"
-        );
-    }
-
-    /// 端点重定**不动目标态、不动占用态**,只换动画端点。
-    #[test]
-    fn retargeting_leaves_the_target_and_occupancy_alone() {
-        let now = Instant::now();
-        let mut host = TestHost::new(TargetState::Closed, now);
-        transition_at(&mut host, TargetState::Open, now);
-        host.extent = 500.;
-        assert!(retarget_at(
-            &mut host,
-            TEST_EXTENT,
-            now + ANIMATION_DURATION
-        ));
-
-        assert_eq!(host.target(), TargetState::Open, "重定不该改目标态");
-        assert!(
-            host.is_occupied(now + ANIMATION_DURATION),
-            "重定不该释放占用:面板还在屏上"
-        );
-        assert_eq!(host.current_size(now + ANIMATION_DURATION), TEST_EXTENT);
-        assert_eq!(host.current_size(now + ANIMATION_DURATION * 2), 500.);
-    }
-
-    /// 收起中(或已释放)不许重定——那会把正在收窄的画面重新撑开。
-    #[test]
-    fn retargeting_is_refused_unless_the_panel_is_still_open_and_on_screen() {
-        let now = Instant::now();
-
-        // 已释放(初始就是收起态):没有画面可动。
-        let mut released = TestHost::new(TargetState::Closed, now);
-        assert!(!retarget_at(&mut released, TEST_EXTENT, now));
-
-        // 收起途中:目标态已是 Closed,占用还剩 160ms。
-        let mut closing = TestHost::new(TargetState::Closed, now);
-        transition_at(&mut closing, TargetState::Open, now);
-        transition_at(&mut closing, TargetState::Closed, now);
-        let at10 = now + Duration::from_millis(10);
-        let closing_size = closing.current_size(at10);
-        assert!(
-            !retarget_at(&mut closing, TEST_EXTENT, at10),
-            "收起途中不许重定"
-        );
-        assert_eq!(
-            closing.current_size(at10),
-            closing_size,
-            "被拒绝的重定不该留下任何痕迹"
-        );
-        assert_eq!(closing.target(), TargetState::Closed);
-    }
-
-    /// **构造时就是展开态、从没跑过动画的 host 也能重定。**
-    ///
-    /// 这条原先反向断言「必须被拒」,理由是「原宽度不可知」——那是本模块自己回推起点时的
-    /// 限制。现在起点由调用点现采(实时端点**始终可知**),所以这个拒绝条件连同它依赖的
-    /// 「动画端点」字段一起没有了:面板开机就是展开态时,进出全屏照样有动画。
-    #[test]
-    fn retargeting_works_even_when_no_animation_has_ever_run() {
-        let now = Instant::now();
-        let mut host = TestHost::new(TargetState::Open, now);
-        host.extent = 400.;
-        assert!(
-            retarget_at(&mut host, TEST_EXTENT, now + ANIMATION_DURATION),
-            "开机就展开的 host 也该能重定"
-        );
     }
 
     #[test]

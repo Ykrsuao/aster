@@ -15,7 +15,7 @@ use crate::page::{Page, Router};
 /// 补一行、且漏改不会被编译器点出来(同 `sidebar_panel::entry::entry_rows` 收口前的形状)。
 ///
 /// **当前页自己 read,不由根视图下传**:那是 `Router` 的唯一事实,下传一份就是第二份
-/// 路由状态的形状(同 `status_bar` 自己读两个开关的目标态)。以前的 `current` 参数只有
+/// 路由状态的形状(同 `status_bar` 自己读面板开关的目标态)。以前的 `current` 参数只有
 /// 一个来源——同一行的 `router`——纯转发。
 pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
     let current = router.read(cx).current();

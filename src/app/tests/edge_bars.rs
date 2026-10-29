@@ -1,11 +1,11 @@
-//! 边栏的自动展开:真实指针事件经根视图送进 `EdgeGesture`,两侧面板报告的交互范围
+//! 边栏的自动展开:真实指针事件经根视图送进 `EdgeGesture`,左面板报告的交互范围
 //! 参与判定。判定规则本身在 `edge_gesture.rs` 测。
 
 use super::*;
 
 #[gpui::test]
 fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
+    let (app, mut cx) = open_app(cx);
     push_bottom(&mut cx, 800.);
     cx.read(|cx| {
         assert!(app.read(cx).spacers[Edge::Bottom.index()]
@@ -15,25 +15,10 @@ fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn bottom_bar_expands_below_right_panel(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
-    push_bottom(&mut cx, 1500.);
-    cx.read(|cx| {
-        assert!(app.read(cx).right_panel.read(cx).is_target_open());
-        assert!(
-            app.read(cx).spacers[Edge::Bottom.index()]
-                .read(cx)
-                .is_target_open(),
-            "pushing toward the bottom edge inside the right panel must reveal the bottom bar"
-        );
-    });
-}
-
-#[gpui::test]
-fn bottom_bar_collapses_when_pointer_enters_right_panel(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
+fn bottom_bar_collapses_past_the_release_line(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
     push_bottom(&mut cx, 800.);
-    cx.simulate_mouse_move(point(px(1500.), px(820.)), None, Modifiers::none());
+    cx.simulate_mouse_move(point(px(800.), px(820.)), None, Modifiers::none());
     cx.read(|cx| {
         assert!(!app.read(cx).spacers[Edge::Bottom.index()]
             .read(cx)
@@ -42,22 +27,10 @@ fn bottom_bar_collapses_when_pointer_enters_right_panel(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn top_bar_expands_above_right_panel(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
-    // 就在按钮列 4px 容差之外，仍应采用普通的 31px 入口与累计推动。
-    let x = bounds(&mut cx, "right-panel-fullscreen").left() - px(5.);
-    assert!(x > bounds(&mut cx, "right-panel").left());
-    cx.read(|cx| {
-        assert_eq!(
-            app.read(cx)
-                .right_panel
-                .read(cx)
-                .pointer_region(point(x, px(20.))),
-            PointerRegion::Normal
-        );
-    });
+fn top_bar_expands_above_main_content(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
     for y in [30., 20.] {
-        cx.simulate_mouse_move(point(x, px(y)), None, Modifiers::none());
+        cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
     }
     cx.read(|cx| {
         assert!(app.read(cx).spacers[Edge::Top.index()]
@@ -68,7 +41,7 @@ fn top_bar_expands_above_right_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn mouse_moves_outside_window_do_not_expand_bars(cx: &mut TestAppContext) {
-    let (app, mut cx) = app_with_right_panel(cx);
+    let (app, mut cx) = open_app(cx);
     for y in [870., 920.] {
         cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
     }

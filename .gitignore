@@ -6,8 +6,6 @@ Cargo.lock.bak
 .shot*.png
 _shot*.png
 .crop*.png
-# 真机 QA 驱动脚本(SendInput 自动化),一次性验收工具,不入库
-scripts/right-panel-qa.ps1
 # 本地 AI 辅助工具的配置与缓存,与项目无关
 .serena/
 .spec-workflow/

@@ -45,7 +45,7 @@
 //!
 //! 合并时逐条删过一次(每次只删一条、其余不动,跑全量用例),数据:
 //!
-//! - 删第三格(`pressed_button` 守卫)→ **红**:`releasing_either_collapsed_panel_commits_the_close`
+//! - 删第三格(`pressed_button` 守卫)→ **红**:`releasing_the_collapsed_panel_commits_the_close`
 //!   的 `sends_mouse_up: false` 档抓住它。**它是唯一被测试网看见的一条。**
 //! - 删 `capture_any_mouse_up` → 全绿。
 //! - 删 `on_mouse_up_out` → 全绿。
@@ -66,18 +66,17 @@
 //!
 //! **所以:别因为测试不红就顺手删掉这两条。**
 //!
-//! ## 载荷类型为什么要两个
+//! ## 每个宿主一个载荷类型
 //!
 //! `on_drag_move::<T>` 的关卡是 `cx.active_drag` 里那个值的 `TypeId` 比对
-//! (div.rs:360-370)——**载荷的类型身份是 gpui 唯一的判别依据**。而两侧面板的监听
-//! 挂在**同一个**根 surface 上(`app.rs` 把两条 `track_resize` 串在同一个 `Div` 上),
-//! 所以合成一个类型会让一次拖拽同时驱动两侧面板。[`ResizeHost::Drag`] 是关联类型、
-//! 不是调用方传的参数:配错只可能「不响」,不可能响到对面去,而且这个配对由
-//! `the_two_hosts_use_distinct_drag_payloads` 守着。
+//! (div.rs:360-370)——**载荷的类型身份是 gpui 唯一的判别依据**。监听挂在窗口根
+//! surface 上(`app.rs`),再有可拖的宿主时它的监听也串在同一个 `Div` 上,合用一个类型
+//! 就会让一次拖拽同时驱动两个宿主。[`ResizeHost::Drag`] 是关联类型、不是调用方传的参数:
+//! 配错只可能「不响」,不可能响到别的宿主去。
 
 use gpui::*;
 
-use crate::resize_drag::{ResizeAction, ResizeEdge};
+use crate::resize_drag::ResizeAction;
 use crate::reveal::RevealHost;
 use crate::theme;
 
@@ -93,16 +92,16 @@ const GRIP_W: f32 = 3.;
 const GRIP_H: f32 = 48.;
 /// 把手条距柄左缘的整像素内缩:`(柄宽 - 条宽) / 2` 向下取整。
 const GRIP_INSET: f32 = ((HANDLE_W - GRIP_W) / 2.) as i32 as f32;
-/// 骑线柄的 deferred 优先级:比右面板高一档。右面板全屏时左缘正好压在分界线上,
-/// 柄得同时**画在**它上面、**命中**也在它上面;gpui-component 的弹层(100)与
-/// 提示(200)仍画在柄之上(命中顺序另说,见 [`Grip`] 的代价一条)。
+/// 骑线柄的 deferred 优先级:比主内容浮层([`crate::chrome::CONTENT_FLOAT_PRIORITY`])
+/// 高一档。柄的右半落在主内容上,得**画在**主内容一侧的东西上面、**命中**也在它们上面;
+/// gpui-component 的弹层(100)与提示(200)仍画在柄之上(命中顺序另说,见 [`Grip`] 的
+/// 代价一条)。
 ///
 /// 光提高优先级只管得住绘制。gpui 的命中按 prepaint 顺序叠放,而 deferred 是逐轮
-/// prepaint 的:嵌套在别的 deferred 里的要等下一轮,同一轮之内才按优先级排。右面板
-/// 嵌在主内容的 deferred 里,在第二轮;柄若只包一层就在第一轮,画在右面板之上,
-/// 命中却仍在它之下——全屏时悬停柄伸进主内容的那半边,条不出现、光标不变
-/// (2026-10-28 审查时实测)。所以柄外面再包一层默认优先级的 deferred,推到第二轮,
-/// 再靠这档优先级排在右面板之后。
+/// prepaint 的:嵌套在别的 deferred 里的要等下一轮,同一轮之内才按优先级排。主内容的
+/// 浮层(输入卡)嵌在主内容的 deferred 里,在第二轮;柄若只包一层就在第一轮,画在它们
+/// 之上,命中却仍在它们之下。所以柄外面再包一层默认优先级的 deferred,推到第二轮,
+/// 再靠这档优先级排在主内容浮层之后。
 const STRADDLE_PRIORITY: usize = crate::chrome::CONTENT_FLOAT_PRIORITY + 1;
 
 /// 柄中段的把手条:悬停时浅色出现,按住时加深(2026-10-28 用户要求,只给左面板)。
@@ -123,38 +122,24 @@ const STRADDLE_PRIORITY: usize = crate::chrome::CONTENT_FLOAT_PRIORITY + 1;
 /// - 它的命中排在所有非 deferred 元素与第一轮 deferred 之上。将来启用 gpui-component
 ///   的弹窗/抽屉时,遮罩画得比柄高、命中却在柄之下,柄会隔着遮罩被按到,届时要在
 ///   遮罩期间不渲染柄。
-///
-/// 只支持右缘:左缘柄(右面板)没有骑线方案,传 `Grip::None` 以外的值会 panic。
-/// 真要给右面板加把手条,左缘柄要补回 [`PANEL_DIVIDER_W`] 描边、并补上骑线测试。
 #[derive(Clone, Copy)]
 pub(crate) enum Grip {
-    /// 不画把手条,柄贴边留在面板内(右面板)。
-    None,
     Idle,
     Dragging,
 }
 
-/// 面板内侧那条 1px 分隔线的宽度。**拖拽柄向左补回同一个量**,盖住那条线本身,
-/// 让细线也可拖;右侧面板的 `border_l` 也引这里——两个值必须相等才盖得住。
-///
-/// 名字带 `PANEL_` 是为了与 `chrome::DIVIDER_W`(底栏图标间那条线槽)分开:两者都是 1,
-/// 但是两个决定——底栏那条参与 17px 图标节奏的派生,这条只管柄与描边对齐。曾经同名同值
-/// 各住一处,`right_panel.rs` 引这份、`status_bar.rs` 引那份,读者得自己确认它们是不是一回事。
-pub(crate) const PANEL_DIVIDER_W: f32 = 1.;
-
 /// 一次拖拽会话的宿主:规则给出动作,会话把它落到显隐生命周期上。
 ///
 /// 只有两件事与拖拽有关——**开合的动词 (`open` / `close`) 不在这里**:它们是
-/// [`RevealHost`] 那五个操作的一部分,两侧面板共用同一套默认实现,所以本 trait
-/// 不再各写一份。
+/// [`RevealHost`] 的默认方法,各宿主共用同一套实现,所以本 trait 不再各写一份。
 ///
 /// `Sized` 从 [`RevealHost`] 继承而来。
 pub(crate) trait ResizeHost: RevealHost {
-    /// 本宿主的拖拽载荷类型,见模块头注释「载荷类型为什么要两个」。
+    /// 本宿主的拖拽载荷类型,见模块头注释「每个宿主一个载荷类型」。
     type Drag: Render + Default + 'static;
 
     /// 鼠标移到窗口绝对 x 处,返回该做什么。规则在 [`crate::resize_drag`];实现方可以
-    /// 在此之前记自己的账(右侧面板就借此登记「拖拽收起后按钮重开为最小宽度」)。
+    /// 在此之前记自己的账。
     fn drag_to(&mut self, x: f32) -> ResizeAction;
 
     /// 结束本轮拖拽:保留最后宽度,余下的移动一概忽略(下一轮开始才重新记锚)。
@@ -172,24 +157,13 @@ pub(crate) trait ResizeHost: RevealHost {
 /// gpui 一个可比的 `TypeId`。刻意不带字段:行上没有任何要传的数据,带上字段只会
 /// 让人以为它有。
 ///
-/// `pub(crate)` 只为让两个宿主能在 [`ResizeHost::Drag`] 里点它的名。
+/// `pub(crate)` 只为让宿主能在 [`ResizeHost::Drag`] 里点它的名。
 #[derive(Default)]
 pub(crate) struct PanelResizeDrag;
 
 impl Render for PanelResizeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         // 拖拽值标记渲染为 Empty(无拖影),只在 drag session 里做类型匹配。
-        Empty
-    }
-}
-
-/// 右侧面板(拖左缘)的拖拽载荷。与 [`PanelResizeDrag`] 必须是**两个类型**,理由见
-/// 模块头注释。
-#[derive(Default)]
-pub(crate) struct RightPanelResizeDrag;
-
-impl Render for RightPanelResizeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         Empty
     }
 }
@@ -250,7 +224,7 @@ fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
     }
 }
 
-/// 拖拽柄:贴在面板被拖那条边上的透明热区;左面板的柄骑线并带把手条(见 [`Grip`])。
+/// 拖拽柄:骑在面板右缘上的透明热区,中段带把手条(见 [`Grip`])。
 ///
 /// 它的形状是接口的一部分,不是各面板的样式选择,所以整条收在这里:必须 `absolute`
 /// 贴边(CLAUDE.md「布局一律 flex」那条登记的例外)、必须 `occlude`(否则下层的手势
@@ -267,7 +241,6 @@ fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
 /// (同 `chrome::chrome_icon` 那条)。
 pub(crate) fn resize_handle<H>(
     id: &'static str,
-    edge: ResizeEdge,
     grip: Grip,
     entity: &Entity<H>,
     begin: impl Fn(&mut H, &mut Context<H>) + 'static,
@@ -276,12 +249,22 @@ where
     H: ResizeHost,
 {
     let host = entity.clone();
+    let bar = div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
+    let bar = match grip {
+        Grip::Idle => bar
+            .bg(rgb(theme::RESIZE_GRIP))
+            .invisible()
+            .group_hover(id, |s| s.visible()),
+        Grip::Dragging => bar.bg(rgb(theme::RESIZE_GRIP_ACTIVE)),
+    };
     let handle = div()
         .id(id)
         .debug_selector(move || id.into())
         .group(id)
         .absolute()
         .top_0()
+        // 柄中线落在面板右缘上(见 [`Grip`])。
+        .right(px(-HANDLE_W / 2.))
         .h_full()
         .w(px(HANDLE_W))
         .flex()
@@ -289,32 +272,8 @@ where
         // 横向用整像素内缩而不是 justify_center,理由见 `GRIP_W`。
         .pl(px(GRIP_INSET))
         .cursor_col_resize()
-        .occlude();
-    let straddle = !matches!(grip, Grip::None);
-    let bar = || div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
-    let handle = match grip {
-        Grip::None => handle,
-        Grip::Idle => handle.child(
-            bar()
-                .bg(rgb(theme::RESIZE_GRIP))
-                .invisible()
-                .group_hover(id, |s| s.visible()),
-        ),
-        Grip::Dragging => handle.child(bar().bg(rgb(theme::RESIZE_GRIP_ACTIVE))),
-    };
-    // 穷尽 match 而不是 `when`:加第三条可拖的边时编译器会点这里。
-    let handle = match (edge, straddle) {
-        // 带把手条:柄中线落在面板右缘上(见 [`Grip`])。
-        (ResizeEdge::Right, true) => handle.right(px(-HANDLE_W / 2.)),
-        // 拖右缘:贴面板右缘。
-        (ResizeEdge::Right, false) => handle.right_0(),
-        // 拖左缘:贴左缘并向左补回描边宽度,让 1px 细线本身也在热区里。
-        (ResizeEdge::Left, false) => handle.left(px(-PANEL_DIVIDER_W)),
-        (ResizeEdge::Left, true) => {
-            unreachable!("左缘柄没有骑线方案,见 Grip 的文档注释")
-        }
-    };
-    let handle = handle
+        .occlude()
+        .child(bar)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             host.update(cx, |host, cx| {
                 let was_dragging = host.is_dragging();
@@ -327,34 +286,6 @@ where
         .on_drag(<H::Drag as Default>::default(), |_, _, _, cx| {
             cx.new(|_| <H::Drag as Default>::default())
         });
-    if straddle {
-        // 外层 deferred 只负责把柄推到第二轮,理由见 `STRADDLE_PRIORITY`。
-        deferred(deferred(handle).with_priority(STRADDLE_PRIORITY)).into_any_element()
-    } else {
-        handle.into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ResizeHost;
-    use crate::right_panel::RightPanel;
-    use crate::sidebar_panel::SidebarPanel;
-    use std::any::TypeId;
-
-    /// **两侧面板必须挂两个不同的拖拽载荷类型。**
-    ///
-    /// gpui 的 `on_drag_move::<T>` 只比对 `cx.active_drag` 里那个值的 `TypeId`
-    /// (div.rs:342-345),而两条监听挂在同一个根 surface 上——合成一个类型,一次拖拽
-    /// 就会同时驱动两侧面板(而且不会编译失败,只是面板莫名跟着动)。
-    ///
-    /// 钉的是「两个宿主实际用的类型」,不是「两个类型存在」:后者在前者坏掉时仍是绿的。
-    #[test]
-    fn the_two_hosts_use_distinct_drag_payloads() {
-        assert_ne!(
-            TypeId::of::<<SidebarPanel as ResizeHost>::Drag>(),
-            TypeId::of::<<RightPanel as ResizeHost>::Drag>(),
-            "两侧面板共用同一个拖拽载荷类型:一次拖拽会同时驱动两侧"
-        );
-    }
+    // 外层 deferred 只负责把柄推到第二轮,理由见 `STRADDLE_PRIORITY`。
+    deferred(deferred(handle).with_priority(STRADDLE_PRIORITY))
 }

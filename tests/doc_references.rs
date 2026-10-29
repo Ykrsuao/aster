@@ -159,7 +159,7 @@ fn is_ident(word: &str) -> bool {
 }
 
 fn classify(span: &str) -> Option<Reference<'_>> {
-    // 调用写法只看名字:`allocate(宽度, …)` 里的参数不是引用的一部分。
+    // 调用写法只看名字:`release_sidebar(宽度, 页)` 里的参数不是引用的一部分。
     let span = span.split('(').next().unwrap_or(span).trim();
     let span = span.strip_prefix("crate::").unwrap_or(span);
     if let Some((stem, names)) = span.split_once(".rs::") {
@@ -372,12 +372,14 @@ fn each_reference_shape_is_recognised() {
         Some(Reference::Module(vec!["theme", "ICON"]))
     );
     assert_eq!(
-        classify("drag_session::resize_handle(id, edge)"),
+        classify("drag_session::resize_handle(id, grip)"),
         Some(Reference::Module(vec!["drag_session", "resize_handle"]))
     );
     assert_eq!(
-        classify("fullscreen_never_moves_the_input_card"),
-        Some(Reference::TestName("fullscreen_never_moves_the_input_card"))
+        classify("the_input_card_stays_the_height_the_user_asked_for"),
+        Some(Reference::TestName(
+            "the_input_card_stays_the_height_the_user_asked_for"
+        ))
     );
     for plain in [
         "cargo test --lib",

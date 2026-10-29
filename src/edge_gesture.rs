@@ -11,8 +11,8 @@ use crate::chrome::BAR_SIZE;
 
 /// 边缘触发区宽度,与栏体同宽——触发区正好盖住展开后栏体占的那一条。
 const TRIGGER: f32 = BAR_SIZE;
-/// 靠近边缘的列表和按钮只在窄区内唤出栏，保留正常点击范围。
-pub const NARROW_TRIGGER: f32 = 6.;
+/// 靠近边缘的列表只在窄区内唤出栏，保留正常点击范围。
+const NARROW_TRIGGER: f32 = 6.;
 /// 收回线:鼠标距对应边缘超过该距离才收回;触发区与收回线之间是保持带,
 /// 轻微移出栏体不抖。
 const RELEASE: f32 = 40.;
@@ -122,8 +122,6 @@ pub enum PointerRegion {
     Normal,
     /// 整个会话滚动视口，包括留白与滚动条；只收窄底栏的展开入口。
     SessionList,
-    /// 完整视图按钮的可见列，向上延伸到窗口顶缘；只收窄顶栏的展开入口。
-    FullscreenButton,
 }
 
 /// 一条边在本次移动之后该做什么。三态穷尽,**互斥由类型保证**。
@@ -182,8 +180,8 @@ impl EdgeGesture {
     ///   纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
     /// - **收回**:越过距边 [`RELEASE`] 的收回线才收,轻微移出不抖。
     /// - **同屏最多一条栏**:其它边尚占用时不累计；本事件最多展开累计净位移最大的一边,相同则左边优先。
-    /// - **控件附近的窄入口**:会话列表只收窄底缘，完整视图按钮所在列只收窄顶缘；
-    ///   未开时在窄区内朝对应边移动就可唤出，已开时仍按正常收回线关闭。
+    /// - **列表附近的窄入口**:会话列表只收窄底缘；
+    ///   未开时在窄区内朝底边移动就可唤出，已开时仍按正常收回线关闭。
     ///   窄区比普通累计阈值还小，不能再要求用户在里面攒满 8px。
     pub fn on_move(
         &mut self,
@@ -205,11 +203,7 @@ impl EdgeGesture {
         let mut expansion: Option<Edge> = None;
 
         for edge in Edge::ALL {
-            let narrow_entry = matches!(
-                (edge, region),
-                (Edge::Bottom, PointerRegion::SessionList)
-                    | (Edge::Top, PointerRegion::FullscreenButton)
-            );
+            let narrow_entry = matches!((edge, region), (Edge::Bottom, PointerRegion::SessionList));
             let distance = edge.distance(pos, viewport_h);
 
             // 目标仍展开的边只判收回；目标已关闭但尚占用的同一条边可重新攒动量反向。
@@ -221,10 +215,9 @@ impl EdgeGesture {
                 continue;
             }
 
-            // 窄入口仍经过统一排他与瞬移过滤。顶缘 y=0 在窗口内，底缘 y=视口高已在窗外。
+            // 窄入口仍经过统一排他与瞬移过滤。底缘 y=视口高已在窗外，不算进窄区。
             let in_trigger = if narrow_entry {
-                (0. ..=NARROW_TRIGGER).contains(&distance)
-                    && (edge != Edge::Bottom || distance > 0.)
+                distance > 0. && distance <= NARROW_TRIGGER
             } else {
                 distance < TRIGGER
             };
@@ -645,44 +638,31 @@ mod tests {
     #[test]
     fn narrow_entry_respects_occupancy_and_can_reverse_its_own_closing_edge() {
         let free = EdgeSet::default();
-        for (region, narrow_edge, path) in [
-            (
-                PointerRegion::SessionList,
-                Edge::Bottom,
-                [(400., VH - 7.), (400., VH - 6.)],
-            ),
-            (
-                PointerRegion::FullscreenButton,
-                Edge::Top,
-                [(400., 7.), (400., 6.)],
-            ),
-        ] {
-            let decision = walk_in_region(
-                &mut EdgeGesture::new(),
-                EdgeLifecycle::default(),
-                region,
-                &path,
-            );
-            assert_only_expands(decision, narrow_edge);
+        let region = PointerRegion::SessionList;
+        let path = [(400., VH - 7.), (400., VH - 6.)];
+        let decision = walk_in_region(
+            &mut EdgeGesture::new(),
+            EdgeLifecycle::default(),
+            region,
+            &path,
+        );
+        assert_only_expands(decision, Edge::Bottom);
 
-            for occupied_edge in Edge::ALL {
-                let occupied = edges(&[occupied_edge]);
-                for target_open in [free, occupied] {
-                    let lifecycle = EdgeLifecycle::new(target_open, occupied);
-                    let decision =
-                        walk_in_region(&mut EdgeGesture::new(), lifecycle, region, &path);
-                    let expected = if occupied_edge == narrow_edge && !target_open.get(narrow_edge)
-                    {
-                        EdgeAction::Expand
-                    } else {
-                        EdgeAction::Leave
-                    };
-                    assert_eq!(
-                        decision.get(narrow_edge),
-                        expected,
-                        "{region:?}：其它边占用时不能展开，同边收回时允许反向：{lifecycle:?}"
-                    );
-                }
+        for occupied_edge in Edge::ALL {
+            let occupied = edges(&[occupied_edge]);
+            for target_open in [free, occupied] {
+                let lifecycle = EdgeLifecycle::new(target_open, occupied);
+                let decision = walk_in_region(&mut EdgeGesture::new(), lifecycle, region, &path);
+                let expected = if occupied_edge == Edge::Bottom && !target_open.get(Edge::Bottom) {
+                    EdgeAction::Expand
+                } else {
+                    EdgeAction::Leave
+                };
+                assert_eq!(
+                    decision.get(Edge::Bottom),
+                    expected,
+                    "其它边占用时不能展开，同边收回时允许反向：{lifecycle:?}"
+                );
             }
         }
     }
@@ -698,33 +678,14 @@ mod tests {
                 Edge::Left,
             ),
         ];
-        for region in [PointerRegion::SessionList, PointerRegion::FullscreenButton] {
-            for &(path, expected) in cases {
-                // 顶缘沿用镜像路径，仍由普通左边的累计与窄区本次的位移仲裁。
-                let path: Vec<_> = path
-                    .iter()
-                    .map(|&(x, y)| {
-                        if region == PointerRegion::FullscreenButton {
-                            (x, VH - y)
-                        } else {
-                            (x, y)
-                        }
-                    })
-                    .collect();
-                let expected =
-                    if region == PointerRegion::FullscreenButton && expected == Edge::Bottom {
-                        Edge::Top
-                    } else {
-                        expected
-                    };
-                let decision = walk_in_region(
-                    &mut EdgeGesture::new(),
-                    EdgeLifecycle::default(),
-                    region,
-                    &path,
-                );
-                assert_only_expands(decision, expected);
-            }
+        for &(path, expected) in cases {
+            let decision = walk_in_region(
+                &mut EdgeGesture::new(),
+                EdgeLifecycle::default(),
+                PointerRegion::SessionList,
+                path,
+            );
+            assert_only_expands(decision, expected);
         }
     }
 
@@ -851,100 +812,17 @@ mod tests {
         assert_only_expands(pushed_again, Edge::Left);
     }
 
+    /// 窄入口只收窄自己那条边:同一区域里,其它边照常按普通触发区展开、按收回线关闭。
     #[test]
-    fn fullscreen_button_top_requires_upward_motion_inside_six_pixels() {
-        for (case, start, end, expected) in [
-            (
-                "outside the narrow band",
-                (400., 30.),
-                (400., 7.),
-                EdgeAction::Leave,
-            ),
-            (
-                "one pixel across the boundary",
-                (400., 7.),
-                (400., 6.),
-                EdgeAction::Expand,
-            ),
-            (
-                "one pixel inside the band",
-                (400., 6.),
-                (400., 5.),
-                EdgeAction::Expand,
-            ),
-            (
-                "inclusive top of the window",
-                (400., 1.),
-                (400., 0.),
-                EdgeAction::Expand,
-            ),
-            ("stationary", (400., 6.), (400., 6.), EdgeAction::Leave),
-            ("sideways", (400., 6.), (420., 6.), EdgeAction::Leave),
-            ("downward", (400., 5.), (400., 6.), EdgeAction::Leave),
-            (
-                "vertical teleport",
-                (400., 6. + TELEPORT + 1.),
-                (400., 6.),
-                EdgeAction::Leave,
-            ),
-            (
-                "horizontal teleport",
-                (400., 7.),
-                (400. + TELEPORT + 1., 6.),
-                EdgeAction::Leave,
-            ),
-            (
-                "outside the window",
-                (400., 0.),
-                (400., -1.),
-                EdgeAction::Leave,
-            ),
-        ] {
-            let decision = walk_in_region(
-                &mut EdgeGesture::new(),
-                EdgeLifecycle::default(),
-                PointerRegion::FullscreenButton,
-                &[start, end],
-            );
-            let mut expected_decision = EdgeDecision::default();
-            expected_decision.set(Edge::Top, expected);
-            assert_eq!(decision, expected_decision, "{case}");
-        }
-    }
-
-    #[test]
-    fn fullscreen_button_uses_the_normal_release_line_inside_its_column() {
-        let top = edges(&[Edge::Top]);
-        for (distance, expected) in [
-            (RELEASE, EdgeAction::Leave),
-            (RELEASE + 1., EdgeAction::Collapse),
-            (TELEPORT + 10., EdgeAction::Collapse),
-        ] {
-            let decision = walk_in_region(
-                &mut EdgeGesture::new(),
-                EdgeLifecycle::new(top, top),
-                PointerRegion::FullscreenButton,
-                &[(400., 6.), (400., distance)],
-            );
-            let mut expected_decision = EdgeDecision::default();
-            expected_decision.set(Edge::Top, expected);
-            assert_eq!(
-                decision, expected_decision,
-                "鼠标仍在按钮列中，超过正常收回线就关闭；瞬移也照常收回"
-            );
-        }
-    }
-
-    #[test]
-    fn fullscreen_button_region_does_not_change_other_edges() {
+    fn the_session_list_region_does_not_change_other_edges() {
         for (edge, path) in [
             (Edge::Left, [(20., 400.), (10., 400.)]),
-            (Edge::Bottom, [(400., VH - 20.), (400., VH - 10.)]),
+            (Edge::Top, [(400., 20.), (400., 10.)]),
         ] {
             let decision = walk_in_region(
                 &mut EdgeGesture::new(),
                 EdgeLifecycle::default(),
-                PointerRegion::FullscreenButton,
+                PointerRegion::SessionList,
                 &path,
             );
             assert_only_expands(decision, edge);
@@ -953,8 +831,8 @@ mod tests {
             let decision = walk_in_region(
                 &mut EdgeGesture::new(),
                 EdgeLifecycle::new(open, open),
-                PointerRegion::FullscreenButton,
-                &[path[1], (400., 20.)],
+                PointerRegion::SessionList,
+                &[path[1], (400., VH - 20.)],
             );
             let mut expected = EdgeDecision::default();
             expected.set(edge, EdgeAction::Collapse);
@@ -962,43 +840,25 @@ mod tests {
         }
     }
 
-    /// 仅切换所属区域不代表向上推动，普通区域的旧累计不能在窄区兑现。
+    /// 窄区之外的那段移动也会清掉普通区域攒下的累计:回到普通区域后要重新攒满阈值。
     #[test]
-    fn entering_the_fullscreen_button_region_does_not_spend_an_old_normal_push() {
-        let mut gesture = EdgeGesture::new();
-        assert_eq!(
-            walk(&mut gesture, EdgeSet::default(), &[(400., 12.), (400., 6.)]),
-            EdgeDecision::default()
-        );
-        for position in [(400., 6.), (420., 6.)] {
-            let decision = walk_in_region(
-                &mut gesture,
-                EdgeLifecycle::default(),
-                PointerRegion::FullscreenButton,
-                &[position],
-            );
-            assert_eq!(decision, EdgeDecision::default());
-        }
-    }
-
-    #[test]
-    fn fullscreen_button_region_clears_old_travel_before_returning_to_normal() {
+    fn the_session_list_region_clears_old_travel_before_returning_to_normal() {
         let mut gesture = EdgeGesture::new();
         let closed = EdgeLifecycle::default();
         assert_eq!(
-            walk_lifecycle(&mut gesture, closed, &[(400., 30.), (400., 24.)]),
+            walk_lifecycle(&mut gesture, closed, &[(400., VH - 30.), (400., VH - 24.)]),
             EdgeDecision::default()
         );
         assert_eq!(
             gesture.on_move(
-                point(px(400.), px(20.)),
+                point(px(400.), px(VH - 20.)),
                 px(VH),
                 closed,
-                PointerRegion::FullscreenButton
+                PointerRegion::SessionList
             ),
             EdgeDecision::default()
         );
-        for position in [(380., 20.), (380., 16.)] {
+        for position in [(380., VH - 20.), (380., VH - 16.)] {
             assert_eq!(
                 gesture.on_move(
                     point(px(position.0), px(position.1)),
@@ -1011,40 +871,40 @@ mod tests {
         }
         assert_only_expands(
             gesture.on_move(
-                point(px(380.), px(10.)),
+                point(px(380.), px(VH - 10.)),
                 px(VH),
                 closed,
                 PointerRegion::Normal,
             ),
-            Edge::Top,
+            Edge::Bottom,
         );
     }
 
     #[test]
-    fn fullscreen_button_moves_still_update_the_mouse_position() {
+    fn session_list_moves_still_update_the_mouse_position() {
         let mut gesture = EdgeGesture::new();
         let closed = EdgeLifecycle::default();
         gesture.on_move(
-            point(px(400.), px(200.)),
+            point(px(400.), px(VH - 200.)),
             px(VH),
             closed,
             PointerRegion::Normal,
         );
         gesture.on_move(
-            point(px(400.), px(20.)),
+            point(px(400.), px(VH - 20.)),
             px(VH),
             closed,
-            PointerRegion::FullscreenButton,
+            PointerRegion::SessionList,
         );
         assert_eq!(
             gesture.on_move(
-                point(px(380.), px(20.)),
+                point(px(380.), px(VH - 20.)),
                 px(VH),
                 closed,
                 PointerRegion::Normal
             ),
             EdgeDecision::default(),
-            "横移离开按钮区域不能再计入区域内已经处理过的向上位移"
+            "横移离开列表区域不能再计入区域内已经处理过的向下位移"
         );
     }
 
@@ -1065,11 +925,7 @@ mod tests {
                     .map(|vertical| (horizontal, vertical))
             })
             .collect();
-        for region in [
-            PointerRegion::Normal,
-            PointerRegion::SessionList,
-            PointerRegion::FullscreenButton,
-        ] {
+        for region in [PointerRegion::Normal, PointerRegion::SessionList] {
             for &lifecycle in &lifecycles {
                 for &start in &positions {
                     for &end in &positions {

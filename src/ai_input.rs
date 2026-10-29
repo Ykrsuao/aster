@@ -52,7 +52,7 @@ const WORDMARK_RAISE: f32 = 16.;
 const CARD_LOWER: f32 = 16.;
 /// 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
 pub(crate) const CARD_MIN_W: f32 = 240.;
-/// 主内容分栏时给输入区留下的最小占位,含卡片两侧边距。
+/// 主内容至少要给输入区留下的宽度,含卡片两侧边距;放不下时左面板让位(`space_budget.rs`)。
 pub(crate) const INPUT_MIN_WIDTH: f32 = CARD_MIN_W + CARD_MARGIN * 2.;
 /// 面板默认开着时卡至少还该有多宽——窗口宽度下限的**依据**。
 /// 面板拖宽后若连最小输入区也放不下,由根布局自动收起左面板,不抬高窗口下限。
@@ -212,8 +212,7 @@ impl Render for AiInput {
         let project_label = self.project.read(cx).label();
         let card = v_flex()
             .id("input-card")
-            // 与 `id` 同值:测试要量「卡片有没有被挤出主内容区」(见
-            // `app/tests/right_panel_layout.rs::fullscreen_never_moves_the_input_card`),
+            // 与 `id` 同值:测试要量卡片的位置与尺寸(见 `app/tests/input_card.rs`),
             // 而 `debug_bounds` 只认 `debug_selector`。
             .debug_selector(|| "input-card".into())
             // 宽度由外层共享给字标与卡片;卡高与输入行为仍在独立盒子内。

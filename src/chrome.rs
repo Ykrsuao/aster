@@ -23,10 +23,10 @@ use crate::theme;
 /// 不是「某几处高度恰好都是 31」。
 pub const BAR_SIZE: f32 = 31.;
 
-/// 窗控钮与面板全屏钮共用列宽,让上下两枚图标的中心落在同一条竖线上。
+/// 顶栏窗控钮的列宽。
 pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
 
-/// 左侧会话面板启动即按最小宽度展开,与拖拽下限同源;右侧尺寸策略独立。
+/// 左侧会话面板启动即按最小宽度展开,与拖拽下限同源。
 pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
 
 #[derive(Clone, Copy)]
@@ -64,9 +64,9 @@ pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel) -> E {
     element.shadow(level.shadows())
 }
 
-/// 主内容里 deferred 浮层的绘制档。输入卡与右面板同档,同档按注册顺序画,右面板因此
-/// 盖在输入卡上;左面板骑线的调宽柄再高一档(见 `drag_session::STRADDLE_PRIORITY`)。
-/// gpui-component 的弹层(100)与提示(200)远在其上。
+/// 主内容里 deferred 浮层(输入卡的卡面与托盘)的绘制档;左面板骑线的调宽柄再高一档
+/// (见 `drag_session::STRADDLE_PRIORITY`)。gpui-component 的弹层(100)与提示(200)
+/// 远在其上。
 pub const CONTENT_FLOAT_PRIORITY: usize = 1;
 
 /// 图标的源规格与资源准备同处,这里保留布局侧的公共名字。
@@ -94,13 +94,13 @@ pub const DIVIDER_W: f32 = 1.;
 /// 只靠一句注释相连。现在左柱用这个派生值,改衬距时两边一起动。
 pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
 
-/// 与 13px 图标并排的界面文字字号(入口行、分组、托盘、快捷入口、标签栏标题),悬停提示
+/// 与 13px 图标并排的界面文字字号(入口行、分组、托盘),悬停提示
 /// 也跟这一档。取 12 而不是 13:13px 盒里 Lucide 的图形只有约 11–12px,13px 中文撑满整格,
-/// 并排时文字压过图标;也不把图标放大到 15 去配 13px 字。输入卡正文(14)、模式切换器(13)
-/// 与快捷键胶囊(10)各是自己的一档,不跟这里。
+/// 并排时文字压过图标;也不把图标放大到 15 去配 13px 字。输入卡正文(14)与模式切换器(13)
+/// 各是自己的一档,不跟这里。
 pub const TEXT_SIZE: f32 = 12.;
-/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘 31、快捷入口
-/// 与标签栏 39),行盒居中才落整像素;偶数行盒坐在半像素上,文字发虚、与图标错半格。
+/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘 31),
+/// 行盒居中才落整像素;偶数行盒坐在半像素上,文字发虚、与图标错半格。
 pub const TEXT_LINE_H: f32 = 17.;
 
 /// 悬停提示保留宽幅软阴影;输入卡改用 [`SurfaceLevel::InputCard`] 的贴边纸面阴影。
@@ -390,36 +390,6 @@ pub fn chrome_toggle(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// 面板工具按钮:图标仍为 13px,透明点击范围与顶栏窗控钮共用 34px 列宽。
-pub fn panel_toggle(
-    id: &'static str,
-    path: &'static str,
-    tooltip: &'static str,
-    active: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let emphasis = if active {
-        IconEmphasis::Active
-    } else {
-        IconEmphasis::Idle
-    };
-    icon_shell(
-        id,
-        path,
-        tooltip,
-        Placement::Bottom,
-        IconSurface::Bar,
-        emphasis,
-    )
-    .w(px(WINDOW_CONTROL_WIDTH))
-    .h(px(BAR_SIZE))
-    .flex_none()
-    .flex()
-    .items_center()
-    .justify_center()
-    .on_click(move |_, window, cx| on_click(window, cx))
-}
-
 /// 图标悬停的**加深终点**,给**不走 [`icon_shell`] 的着色点**用。
 ///
 /// 与 [`icon_shell`] 里 Idle 档的 hovered 是同一个值。骨架外自己设悬停色的着色点有两组:
@@ -614,7 +584,7 @@ mod tests {
         const { assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去") };
     }
 
-    /// 与图标同行的文字行高必须是奇数:装它的行(入口行 27、托盘 31、快捷入口与标签栏 39)
+    /// 与图标同行的文字行高必须是奇数:装它的行(入口行 27、托盘 31)
     /// 全是奇数高,偶数行盒居中会落在半像素上。托盘直接是栏高,所以第二条用 `BAR_SIZE`
     /// 把这层关系写实。改行高时这条会先红。
     #[test]

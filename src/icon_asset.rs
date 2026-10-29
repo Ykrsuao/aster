@@ -49,34 +49,18 @@ macro_rules! catalog {
             LIBRARY = "library";
             BOLT = "bolt";
 
-            // ── 底栏(status_bar.rs);左右面板图标随各自开合翻转 ──
+            // ── 底栏(status_bar.rs);面板开关图标随开合翻转 ──
             PANEL_LEFT = "panel-left";
             PANEL_LEFT_FILLED = "panel-left-filled";
             SEARCH = "search";
             SEARCH_HANDLE = "search-handle" => SearchHandle;
             SEARCH_LENS = "search-lens" => SearchLens;
-            PANEL_RIGHT = "panel-right";
-            PANEL_RIGHT_FILLED = "panel-right-filled";
 
             // ── 顶栏窗控钮(title_bar.rs;自绘,24 网格、描边 2 与 Lucide 同规格,画 11px) ──
             WINDOW_MINIMIZE = "window-minimize" @ 11.;
             WINDOW_MAXIMIZE = "window-maximize" @ 11.;
             WINDOW_RESTORE = "window-restore" @ 11.;
             WINDOW_CLOSE = "window-close" @ 11. => CloseCross;
-
-            // ── 右面板:完整视图恢复原来的四角展开/收回图标 ──
-            MAXIMIZE = "maximize";
-            MINIMIZE = "minimize";
-
-            // ── 右面板快捷入口(right_panel.rs) ──
-            // 2026-10-06 用户要求照截图自绘:双闭合文件夹与加减方框。
-            // 文件夹按参考图取扁宽轮廓,前后错位 3px,整体外框 13×12px;其余两枚仍为 11px。
-            // 自绘几何与圆角端点按像素中心对齐。
-            // 装载仍走普通吸附并统一 1px 描边;加减号与方框共中轴。
-            REFERENCE_FILES = "reference-files" @ 15.;
-            REFERENCE_CHANGES = "reference-changes";
-            // 2026-09-23 前底栏右组也画它;那组删掉后只剩这一处。
-            SQUARE_TERMINAL = "square-terminal";
 
             // ── 输入卡(ai_input.rs) ──
             // 发送圆钮里的箭头比 chrome 图标大一号

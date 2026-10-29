@@ -2,27 +2,24 @@
 
 use super::{Edge, RivusApp};
 use crate::ai_input::CARD_MIN_W;
-use crate::chrome::{BAR_SIZE, WINDOW_CONTROL_WIDTH};
-use crate::edge_gesture::{PointerRegion, NARROW_TRIGGER};
+use crate::chrome::BAR_SIZE;
+use crate::edge_gesture::PointerRegion;
 use crate::folder_picker::PickOutcome;
 use crate::page::Page;
 use crate::project::Project;
 use crate::reveal::{RevealHost as _, Timing};
-use crate::space_budget::{allocate, RightPanelState};
 use futures::channel::oneshot;
 use gpui::{
-    point, px, size, AppContext, Bounds, Entity, InteractiveElement as _, IntoElement as _,
-    Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
 
 mod edge_bars;
-mod fullscreen_button;
 mod input_card;
 mod left_panel;
 mod panel_drag;
-mod right_panel_layout;
 mod session_lists;
 mod workspace;
 
@@ -35,7 +32,8 @@ fn panel_close_ms() -> u64 {
     Timing::Panel.hide_delay().as_millis() as u64 + 10
 }
 
-fn app_with_right_panel(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
+/// 1600×900 的默认窗口,减少动效,画好第一帧。
+fn open_app(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -46,10 +44,10 @@ fn app_with_right_panel(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTes
         app = Some(view.clone());
         Root::new(view, window, cx)
     });
-    let app = app.unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
-    toggle_right_panel(&app, &mut cx);
-    (app, cx)
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    (app.unwrap(), cx)
 }
 
 fn app_with_project(
@@ -71,17 +69,6 @@ fn app_with_project(
     (app.unwrap(), cx)
 }
 
-fn toggle_right_panel(app: &Entity<RivusApp>, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        app.update(cx, |app, cx| {
-            app.right_panel
-                .update(cx, |panel, cx| panel.toggle(window, cx));
-        });
-        window.draw(cx).clear(cx);
-    });
-    cx.run_until_parked();
-}
-
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing layout bounds for {selector}"))
@@ -98,47 +85,19 @@ fn click_control(cx: &mut VisualTestContext, selector: &'static str) {
     cx.simulate_click(center, Modifiers::none());
 }
 
-fn begin_right_panel_drag(cx: &mut VisualTestContext) -> Point<Pixels> {
-    begin_panel_drag(cx, "right-panel-resize-handle", -1.)
-}
-
-fn begin_panel_drag(
-    cx: &mut VisualTestContext,
-    selector: &'static str,
-    growth_direction: f32,
-) -> Point<Pixels> {
-    let handle = bounds(cx, selector);
-    let start = point(
-        handle.origin.x + handle.size.width / 2.,
-        handle.origin.y + handle.size.height / 2.,
-    );
+/// 按住左面板的调宽柄往外拖 12、24px,返回按下点;之后的移动接着这一轮拖拽。
+fn begin_sidebar_drag(cx: &mut VisualTestContext) -> Point<Pixels> {
+    let start = bounds(cx, "sidepanel-resize-handle").center();
     cx.simulate_mouse_move(start, None, Modifiers::none());
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     for offset in [12., 24.] {
         cx.simulate_mouse_move(
-            point(start.x + px(growth_direction * offset), start.y),
+            point(start.x + px(offset), start.y),
             MouseButton::Left,
             Modifiers::none(),
         );
     }
     start
-}
-
-/// Agent 页、右面板普通展开时的右面板上限。规则在 `space_budget.rs` 测,这里只取结论,
-/// 量「拖到多宽就钉死」——测试与生产穿过同一个 module,不在这里再抄一遍算式。
-fn agent_right_limit(content_width: f32) -> f32 {
-    let open = RightPanelState {
-        open: true,
-        fullscreen: false,
-    };
-    allocate(content_width, Page::Agent, open).right_normal_max
-}
-
-fn drag_right_panel(cx: &mut VisualTestContext, distance: f32) {
-    let start = begin_right_panel_drag(cx);
-    let end = point(start.x - px(distance), start.y);
-    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
 }
 
 fn push_bottom(cx: &mut VisualTestContext, x: f32) {

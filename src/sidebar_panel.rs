@@ -21,7 +21,7 @@ use crate::drag_session::{self, ResizeHost};
 use crate::edge_gesture::PointerRegion;
 use crate::page::{Page, Router};
 use crate::project::Project;
-use crate::resize_drag::{ResizeAction, ResizeDrag, ResizeEdge};
+use crate::resize_drag::{ResizeAction, ResizeDrag};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
@@ -109,7 +109,7 @@ impl ResizeHost for SidebarPanel {
 impl SidebarPanel {
     pub fn new(router: Entity<Router>, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
         // 本面板初始即展开,首帧直接使用完整宽度,不播放启动展开动画。
-        // 手动开合仍走 400ms 缓入缓出(与右侧面板同一档),档位在构造时就定下。
+        // 手动开合仍走 400ms 缓入缓出(面板那一档),档位在构造时就定下。
         let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
         cx.observe(&project, |panel, project, cx| {
             panel
@@ -120,7 +120,7 @@ impl SidebarPanel {
         .detach();
         Self {
             reveal: RevealController::new(spec, TargetState::Open, cx),
-            resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH, ResizeEdge::Right),
+            resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH),
             router,
             project,
             mode_switch: ModeSwitch::new(),
@@ -310,7 +310,6 @@ impl Render for SidebarPanel {
                     .when(handle_fits, |panel_el| {
                         panel_el.child(drag_session::resize_handle(
                             "sidepanel-resize-handle",
-                            ResizeEdge::Right,
                             if panel.resize.is_dragging() {
                                 drag_session::Grip::Dragging
                             } else {

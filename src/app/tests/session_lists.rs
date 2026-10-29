@@ -68,7 +68,7 @@ fn approach_and_click_header(
 /// 标题的文字、箭头及右侧空白都能折叠,每次只折叠本组;再点一次恢复原样。
 #[gpui::test]
 fn every_part_of_a_section_header_folds_only_its_own_section(cx: &mut TestAppContext) {
-    let (_, mut cx) = app_with_right_panel(cx);
+    let (_, mut cx) = open_app(cx);
     for mode in ["panel-mode-work", "panel-mode-chat"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -107,7 +107,7 @@ fn every_part_of_a_section_header_folds_only_its_own_section(cx: &mut TestAppCon
 /// 18px 空态加 12px 间距,收起最近不动自己的标题。
 #[gpui::test]
 fn a_folded_section_leaves_no_placeholder(cx: &mut TestAppContext) {
-    let (_, mut cx) = app_with_right_panel(cx);
+    let (_, mut cx) = open_app(cx);
     for mode in ["panel-mode-work", "panel-mode-chat"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));

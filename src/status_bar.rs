@@ -5,7 +5,6 @@ use crate::assets::icons;
 use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
 // `as _`:只为把 `RevealHost` 的默认方法(目标态那几个读口)带进作用域。
 use crate::reveal::RevealHost as _;
-use crate::right_panel::RightPanel;
 use crate::row_icon::RowIcon;
 use crate::sidebar_panel::SidebarPanel;
 
@@ -44,24 +43,17 @@ fn panel_switch(
 }
 
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
-/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左组两枚 + 右端一枚开关。
+/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左组两枚,右端留空。
 /// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8)。
-pub fn status_bar(
-    panel: &Entity<SidebarPanel>,
-    right_panel: &Entity<RightPanel>,
-    cx: &App,
-) -> impl IntoElement {
+pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
     // 开关反映目标态:点击后立即更新,不等待收回动画释放占用。
     let panel_open = panel.read(cx).is_target_open();
-    let right_panel_open = right_panel.read(cx).is_target_open();
     let panel_toggle = panel.clone();
-    let right_panel_toggle = right_panel.clone();
     h_flex()
         .w_full()
         .h(px(BAR_SIZE))
         .flex_none()
         .items_center()
-        .justify_between()
         .px(px(ICON_INSET))
         // 左组:侧栏开关 (空槽) 搜索。
         .child(
@@ -85,15 +77,4 @@ pub fn status_bar(
                     ),
                 ),
         )
-        // 右端只剩右侧面板开关。原先是「终端 调试 | Git 会话树 | 文件树 开关」一组六枚,
-        // 2026-09-23 用户要求删除——它们都是没接动作的占位,右面板的快捷入口已覆盖终端;
-        // 要恢复的话四枚图标(bug / git-branch / list-tree / folder-tree)还在 assets 的
-        // RESERVED 清单里,按左组的写法用 chrome_icon + slot 排回来即可。
-        .child(panel_switch(
-            "status-right-panel-toggle",
-            right_panel_open,
-            icons::PANEL_RIGHT_FILLED,
-            icons::PANEL_RIGHT,
-            move |window, cx| right_panel_toggle.update(cx, |p, cx| p.toggle(window, cx)),
-        ))
 }

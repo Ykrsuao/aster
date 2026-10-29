@@ -192,10 +192,10 @@ mod tests {
     /// globe 是右面板「浏览器」行 2026-09-23 前用的那枚,13px 下太密被自绘的
     /// square-browser 换下(理由记在那个 svg 的头注释里),留着备查。
     /// bug / git-branch / list-tree / folder-tree 是同日删掉的底栏右组(调试 / Git /
-    /// 会话树 / 文件树,都是没接动作的占位),见 `status_bar.rs` 右端那条注释。
+    /// 会话树 / 文件树,都是没接动作的占位);要恢复就按底栏左组的写法排回去。
     /// origami 是 2026-10-06 按用户要求移除的底栏 Agent 图标。
     /// folders、square-browser 与 file-diff 是同日右面板改为截图自绘图标后停用的资源。
-    /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查,当前恢复 maximize / minimize。
+    /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查。
     const RESERVED: &[&str] = &[
         // 主页改名为 Agent 并改用 sparkle,旧房屋图标保留备查。
         "icons/house.svg",
@@ -224,6 +224,16 @@ mod tests {
         "icons/picture-in-picture-2.svg",
         "icons/corners-expand.svg",
         "icons/corners-collapse.svg",
+        // 留给右面板重新设计:底栏开关、完整视图按钮、文件 / 变更 / 终端快捷入口。
+        // 文件与变更两枚照用户截图自绘;文件按 15px 绘制盒登记(`@ 15.`),其余用默认
+        // 尺寸,重新登记时为这两枚补回直边截面测试(1px 线须落在一列实像素上)。
+        "icons/panel-right.svg",
+        "icons/panel-right-filled.svg",
+        "icons/maximize.svg",
+        "icons/minimize.svg",
+        "icons/reference-files.svg",
+        "icons/reference-changes.svg",
+        "icons/square-terminal.svg",
     ];
 
     /// `assets/` 里应当有的全部文件 = 代码引用的 + 备而未渲的。
@@ -649,59 +659,6 @@ mod tests {
                     );
                 }
             }
-        }
-    }
-
-    /// 检查截图图标的直边截面:1px 描边应落在一列实像素,不能分摊到相邻两列。
-    /// 通过真实资源入口复现 GPUI 的 2 倍栅格和降采样,能抓住误用保形加载的回归。
-    #[test]
-    fn the_reference_icons_have_crisp_straight_strokes() {
-        use gpui::AssetSource as _;
-        use resvg::{tiny_skia, usvg};
-
-        // 截面只穿过直边,避开圆角和文件夹页签斜线的正常抗锯齿。
-        // 扁宽文件夹的横截面取前层中段,纵截面取后层外露的上下边。
-        for (path, horizontal, fixed, expected) in [
-            (icons::REFERENCE_FILES, true, 11, 2),
-            (icons::REFERENCE_FILES, false, 11, 2),
-            (icons::REFERENCE_CHANGES, true, 8, 2),
-            (icons::REFERENCE_CHANGES, false, 3, 2),
-        ] {
-            let data = super::Assets.load(path).unwrap().unwrap();
-            let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
-            let size = icons::box_px(path) as u32;
-            let hi = size * 2;
-            let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
-            resvg::render(
-                &tree,
-                tiny_skia::Transform::from_scale(
-                    hi as f32 / tree.size().width(),
-                    hi as f32 / tree.size().height(),
-                ),
-                &mut raster.as_mut(),
-            );
-            let mut ink = Vec::new();
-            for varying in 0..size {
-                let (x, y) = if horizontal {
-                    (varying, fixed)
-                } else {
-                    (fixed, varying)
-                };
-                let mut alpha = 0.;
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        alpha += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
-                    }
-                }
-                let coverage = alpha / (4. * 255.);
-                if coverage > 0.02 {
-                    ink.push(coverage);
-                }
-            }
-            assert!(
-                ink.len() == expected && ink.iter().all(|&alpha| alpha >= 0.95),
-                "{path}:截面(horizontal={horizontal},fixed={fixed})应有 {expected} 根单像素实线,实际覆盖率 {ink:?}"
-            );
         }
     }
 

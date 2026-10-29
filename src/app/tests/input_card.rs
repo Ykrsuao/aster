@@ -7,8 +7,7 @@ use super::*;
 /// 上限是输入卡宽度的唯一来源(`flex_1` + `max_w`,纸更窄才收窄),所以「卡看起来多宽」
 /// 这件事只能在这里量。2026-09-19 用户四次要求调整时改的都是这个常量
 /// (760 → 700 → 600 → 650 → 680,最后一步是用户直接报的数),之前它没有测试守着——
-/// `fullscreen_never_moves_the_input_card` 一类只断言卡片**位置**不越界,把上限调到 1000
-/// 它们照样全绿。
+/// 只断言卡片**位置**不越界的那类测试,把上限调到 1000 照样全绿。
 ///
 /// 断言写成「等于常量」而不是「等于 680」:测试不该复述字面量,常量再动一次时
 /// 这条测试要继续有意义。
@@ -19,7 +18,7 @@ use super::*;
 /// 看到 `left: 864px / right: 900px` 就往那个方向读,别去改夹具。
 #[gpui::test]
 fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
-    let (_app, mut cx) = app_with_right_panel(cx);
+    let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let card = bounds(&mut cx, "input-card");
     assert_eq!(
@@ -56,7 +55,7 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
         CARD_BOTTOM_PAD, CARD_ICON_ROW_H, CARD_LINE_H, CARD_TEXT_SLACK, CARD_TOP_PAD,
     };
     use crate::chrome::BAR_SIZE;
-    let (_app, mut cx) = app_with_right_panel(cx);
+    let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let card = bounds(&mut cx, "input-card");
     let expected = CARD_TOP_PAD
@@ -89,7 +88,7 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
 /// 升到 143、「再高一些」升到 151,所以这里断言的是需求,不是巧合。要改它,先有用户的新要求。
 #[gpui::test]
 fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
-    let (_app, mut cx) = app_with_right_panel(cx);
+    let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let card = bounds(&mut cx, "input-card");
     assert_eq!(
@@ -105,7 +104,7 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
 /// OD 的外扩画布只服务于归位路径，不能挤占字标与输入卡之间的净距。
 #[gpui::test]
 fn pixel_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
-    let (_app, mut cx) = app_with_right_panel(cx);
+    let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let wordmark = bounds(&mut cx, "rivus-wordmark");
     let card = bounds(&mut cx, "input-card");

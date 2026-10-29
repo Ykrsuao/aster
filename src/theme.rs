@@ -9,14 +9,10 @@ pub const APP_BG: u32 = 0xECECEC;
 pub const CHROME_BG: u32 = APP_BG;
 /// 最上层主内容白纸必须为纯白,不再使用偏暖的近白色。
 pub const CONTENT_BG: u32 = 0xFFFFFF;
-/// 右面板比主区深一小档,用中性浅灰区分内部区域,不增加纸面层级。
-pub const RIGHT_PANEL_BG: u32 = 0xFAFAFA;
 /// 连续中间纸的浅灰底色;左侧展开区域露出这张纸。
 pub const PANEL_SIDE_BG: u32 = 0xF6F6F6;
 /// 控件描边使用冷灰族 gray-300。
 pub const BORDER_STRONG: u32 = 0xD0D5DD;
-/// 主内容内部的 1px 分隔线用浅中性灰,减轻视觉粗重感,不使用浮层阴影。
-pub const PANEL_DIVIDER: u32 = 0xEEEEEE;
 /// 左面板滚动分界在浅灰纸上加深一档，保持 1px 细线。
 pub const SIDEBAR_SCROLL_DIVIDER: u32 = 0xE2E2E2;
 /// 左面板与消息区共用浅色滚动条，悬停与拖动时加深。
@@ -102,21 +98,6 @@ pub const PANEL_LABEL: u32 = 0x535862;
 /// 安静,因为占位符在纯白卡上、空态在灰纸上)。要再浅就得先决定那条序怎么改。
 pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
 
-// ── 右面板快捷入口 ─────────────────────────────────────────────────────
-/// 每条快捷入口常驻白底,由右面板的浅灰底和行间留白分隔。
-pub const ACTION_ROW_BG: u32 = CONTENT_BG;
-/// 入口行的主文字(gray-900)。与 ICON_CURRENT 同值不同角色:那边是左柱
-/// 「当前所在页」的图标档,这边是右面板上的行主文字,允许日后分开调
-/// 图标与快捷键胶囊取次级的 TEXT_MUTED,
-/// 「主文字必须比次级灰深」由本文件末尾的测试守。
-pub const PANEL_ACTION_TEXT: u32 = 0x101828;
-/// 入口行的悬停底(2026-09-23 用户要求「给图标文字快捷键做一个悬停效果」)。
-/// 起初在纯白底上减 6,用户两次嫌不够明显后加深到 Δ10。
-/// 2026-10-05 右面板底改为 FAFAFA,悬停底同步加深到 F0F0F0,保留 Δ10 的辨识度。
-/// 与左侧悬停色现为同值不同角色,右侧仍按 RIGHT_PANEL_BG 独立校验亮度差。
-/// 悬停时图标与胶囊的灰从 TEXT_MUTED 加深到 ICON_STRONG,主文字已是最深档、不再动。
-pub const ACTION_ROW_BG_HOVER: u32 = 0xF0F0F0;
-
 // 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
 // 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
 // 悬停与纸面同为中性灰,选中/按下仅留轻微冷调;不再沿用旧暖纸面的米色反馈。
@@ -140,7 +121,7 @@ pub const SWITCH_SLIDER_BG: u32 = 0xFFFFFF;
 ///
 /// 起初的 #E9E9E9 是照暖灰栏底 #F2F1ED 定的(Δ8);2026-09-13 栏底换成中性灰 #ECECEC 时
 /// 它没跟着重算,只剩 Δ3,悬停在屏上等于消失——2026-09-23 用户以为窗控钮根本没有悬停。
-/// 重定时先提 Δ10(与右面板入口行 ACTION_ROW_BG_HOVER 同档),用户回「明显一点」,
+/// 重定时先提 Δ10,用户回「明显一点」,
 /// 于是直接翻倍:小步调在屏上看不出来(PANEL_EMPTY_TEXT 那五轮的教训)。
 /// Δ 由 `window_control_hover_tracks_the_chrome_bg` 守,改栏底而忘了它时那条先红。
 pub const WINDOW_CTRL_HOVER_BG: u32 = 0xD8D8D8;
@@ -205,12 +186,6 @@ mod tests {
             let alpha = color & 0xFF;
             assert!(alpha > 0 && alpha <= 0x20);
         }
-    }
-
-    #[test]
-    fn internal_panel_divider_is_lighter_than_outer_borders() {
-        assert!(luminance(PANEL_DIVIDER) > luminance(BORDER_STRONG));
-        assert!(luminance(PANEL_DIVIDER) < luminance(CONTENT_BG));
     }
 
     #[test]
@@ -290,7 +265,7 @@ mod tests {
 
     #[test]
     fn panel_controls_match_the_neutral_paper() {
-        for color in [ROW_BG_HOVER, ACTION_ROW_BG_HOVER, SWITCH_TRACK_BG] {
+        for color in [ROW_BG_HOVER, SWITCH_TRACK_BG] {
             assert_eq!(r(color), g(color), "悬停与切换槽应保持中性灰");
             assert_eq!(g(color), b(color), "悬停与切换槽不应偏黄或偏蓝");
         }
@@ -306,18 +281,6 @@ mod tests {
         }
     }
 
-    /// 右面板底色变化时保留用户选定的悬停 Δ10,继续强于左侧的 Δ6。
-    #[test]
-    fn action_row_hover_tracks_right_panel_bg() {
-        let right = g(RIGHT_PANEL_BG) - g(ACTION_ROW_BG_HOVER);
-        let left = g(PANEL_SIDE_BG) - g(ROW_BG_HOVER);
-        assert!(
-            right > left,
-            "右面板悬停底相对面板底的 Δ({right})应大于会话面板那档的 Δ({left})"
-        );
-        assert_eq!(right, 10, "右面板底色变化时,悬停底应同步保留 Δ10");
-    }
-
     #[test]
     fn panel_text_is_readable_on_each_surface() {
         for (name, foreground, background) in [
@@ -328,14 +291,6 @@ mod tests {
             ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
             ("选中入口", ICON_STRONG, ROW_BG_SELECTED),
             ("按下入口", ICON_STRONG, ROW_BG_ACTIVE),
-            ("右面板入口主文字", PANEL_ACTION_TEXT, RIGHT_PANEL_BG),
-            ("右面板入口图标", TEXT_MUTED, RIGHT_PANEL_BG),
-            (
-                "右面板悬停入口主文字",
-                PANEL_ACTION_TEXT,
-                ACTION_ROW_BG_HOVER,
-            ),
-            ("右面板悬停入口图标", ICON_STRONG, ACTION_ROW_BG_HOVER),
         ] {
             let ratio = contrast(foreground, background);
             assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");
@@ -364,25 +319,6 @@ mod tests {
             ratio < 4.5,
             "空态对比度 {ratio:.2}:1 又回到 AA 了。若这是有意收回 2026-09-19 那次变浅,\
              把这条测试与 PANEL_EMPTY_TEXT 的注释一起改,别只动颜色",
-        );
-    }
-
-    #[test]
-    fn quick_entry_label_outranks_its_secondary_greys() {
-        // 快捷入口行的分工:主文字最深,图标与快捷键胶囊共用次级的 TEXT_MUTED。
-        // 主文字褪到次级那档的话,行里就没有视觉重心了。
-        assert!(
-            g(PANEL_ACTION_TEXT) < g(TEXT_MUTED),
-            "入口主文字(PANEL_ACTION_TEXT G={})必须比次级灰(TEXT_MUTED G={})深",
-            g(PANEL_ACTION_TEXT),
-            g(TEXT_MUTED),
-        );
-        // 与 ICON_CURRENT 同值不同角色,因此同属蓝灰族;有人把它改成纯黑或
-        // 中性灰,与面板文字那族的色温分工就断了。
-        assert!(
-            b(PANEL_ACTION_TEXT) - r(PANEL_ACTION_TEXT) >= 6,
-            "PANEL_ACTION_TEXT 褪出蓝灰族了:B-R={}",
-            b(PANEL_ACTION_TEXT) - r(PANEL_ACTION_TEXT),
         );
     }
 

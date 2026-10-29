@@ -11,16 +11,14 @@ mod folder_picker;
 mod icon_asset;
 mod icon_hint;
 mod page;
-mod pane_header;
 mod project;
 mod resize_drag;
 mod reveal;
-mod right_panel;
 mod row_icon;
 mod scrollbar;
 mod sidebar;
 mod sidebar_panel;
-// 主内容宽度怎么分给输入区、右面板与左面板(纯决策,见该文件头注释)
+// 主内容放不下本页内容时让左面板让位(纯决策,见该文件头注释)
 mod space_budget;
 mod status_bar;
 mod theme;
