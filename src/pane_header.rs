@@ -3,13 +3,14 @@
 use gpui::*;
 use gpui_component::v_flex;
 
+use crate::chrome::{TEXT_LINE_H, TEXT_SIZE};
 use crate::theme;
 
 // 内部栏位单独加高,不连带改变系统窗控栏与全屏按钮的尺寸。
 const HEADER_HEIGHT: f32 = 40.;
 const DIVIDER_HEIGHT: f32 = 1.;
 
-/// 会话页随栏位一起显示纯文字「聊天」标题,不另占正文高度。
+/// Agent 页随栏位一起显示纯文字「聊天」标题,不另占正文高度。
 pub fn title_bar(show_chat_title: bool) -> impl IntoElement {
     header(
         "content-title-bar",
@@ -17,8 +18,8 @@ pub fn title_bar(show_chat_title: bool) -> impl IntoElement {
             div()
                 .debug_selector(|| "empty-chat-title".into())
                 .px(px(24.))
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_size(px(TEXT_SIZE))
+                .line_height(px(TEXT_LINE_H))
                 .text_color(rgb(theme::ICON_STRONG))
                 .child("聊天")
         })),

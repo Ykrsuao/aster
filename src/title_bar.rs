@@ -23,7 +23,7 @@ pub fn logo_img() -> impl IntoElement {
 ///
 /// 静置色从 [`IconSurface::Bar`] 取、悬停终点从 [`hover_ink`] 取,与栏上其它图标同一个枚举出
 /// ——以前这里自己引 `theme::ICON` / `ICON_STRONG`,绕开了 `chrome::IconEmphasis`。**两个值
-/// 分两个具名入口拿**:曾打包成 `chrome::bar_icon_ink() -> (u32, u32)`,元组两元素调换编译
+/// 分两个具名入口拿**:曾打包成 `bar_icon_ink() -> (u32, u32)`,元组两元素调换编译
 /// 照过、测试照绿,而这三枚钮没有任何测试盯颜色(2026-09-21 撤);两个入口的深浅关系由
 /// `chrome.rs` 的测试守。
 fn control_button(

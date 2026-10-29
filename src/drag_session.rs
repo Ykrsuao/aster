@@ -103,7 +103,7 @@ const GRIP_INSET: f32 = ((HANDLE_W - GRIP_W) / 2.) as i32 as f32;
 /// 命中却仍在它之下——全屏时悬停柄伸进主内容的那半边,条不出现、光标不变
 /// (2026-10-28 审查时实测)。所以柄外面再包一层默认优先级的 deferred,推到第二轮,
 /// 再靠这档优先级排在右面板之后。
-const STRADDLE_PRIORITY: usize = crate::right_panel::DRAW_PRIORITY + 1;
+const STRADDLE_PRIORITY: usize = crate::chrome::CONTENT_FLOAT_PRIORITY + 1;
 
 /// 柄中段的把手条:悬停时浅色出现,按住时加深(2026-10-28 用户要求,只给左面板)。
 ///
@@ -253,7 +253,7 @@ fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
 /// 拖拽柄:贴在面板被拖那条边上的透明热区;左面板的柄骑线并带把手条(见 [`Grip`])。
 ///
 /// 它的形状是接口的一部分,不是各面板的样式选择,所以整条收在这里:必须 `absolute`
-/// 贴边(CLAUDE.md「不做像素绝对定位」的登记例外)、必须 `occlude`(否则下层的手势
+/// 贴边(CLAUDE.md「布局一律 flex」那条登记的例外)、必须 `occlude`(否则下层的手势
 /// 会穿过去)、必须 `cursor_col_resize`,而且
 /// 柄上按下左键时**必须重开一轮的锚点**——少调那一下,本轮会沿用上一轮的锚点、宽度当场
 /// 跳一下(见 [`crate::resize_drag::ResizeDrag::begin`]),也不能只依赖松手事件清锚。

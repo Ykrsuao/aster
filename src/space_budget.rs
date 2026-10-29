@@ -59,7 +59,7 @@ pub fn allocate(content_width: f32, page: Page, right: RightPanelState) -> Alloc
 /// 在这里点一次「这一页要多宽」。工作台与知识库当前是空白纸,不占预算。
 fn primary_min_width(page: Page) -> f32 {
     match page {
-        Page::Chat => INPUT_MIN_WIDTH,
+        Page::Agent => INPUT_MIN_WIDTH,
         Page::Workbench | Page::Library => 0.,
     }
 }
@@ -91,28 +91,28 @@ mod tests {
         fullscreen: true,
     };
 
-    /// 会话页 + 普通右面板的临界宽度:输入区下限 + 右面板最小宽。
-    const CHAT_WITH_PANEL: f32 = INPUT_MIN_WIDTH + RIGHT_MIN_W;
+    /// Agent 页 + 普通右面板的临界宽度:输入区下限 + 右面板最小宽。
+    const AGENT_WITH_PANEL: f32 = INPUT_MIN_WIDTH + RIGHT_MIN_W;
 
     fn releases(width: f32, page: Page, right: RightPanelState) -> bool {
         allocate(width, page, right).release_sidebar
     }
 
     #[test]
-    fn chat_releases_the_sidebar_only_below_input_plus_an_open_panel() {
-        assert!(releases(CHAT_WITH_PANEL - 1., Page::Chat, OPEN));
-        assert!(!releases(CHAT_WITH_PANEL, Page::Chat, OPEN));
+    fn agent_page_releases_the_sidebar_only_below_input_plus_an_open_panel() {
+        assert!(releases(AGENT_WITH_PANEL - 1., Page::Agent, OPEN));
+        assert!(!releases(AGENT_WITH_PANEL, Page::Agent, OPEN));
         // 右面板关着时只护输入区。
-        assert!(!releases(CHAT_WITH_PANEL - 1., Page::Chat, CLOSED));
-        assert!(releases(INPUT_MIN_WIDTH - 1., Page::Chat, CLOSED));
-        assert!(!releases(INPUT_MIN_WIDTH, Page::Chat, CLOSED));
+        assert!(!releases(AGENT_WITH_PANEL - 1., Page::Agent, CLOSED));
+        assert!(releases(INPUT_MIN_WIDTH - 1., Page::Agent, CLOSED));
+        assert!(!releases(INPUT_MIN_WIDTH, Page::Agent, CLOSED));
     }
 
     /// 全屏有意盖住输入区,不要求两者并排;退出全屏后同一宽度重新触发让位。
     #[test]
     fn fullscreen_is_exempt_and_leaving_it_applies_the_rule_again() {
-        assert!(!releases(300., Page::Chat, FULLSCREEN));
-        assert!(releases(300., Page::Chat, OPEN));
+        assert!(!releases(300., Page::Agent, FULLSCREEN));
+        assert!(releases(300., Page::Agent, OPEN));
         // 全屏标志只在面板开着时算数。
         let closed_fullscreen = RightPanelState {
             open: false,
@@ -120,12 +120,12 @@ mod tests {
         };
         assert!(releases(
             INPUT_MIN_WIDTH - 1.,
-            Page::Chat,
+            Page::Agent,
             closed_fullscreen
         ));
     }
 
-    /// 空白页不护主内容:多窄都不让位;回到会话页同一宽度才让位。
+    /// 空白页不护主内容:多窄都不让位;回到 Agent 页同一宽度才让位。
     #[test]
     fn blank_pages_never_release_the_sidebar() {
         for page in [Page::Workbench, Page::Library] {
@@ -133,7 +133,7 @@ mod tests {
                 assert!(!releases(100., page, right), "{page:?} {right:?}");
             }
         }
-        assert!(releases(100., Page::Chat, OPEN));
+        assert!(releases(100., Page::Agent, OPEN));
     }
 
     #[test]
@@ -155,17 +155,17 @@ mod tests {
         }
     }
 
-    /// 会话页在 60% 之内再扣除输入区下限,但右面板自身仍不小于 360。
+    /// Agent 页在 60% 之内再扣除输入区下限,但右面板自身仍不小于 360。
     #[test]
-    fn chat_reserves_the_input_inside_the_normal_limit() {
-        let max = |width| allocate(width, Page::Chat, OPEN).right_normal_max;
+    fn agent_page_reserves_the_input_inside_the_normal_limit() {
+        let max = |width| allocate(width, Page::Agent, OPEN).right_normal_max;
         assert_eq!(max(1600.), 900.);
         assert_eq!(max(800.), 800. - INPUT_MIN_WIDTH);
         assert_eq!(max(500.), RIGHT_MIN_W);
         // 上限与开合、全屏无关:全屏期间收窄的正是退出后要回到的普通宽度。
         for right in [CLOSED, FULLSCREEN] {
             assert_eq!(
-                allocate(800., Page::Chat, right).right_normal_max,
+                allocate(800., Page::Agent, right).right_normal_max,
                 max(800.)
             );
         }
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn a_comfortable_window_needs_no_release() {
         assert_eq!(
-            allocate(1320., Page::Chat, OPEN),
+            allocate(1320., Page::Agent, OPEN),
             Allocation {
                 release_sidebar: false,
                 right_normal_max: 792.,

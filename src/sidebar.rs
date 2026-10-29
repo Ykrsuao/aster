@@ -12,7 +12,7 @@ use crate::page::{Page, Router};
 ///
 /// **导航只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
 /// 复述一遍。原先三行是逐字写死的 `chrome_nav(icons::…, "…", …)`,加一页得在这里
-/// 补一行、且漏改不会被编译器点出来(同 `sidebar_panel::entry_rows` 收口前的形状)。
+/// 补一行、且漏改不会被编译器点出来(同 `sidebar_panel::entry::entry_rows` 收口前的形状)。
 ///
 /// **当前页自己 read,不由根视图下传**:那是 `Router` 的唯一事实,下传一份就是第二份
 /// 路由状态的形状(同 `status_bar` 自己读两个开关的目标态)。以前的 `current` 参数只有

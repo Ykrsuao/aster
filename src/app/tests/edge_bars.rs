@@ -1,0 +1,291 @@
+//! 边栏的自动展开:真实指针事件经根视图送进 `EdgeGesture`,两侧面板报告的交互范围
+//! 参与判定。判定规则本身在 `edge_gesture.rs` 测。
+
+use super::*;
+
+#[gpui::test]
+fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    push_bottom(&mut cx, 800.);
+    cx.read(|cx| {
+        assert!(app.read(cx).spacers[Edge::Bottom.index()]
+            .read(cx)
+            .is_target_open());
+    });
+}
+
+#[gpui::test]
+fn bottom_bar_expands_below_right_panel(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    push_bottom(&mut cx, 1500.);
+    cx.read(|cx| {
+        assert!(app.read(cx).right_panel.read(cx).is_target_open());
+        assert!(
+            app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open(),
+            "pushing toward the bottom edge inside the right panel must reveal the bottom bar"
+        );
+    });
+}
+
+#[gpui::test]
+fn bottom_bar_collapses_when_pointer_enters_right_panel(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    push_bottom(&mut cx, 800.);
+    cx.simulate_mouse_move(point(px(1500.), px(820.)), None, Modifiers::none());
+    cx.read(|cx| {
+        assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+            .read(cx)
+            .is_target_open());
+    });
+}
+
+#[gpui::test]
+fn top_bar_expands_above_right_panel(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    // 就在按钮列 4px 容差之外，仍应采用普通的 31px 入口与累计推动。
+    let x = bounds(&mut cx, "right-panel-fullscreen").left() - px(5.);
+    assert!(x > bounds(&mut cx, "right-panel").left());
+    cx.read(|cx| {
+        assert_eq!(
+            app.read(cx)
+                .right_panel
+                .read(cx)
+                .pointer_region(point(x, px(20.))),
+            PointerRegion::Normal
+        );
+    });
+    for y in [30., 20.] {
+        cx.simulate_mouse_move(point(x, px(y)), None, Modifiers::none());
+    }
+    cx.read(|cx| {
+        assert!(app.read(cx).spacers[Edge::Top.index()]
+            .read(cx)
+            .is_target_open());
+    });
+}
+
+#[gpui::test]
+fn mouse_moves_outside_window_do_not_expand_bars(cx: &mut TestAppContext) {
+    let (app, mut cx) = app_with_right_panel(cx);
+    for y in [870., 920.] {
+        cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
+    }
+    cx.read(|cx| {
+        assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+            .read(cx)
+            .is_target_open());
+    });
+}
+
+/// 左面板对 `position` 报告的交互范围。
+fn sidebar_region(
+    app: &Entity<RivusApp>,
+    cx: &mut VisualTestContext,
+    position: Point<Pixels>,
+) -> PointerRegion {
+    cx.read(|cx| {
+        app.read(cx)
+            .sidebar_panel
+            .read(cx)
+            .pointer_region(position, cx)
+    })
+}
+
+/// 在列表视口的 `x` 列上走一遍底缘手势:窄带唤出底栏,停在滚动条轨道上(仍在列表内)
+/// 越过原收回线就关闭,收回后列表视口复原,离开列表回到普通规则。
+fn assert_list_bottom_flow(app: &Entity<RivusApp>, cx: &mut VisualTestContext, x: Pixels) {
+    let window_bottom = cx.update(|window, _| window.viewport_size().height);
+    let closed_viewport = bounds(cx, "sidebar-session-lists");
+    // 从窄带外向下移动一像素即进入，不依赖普通边缘手势的累计推动距离。
+    for distance in [7., 6.] {
+        cx.simulate_mouse_move(
+            point(x, window_bottom - px(distance)),
+            None,
+            Modifiers::none(),
+        );
+    }
+    cx.read(|cx| {
+        assert!(
+            app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open(),
+            "列表空白和两侧留白也应在进入 6px 底缘时立即唤出底栏：x={x}"
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = bounds(cx, "sidebar-session-lists");
+    let on_track = point(
+        viewport.right() - px(crate::scrollbar::EDGE_GAP + 1.),
+        viewport.bottom() - px(BAR_SIZE * 2.),
+    );
+    assert!(window_bottom - on_track.y > px(BAR_SIZE * 2.));
+    assert_eq!(
+        sidebar_region(app, cx, on_track),
+        PointerRegion::SessionList,
+        "滚动条轨道位于列表视口内"
+    );
+    cx.simulate_mouse_move(on_track, None, Modifiers::none());
+    cx.read(|cx| {
+        assert!(
+            !app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open(),
+            "仍在列表内向上超过原收回线就应关闭底栏，不必移到主区"
+        );
+    });
+    cx.executor()
+        .advance_clock(Timing::Spacer.hide_delay() + Duration::from_millis(10));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        bounds(cx, "sidebar-session-lists"),
+        closed_viewport,
+        "鼠标留在列表内，底栏收回后也须恢复完整列表视口"
+    );
+
+    let outside = bounds(cx, "content").center();
+    assert_eq!(sidebar_region(app, cx, outside), PointerRegion::Normal);
+    cx.simulate_mouse_move(outside, None, Modifiers::none());
+    cx.read(|cx| {
+        assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+            .read(cx)
+            .is_target_open());
+    });
+}
+
+/// 短列表下方的空白仍属于列表视口,走列表的窄底缘入口与原收回线。
+#[gpui::test]
+fn the_blank_below_a_short_list_uses_the_list_bottom_rules(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project);
+    let viewport = bounds(&mut cx, "sidebar-session-lists");
+    let below_content = point(viewport.center().x, viewport.bottom() - px(1.));
+    assert!(bounds(&mut cx, "recent-section-empty").bottom() < below_content.y);
+    assert_eq!(
+        sidebar_region(&app, &mut cx, below_content),
+        PointerRegion::SessionList,
+        "短列表下方的空白仍属于列表视口"
+    );
+    assert_list_bottom_flow(&app, &mut cx, below_content.x);
+}
+
+/// 长列表把内容延伸到窗口底部,会话行两侧留白沿用相同的窄底缘入口。
+#[gpui::test]
+fn the_side_margins_of_a_long_list_use_the_list_bottom_rules(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project.clone());
+    project.update(&mut cx, |project, cx| {
+        let folders = (0..30)
+            .map(|index| std::env::temp_dir().join(format!("rivus-edge-sidebar-{index}")))
+            .collect();
+        project.restore_folders(folders, None, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = bounds(&mut cx, "sidebar-session-lists");
+    let near_bottom = point(viewport.center().x, viewport.bottom() - px(1.));
+    assert!(bounds(&mut cx, "recent-section-empty").bottom() > viewport.bottom());
+    assert_eq!(
+        sidebar_region(&app, &mut cx, near_bottom),
+        PointerRegion::SessionList
+    );
+    for x in [viewport.left() + px(1.), viewport.right() - px(1.)] {
+        assert_eq!(
+            sidebar_region(&app, &mut cx, point(x, near_bottom.y)),
+            PointerRegion::SessionList,
+            "会话行两侧留白仍属于列表视口"
+        );
+        assert_list_bottom_flow(&app, &mut cx, x);
+    }
+}
+
+/// 列表卸载后旧范围不能再改变手势:换到没有列表的页、或面板目标刚收回时,
+/// 原列表位置都回到普通规则。
+#[gpui::test]
+fn an_unmounted_list_no_longer_claims_the_bottom_edge(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project);
+    let viewport = bounds(&mut cx, "sidebar-session-lists");
+    let near_bottom = point(viewport.center().x, viewport.bottom() - px(1.));
+    assert_eq!(
+        sidebar_region(&app, &mut cx, near_bottom),
+        PointerRegion::SessionList
+    );
+
+    let (router, panel) = cx.read(|cx| {
+        let app = app.read(cx);
+        (app.router.clone(), app.sidebar_panel.clone())
+    });
+    for page in [Page::Workbench, Page::Library] {
+        router.update(&mut cx, |router, cx| router.go_to(page, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("sidebar-session-lists").is_none());
+        cx.read(|cx| {
+            assert_eq!(
+                panel.read(cx).pointer_region(near_bottom, cx),
+                PointerRegion::Normal,
+                "切换页面后不能复用旧列表的范围"
+            );
+        });
+    }
+
+    router.update(&mut cx, |router, cx| router.go_to(Page::Agent, cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.read(|cx| {
+        assert_eq!(
+            panel.read(cx).pointer_region(near_bottom, cx),
+            PointerRegion::SessionList
+        );
+    });
+    panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+    // 目标刚收回、旧 ScrollHandle 几何还在时就须恢复普通规则，不押在下一次绘制上。
+    cx.read(|cx| {
+        assert!(!panel.read(cx).is_target_open());
+        assert_eq!(
+            panel.read(cx).pointer_region(near_bottom, cx),
+            PointerRegion::Normal
+        );
+    });
+}
+
+#[gpui::test]
+fn sidebar_bottom_gesture_ignores_the_clipped_area_during_reopen(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let (app, mut cx) = app_with_project(cx, project);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
+    panel.update(&mut cx, |panel, cx| panel.close(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, panel_close_ms());
+    assert!(cx.debug_bounds("sidepanel").is_none());
+
+    panel.update(&mut cx, |panel, cx| panel.open(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    wait(&mut cx, panel_close_ms() / 4);
+    let visible = bounds(&mut cx, "sidepanel");
+    let layout = bounds(&mut cx, "sidebar-session-lists");
+    assert!(
+        visible.size.width > px(0.) && visible.size.width < layout.size.width,
+        "重开动画中应只露出一部分固定宽度的列表：面板 {visible:?}，列表 {layout:?}"
+    );
+    // 只从实际绘制边界取点；内部布局保持原宽度，不能拿它当作已经露出的交互区。
+    let inside = point(visible.center().x, layout.center().y);
+    let outside = point((visible.right() + layout.right()) / 2., layout.center().y);
+    assert!(visible.contains(&inside) && layout.contains(&inside));
+    assert!(layout.contains(&outside) && !visible.contains(&outside));
+    assert!(bounds(&mut cx, "content").contains(&outside));
+    cx.read(|cx| {
+        assert_eq!(
+            panel.read(cx).pointer_region(inside, cx),
+            PointerRegion::SessionList,
+            "已经露出的列表部分仍须使用列表底缘规则"
+        );
+        assert_eq!(
+            panel.read(cx).pointer_region(outside, cx),
+            PointerRegion::Normal,
+            "固定布局内尚未露出的部分实际属于主区，不能套用列表的窄底缘规则"
+        );
+    });
+}

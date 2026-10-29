@@ -162,9 +162,9 @@ mod tests {
         limit_on(width, Page::Workbench)
     }
 
-    /// 会话页上限(额外扣除输入区下限)。
-    fn chat_limit(width: f32) -> f32 {
-        limit_on(width, Page::Chat)
+    /// Agent 页上限(额外扣除输入区下限)。
+    fn agent_limit(width: f32) -> f32 {
+        limit_on(width, Page::Agent)
     }
 
     fn panel_at_width(width: f32, content_width: f32) -> PanelLayout {
@@ -478,7 +478,7 @@ mod tests {
     fn a_tighter_limit_applies_without_a_content_resize() {
         use crate::ai_input::INPUT_MIN_WIDTH;
         let mut panel = panel_at_width(480., 800.);
-        assert!(panel.set_content_width(800., chat_limit(800.)));
+        assert!(panel.set_content_width(800., agent_limit(800.)));
         assert_eq!(panel.width(), 800. - INPUT_MIN_WIDTH);
         panel.begin_resize();
         let _ = panel.drag_to(1000.);

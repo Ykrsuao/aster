@@ -5,9 +5,9 @@ use crate::assets::icons;
 /// 左柱导航的三页。
 ///
 /// **一个变体自带它在左柱上的全部外观**(图标、悬停文案、排列位置),渲染侧只遍历
-/// [`Self::ALL`]——同 `sidebar_panel::PanelEntry` 的抽法,「哪几页出现、什么顺序、
+/// [`Self::ALL`]——同 `sidebar_panel::entry::PanelEntry` 的抽法,「哪几页出现、什么顺序、
 /// 各自长什么样」因此只有一处编码,不会出现「测试守的谓词不是决定屏上内容的那个」
-/// (那个坑记在 CLAUDE.md 的会话面板一节)。
+/// (那个坑记在 `docs/architecture/panels.md` 的入口行一条)。
 ///
 /// **每一页的内容不在这里编码**,而是各渲染点自己 `match`(图层2 白纸在 `app.rs`、
 /// 面板内容在 `sidebar_panel.rs`)。不抽成 `has_content()` 之类的谓词:那样加页时
@@ -16,8 +16,8 @@ use crate::assets::icons;
 /// 各自的纸与面板都还没设计。
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Page {
-    /// Agent:输入卡那一页,改名后沿用原会话页路由身份。
-    Chat,
+    /// 输入卡那一页。
+    Agent,
     Workbench,
     Library,
 }
@@ -31,16 +31,16 @@ impl Page {
     /// 加变体时这个数组**不会**被编译器点出来(数组字面量不做穷尽检查),
     /// 由 [`tests::all_lists_every_page_once`] 与 `dead_code` 一起兜底——本数组是
     /// 唯一的构造点,漏登记的变体没人构造,`cargo check` 会报 never constructed。
-    pub const ALL: [Self; Self::COUNT] = [Self::Chat, Self::Workbench, Self::Library];
+    pub const ALL: [Self; Self::COUNT] = [Self::Agent, Self::Workbench, Self::Library];
 
     /// 启动落在哪一页。**必须是有内容的那一页**,否则开机第一眼是一张白纸。
-    pub const DEFAULT: Self = Self::Chat;
+    pub const DEFAULT: Self = Self::Agent;
 
     /// 左柱上那一枚图标,**兼作元素 id**(路径是编译期常量、不随选中态翻转,
     /// 所以不必像 `chrome_toggle` 那样把 id 与 path 分开传)。
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Chat => icons::SPARKLE,
+            Self::Agent => icons::SPARKLE,
             Self::Workbench => icons::LAYOUT_DASHBOARD,
             Self::Library => icons::LIBRARY,
         }
@@ -49,7 +49,7 @@ impl Page {
     /// 悬停提示的文案。左柱只有图标,这是页名唯一的露出处。
     pub fn label(self) -> &'static str {
         match self {
-            Self::Chat => "Agent",
+            Self::Agent => "Agent",
             Self::Workbench => "工作台",
             Self::Library => "知识库",
         }
@@ -60,8 +60,7 @@ impl Page {
 ///
 /// **不由根视图存一份再同步给会话面板**:当前页有三个读者(左柱的常亮判据、图层2
 /// 白纸的内容、会话面板的内容),而面板是独立 `Entity`、`Render` 里拿不到外部参数,
-/// 只能自己 read。两处各存一份、靠 set 同步就是漂移的形状(同 CLAUDE.md 里
-/// 「没有第二份面板宽度状态」那条)。
+/// 只能自己 read。两处各存一份、靠 set 同步就是漂移的形状。
 ///
 /// 没有任何 `cx.observe`,重绘靠 gpui 的按窗口失效:窗口渲染时 `read` 过的 entity
 /// 会被登记,[`Self::go_to`] 的 `notify` 据此让整个窗口失效(同 `Project`)。
@@ -148,7 +147,7 @@ mod tests {
     /// 它也必须在 `ALL` 里,否则左柱上一枚常亮都没有,读不出人在哪。
     #[test]
     fn the_default_page_is_the_one_with_content() {
-        assert_eq!(Page::DEFAULT, Page::Chat);
+        assert_eq!(Page::DEFAULT, Page::Agent);
         assert!(Page::ALL.contains(&Page::DEFAULT));
         assert_eq!(Router::new().current(), Page::DEFAULT);
     }

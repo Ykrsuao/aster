@@ -3,12 +3,18 @@
 //! 2026-10-15 复现过：Work 切 Chat 已完成，离开 Agent 再回来时，旧 ModeView 的
 //! 起点仍在 Work，而 AnimationElement 的时钟从零开始。只在面板 open 时复位
 //! 够不到切页路径；这里统一采样，重新展示直接落到当前模式。
+//!
+//! 切换器的渲染([`mode_switcher`])也在这里,滑块位置直接取本状态采样出的
+//! [`ModeView::slider_position`]。
 
 use std::time::{Duration, Instant};
 
-use gpui::{ease_out_quint, App, Window};
+use gpui::*;
+use gpui_component::{h_flex, Icon};
 
-use super::PanelEntry;
+use super::{PanelEntry, PanelView, SidebarPanel, PANEL_GUTTER};
+use crate::assets::icons;
+use crate::theme;
 
 /// 继续沿用原来的 200ms 快起慢停；计时与缓动随模式状态保留，不随元素重建。
 const SLIDE_DURATION: Duration = Duration::from_millis(200);
@@ -16,15 +22,14 @@ const SLIDE_DURATION: Duration = Duration::from_millis(200);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Mode {
     Work,
-    // 界面名称为 Chat;沿用原模式身份与状态转移。
-    Code,
+    Chat,
 }
 
 impl Mode {
     fn slider_pos(self) -> f32 {
         match self {
             Self::Work => 0.,
-            Self::Code => 1.,
+            Self::Chat => 1.,
         }
     }
 }
@@ -53,7 +58,7 @@ impl ModeSwitch {
     pub(super) fn new() -> Self {
         Self {
             current: Mode::Work,
-            selected: Some(PanelEntry::NewTask),
+            selected: Some(PanelEntry::NewChat),
             slide: None,
             was_shown: false,
         }
@@ -71,7 +76,7 @@ impl ModeSwitch {
         });
         self.current = mode;
         if self.selected.is_some_and(|entry| !entry.visible_in(mode)) {
-            self.selected = Some(PanelEntry::NewTask);
+            self.selected = Some(PanelEntry::NewChat);
         }
         true
     }
@@ -86,7 +91,7 @@ impl ModeSwitch {
     }
 
     /// 每次宿主渲染都经过这里，包括切页或面板关闭而没有切换器元素的那一帧。
-    /// shown 表示会话页且面板目标开启；从未展示到展示的同一条规则同时覆盖
+    /// shown 表示 Agent 页且面板目标开启；从未展示到展示的同一条规则同时覆盖
     /// 页面返回、按钮重开与拖拽反向展开，无需各入口再记得复位。
     pub(super) fn present(&mut self, shown: bool, window: &mut Window, cx: &App) -> ModeView {
         if cx.reduce_motion() || (shown && !self.was_shown) {
@@ -123,6 +128,111 @@ impl ModeSwitch {
             slider_position,
         }
     }
+}
+
+/// 切换器的一项:图标 + 文字,选中侧着深色。
+///
+/// 两项除模式/图标/文案外完全同构。抽出来不是为了省行数,是为了改样式时不会
+/// 只改一侧——原先两块 36 行逐字复制,漏改一处切换器就左右不对称。
+fn mode_item(
+    mode: Mode,
+    current: Mode,
+    icon: &'static str,
+    label: &'static str,
+    entity: &Entity<SidebarPanel>,
+) -> impl IntoElement {
+    let e = entity.clone();
+    // 图标与文字着同一档,一起亮灭:选中侧深字,未选侧灰字
+    let fg = rgb(if mode == current {
+        theme::ICON_STRONG
+    } else {
+        theme::PANEL_LABEL
+    });
+    h_flex()
+        .id(match mode {
+            Mode::Work => "panel-mode-work",
+            Mode::Chat => "panel-mode-chat",
+        })
+        .debug_selector(move || match mode {
+            Mode::Work => "panel-mode-work".into(),
+            Mode::Chat => "panel-mode-chat".into(),
+        })
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .relative()
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            e.update(cx, |panel, cx| panel.set_mode(mode, cx))
+        })
+        .child(Icon::empty().path(icon).size(px(icons::box_px(icon))))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(19.))
+                .font_weight(if mode == current {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .child(label),
+        )
+}
+
+/// 模式切换器:中性浅槽与白色滑块,滑块跟随选中项。
+/// 宽度与入口行共用 PANEL_GUTTER,不额外叠阴影。
+pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
+    let mode = v.mode;
+    let current = mode.current;
+    let switcher_w = v.width - 2. * PANEL_GUTTER;
+    let switcher_h = 33.;
+    let inset = 3.;
+    let item_w = (switcher_w - 2. * inset) / 2.;
+
+    h_flex()
+        .w(px(switcher_w))
+        .h(px(switcher_h))
+        .flex_none()
+        .mx(px(PANEL_GUTTER))
+        .mt(px(16.))
+        .bg(rgb(theme::SWITCH_TRACK_BG))
+        .rounded(px(7.))
+        .p(px(inset))
+        .relative()
+        .child({
+            // 唯一按算出的坐标绝对定位的元素:滑块要停在两项之间的任意插值位置
+            // (`slider_position` 由 0 到 1),flex 排不出这些中间态。
+            div()
+                .debug_selector(|| "panel-mode-slider".into())
+                .absolute()
+                .left(px(inset + mode.slider_position * item_w))
+                .top(px(inset))
+                .w(px(item_w))
+                .h(px(switcher_h - 2. * inset))
+                .bg(rgb(theme::SWITCH_SLIDER_BG))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgba(theme::CARD_BORDER))
+        })
+        .child(mode_item(
+            Mode::Work,
+            current,
+            icons::LIST_TODO,
+            "Work",
+            entity,
+        ))
+        .child(mode_item(
+            Mode::Chat,
+            current,
+            icons::MESSAGES_SQUARE,
+            "Chat",
+            entity,
+        ))
 }
 
 #[cfg(test)]

@@ -83,7 +83,7 @@ macro_rules! catalog {
             ARROW_UP = "arrow-up" @ 14. => PreserveGeometry;
             PAPERCLIP = "paperclip";
 
-            // ── 会话面板模式切换器(sidebar_panel.rs) ──
+            // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
             MESSAGES_SQUARE = "messages-square";
 

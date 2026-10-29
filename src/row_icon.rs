@@ -14,7 +14,7 @@ use gpui::*;
 use gpui_component::Icon;
 
 use crate::assets::icons;
-use crate::chrome::ICON_SIZE;
+use crate::icon_asset::ICON_SIZE;
 
 /// 盒盖两端各用 120ms 交叉淡化,中间保持 220ms:轻抬的幅度虽小,仍留出看清的时间。
 const LID_FADE_MS: u64 = 120;

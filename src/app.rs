@@ -36,7 +36,7 @@ pub struct RivusApp {
     sidebar_panel: Entity<SidebarPanel>,
     /// 主内容区内的右面板,默认收起;与左侧一样跨页保留开合状态。
     right_panel: Entity<RightPanel>,
-    /// 输入卡(会话页的纸面内容)。启动时构造一次,换页保留草稿;
+    /// 输入卡(Agent 页的纸面内容)。启动时构造一次,换页保留草稿;
     /// 编辑与焦点由它自己管理。
     ai_input: Entity<AiInput>,
     /// 当前在哪一页(左柱三枚导航图标切换)。**纯状态 Entity,不渲染**。
@@ -118,29 +118,12 @@ impl RivusApp {
             }
         }
     }
-}
 
-impl Render for RivusApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.router.read(cx).current();
-        let show_title_bar = self.right_panel.read(cx).is_target_open();
-        let show_chat_title = match page {
-            Page::Chat => true,
-            Page::Workbench | Page::Library => false,
-        };
-        // 纸上放什么:会话页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
-        // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
-        //
-        // **穷尽 match 而不是 `if page == Chat`**:加页时编译器会在这里点一次
-        // 「这一页纸上放什么」,而 `if` 的 else 分支会静默把新页给成空白。
-        let paper = match page {
-            Page::Chat => Some(self.ai_input.clone()),
-            Page::Workbench | Page::Library => None,
-        };
-        // 全窗手势不依赖根 div 的 hitbox,否则会被右面板等 occlude 浮层挡住。
-        // 捕获阶段只接收窗口内的移动,不改变面板对下层点击的遮挡。
+    /// 全窗手势的接收层。不依赖根 div 的 hitbox,否则会被右面板等 occlude 浮层挡住;
+    /// 捕获阶段只接收窗口内的移动,不改变面板对下层点击的遮挡。
+    fn edge_mouse_events(&self, cx: &Context<Self>) -> impl IntoElement {
         let on_edge_mouse_move = cx.listener(Self::handle_mouse_move);
-        let edge_mouse_events = canvas(
+        canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
@@ -151,12 +134,161 @@ impl Render for RivusApp {
             },
         )
         .absolute()
-        .inset_0();
+        .inset_0()
+    }
+
+    /// 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标钉死在这张底上:
+    /// 左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、左柱导航、底条左右两组。纸(图层2)
+    /// 盖在上面,三缘垫片推开纸时,露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
+    fn chrome_layer(&self, window: &Window, cx: &App) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset_0()
+            .bg(rgb(theme::CHROME_BG))
+            // 左上角:唯一一枚 Logo(31×31 格,左 9、垂直居中)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(BAR_SIZE))
+                    .h(px(BAR_SIZE))
+                    .flex()
+                    .items_center()
+                    .pl(px(ICON_INSET))
+                    .child(logo_img()),
+            )
+            // 顶条:上缘 31px(拖拽区 + 窗控钮)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(BAR_SIZE))
+                    .child(title_bar(window)),
+            )
+            // 左柱:左缘 31px(导航图标,点击换页、当前页常亮)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(BAR_SIZE))
+                    .child(sidebar_rail(&self.router, cx)),
+            )
+            // 底条:下缘 31px(左右两组图标)
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(BAR_SIZE))
+                    .child(status_bar(&self.sidebar_panel, &self.right_panel, cx)),
+            )
+    }
+
+    /// 图层2:三缘垫片围着中间纸;左侧面板与主内容共用这张纸,输入卡和右面板都排在
+    /// 主内容内部。
+    fn paper_layer(&self, page: Page, cx: &App) -> impl IntoElement {
+        let main_content = deferred(right_panel::compose(
+            &self.right_panel,
+            self.main_content(page, cx),
+        ));
+        v_flex()
+            .size_full()
+            .child(self.spacers[Edge::Top.index()].clone())
+            .child(
+                h_flex()
+                    .flex_1()
+                    // 中段按窗口余高收缩，长会话列表的滚动不能撑大整张纸。
+                    .min_h_0()
+                    .child(self.spacers[Edge::Left.index()].clone())
+                    .child(
+                        h_flex()
+                            .id("workspace")
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                elevated_surface(
+                                    h_flex().id("middle-paper"),
+                                    SurfaceLevel::MiddlePaper,
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .bg(rgb(theme::PANEL_SIDE_BG))
+                                .child(self.sidebar_panel.clone())
+                                .child(main_content),
+                            ),
+                    ),
+            )
+            .child(self.spacers[Edge::Bottom.index()].clone())
+    }
+
+    /// 主内容白纸:量宽度的 canvas、按需显示的标题栏背景,以及这一页纸上的内容。
+    fn main_content(&self, page: Page, cx: &App) -> Stateful<Div> {
+        let show_title_bar = self.right_panel.read(cx).is_target_open();
+        let show_chat_title = match page {
+            Page::Agent => true,
+            Page::Workbench | Page::Library => false,
+        };
+        // 纸上放什么:Agent 页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
+        // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
+        //
+        // **穷尽 match 而不是 `if page == Agent`**:加页时编译器会在这里点一次
+        // 「这一页纸上放什么」,而 `if` 的 else 分支会静默把新页给成空白。
+        let paper = match page {
+            Page::Agent => Some(self.ai_input.clone()),
+            Page::Workbench | Page::Library => None,
+        };
+        // 主内容白纸不投影:与左面板的分界只靠色差
+        // (2026-10-28 用户「分界线阴影不要了」)。
+        // 上下右三边仍有中间纸的投影。
+        div()
+            .id("content")
+            .debug_selector(|| "content".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(rgb(theme::CONTENT_BG))
+            .flex()
+            .child(self.content_bounds(page))
+            .child(
+                div()
+                    .debug_selector(|| "primary-body".into())
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // 标题栏属于主区内部，不能另扣一行高度，
+                    // 否则空白输入卡的居中位置会下移半个栏高。
+                    // 背景先画,输入卡沿用自己的居中布局。
+                    .children(show_title_bar.then(|| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(pane_header::title_bar(show_chat_title))
+                    }))
+                    .children(paper),
+            )
+    }
+
+    /// 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
+    /// 本 canvas 只量宽度;怎么分在 `space_budget::allocate`。
+    fn content_bounds(&self, page: Page) -> impl IntoElement {
         let right_panel = self.right_panel.clone();
         let sidebar_panel = self.sidebar_panel.clone();
-        // 右面板属于主内容区,限宽与全屏都扣除左侧面板和边栏的占位。
-        // 本 canvas 只量宽度;怎么分在 `space_budget::allocate`。
-        let content_bounds = canvas(
+        canvas(
             move |bounds, _, cx| {
                 // 仍以实际布局为准,扣过左面板和边栏,不重复推导窗口几何。
                 let width = f32::from(bounds.size.width);
@@ -173,141 +305,20 @@ impl Render for RivusApp {
             |_, _, _, _| {},
         )
         .absolute()
-        .inset_0();
+        .inset_0()
+    }
+}
+
+impl Render for RivusApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.router.read(cx).current();
         let surface = div()
             .size_full()
             .relative()
             .bg(rgb(theme::APP_BG))
-            .child(edge_mouse_events)
-            // 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标
-            // 钉死在这张底上:左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、
-            // 左柱导航、底条左右两组。纸(图层2)盖在上面,三缘垫片推开纸时,
-            // 露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(rgb(theme::CHROME_BG))
-                    // 左上角:唯一一枚 Logo(31×31 格,左 9、垂直居中)
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .w(px(BAR_SIZE))
-                            .h(px(BAR_SIZE))
-                            .flex()
-                            .items_center()
-                            .pl(px(ICON_INSET))
-                            .child(logo_img()),
-                    )
-                    // 顶条:上缘 31px(拖拽区 + 窗控钮)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(BAR_SIZE))
-                            .child(title_bar(window)),
-                    )
-                    // 左柱:左缘 31px(导航图标,点击换页、当前页常亮)
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(px(BAR_SIZE))
-                            .child(sidebar_rail(&self.router, cx)),
-                    )
-                    // 底条:下缘 31px(左右两组图标)
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(BAR_SIZE))
-                            .child(status_bar(&self.sidebar_panel, &self.right_panel, cx)),
-                    ),
-            )
-            // 左侧与主内容共用中间纸;输入卡和右面板都排在主内容内部。
-            .child(
-                v_flex()
-                    .size_full()
-                    .child(self.spacers[Edge::Top.index()].clone())
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            // 中段按窗口余高收缩，长会话列表的滚动不能撑大整张纸。
-                            .min_h_0()
-                            .child(self.spacers[Edge::Left.index()].clone())
-                            .child(
-                                h_flex()
-                                    .id("workspace")
-                                    .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .child(
-                                        elevated_surface(
-                                            h_flex().id("middle-paper"),
-                                            SurfaceLevel::MiddlePaper,
-                                        )
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .bg(rgb(theme::PANEL_SIDE_BG))
-                                        .child(self.sidebar_panel.clone())
-                                        .child(deferred(
-                                            right_panel::compose(
-                                                &self.right_panel,
-                                                // 主内容白纸不投影:与左面板的分界只靠色差
-                                                // (2026-10-28 用户「分界线阴影不要了」)。
-                                                // 上下右三边仍有中间纸的投影。
-                                                div()
-                                                    .id("content")
-                                                    .debug_selector(|| "content".into())
-                                                    .relative()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .h_full()
-                                                    .bg(rgb(theme::CONTENT_BG))
-                                                    .flex()
-                                                    .child(content_bounds)
-                                                    .child(
-                                                        div()
-                                                            .debug_selector(|| {
-                                                                "primary-body".into()
-                                                            })
-                                                            .relative()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .min_h_0()
-                                                            .h_full()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            // 标题栏属于主区内部，不能另扣一行高度，
-                                                            // 否则空白输入卡的居中位置会下移半个栏高。
-                                                            // 背景先画,输入卡沿用自己的居中布局。
-                                                            .children(show_title_bar.then(|| {
-                                                                div().absolute().inset_0().child(
-                                                                    pane_header::title_bar(
-                                                                        show_chat_title,
-                                                                    ),
-                                                                )
-                                                            }))
-                                                            .children(paper),
-                                                    ),
-                                            ),
-                                        )),
-                                    ),
-                            ),
-                    )
-                    .child(self.spacers[Edge::Bottom.index()].clone()),
-            );
+            .child(self.edge_mouse_events(cx))
+            .child(self.chrome_layer(window, cx))
+            .child(self.paper_layer(page, cx));
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
         // `drag_session`(两侧必须是两个载荷类型,理由见该模块头注释)。
         let surface = drag_session::track_resize(&self.sidebar_panel, surface);

@@ -6,7 +6,9 @@ use gpui_component::{h_flex, v_flex, Icon};
 use layout::PanelLayout;
 
 use crate::assets::icons;
-use crate::chrome::{panel_toggle, BAR_SIZE, WINDOW_CONTROL_WIDTH};
+use crate::chrome::{
+    panel_toggle, BAR_SIZE, CONTENT_FLOAT_PRIORITY, TEXT_LINE_H, TEXT_SIZE, WINDOW_CONTROL_WIDTH,
+};
 use crate::drag_session::{self, ResizeHost, PANEL_DIVIDER_W};
 use crate::edge_gesture::PointerRegion;
 use crate::pane_header;
@@ -64,10 +66,6 @@ fn entry_column_width(inner: f32, fullscreen_progress: f32) -> f32 {
     let normal = inner.min(NORMAL_ENTRY_COLUMN_W);
     normal + (FULLSCREEN_ENTRY_COLUMN_W - normal) * fullscreen_progress.clamp(0., 1.)
 }
-// 与输入卡同为 1,在主内容内后注册、后绘制;gpui-component 的弹层(100)与提示(200)
-// 远在其上。左面板骑线的调宽柄取它 + 1,全屏时压在本面板左缘之上
-// (见 `drag_session::STRADDLE_PRIORITY`)。
-pub(crate) const DRAW_PRIORITY: usize = 1;
 
 /// 主内容区内的独立纸面;尺寸偏好跨页保留,全屏也不越出主内容区。
 pub struct RightPanel {
@@ -134,7 +132,7 @@ impl RightPanel {
     /// 这里**不再**清 `fullscreen_button_bounds`(2026-09-19 删):收回动画那 410ms 面板还在
     /// 渲染,每一帧的 paint 都会把范围重新写回去,那一句从没活过一帧;真正挡住「面板关了
     /// 还收窄顶缘入口」的是 [`Self::pointer_region`] 里的 `is_target_open`,由
-    /// `app/tests.rs::closing_the_panel_removes_its_fullscreen_button_region` 守。
+    /// `app/tests/fullscreen_button.rs::closing_the_panel_removes_its_fullscreen_button_region` 守。
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.target() {
             TargetState::Open => {
@@ -184,7 +182,7 @@ impl RightPanel {
     ///
     /// 换的是宽度端点而不是显隐目标:少了 `retarget_extent`,动画的 delta 早已是 1,
     /// 面板会在一帧内跳回普通宽度(2026-09-18 用户要求进出都有动画;当时只接了按钮那条
-    /// 入口,Escape 退出仍是硬跳——由 `exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`
+    /// 入口,Escape 退出仍是硬跳——由 `fullscreen_never_moves_the_input_card`
     /// 里那句「退出要从满屏宽度开始收」抓出来)。拖拽调宽刻意不走这里:跟手不能有缓动。
     ///
     /// 返回是否真的退出了。重定被拒(面板没开着或正在收回)时标志不翻,自然是 false。
@@ -286,7 +284,7 @@ impl View for PanelContent {
                     )
                     .child(
                         deferred(shown.surface(|| panel_element(panel, &entity, visible_width)))
-                            .with_priority(DRAW_PRIORITY),
+                            .with_priority(CONTENT_FLOAT_PRIORITY),
                     )
             })
         })
@@ -525,8 +523,8 @@ fn quick_entry_label(text: &'static str) -> Div {
         // 12px 而不是 13:13px 盒里 Lucide 的图形只有约 11px,13px 中文撑满整格,并排看文字
         // 压过图标(2026-09-22 用户反馈,与会话面板入口行、项目托盘同一轮改);行高钉 17,
         // 不取 18:奇数高度的行里偶数行盒居中落半像素,文字发虚、与图标错半格。
-        .text_size(px(12.))
-        .line_height(px(17.))
+        .text_size(px(TEXT_SIZE))
+        .line_height(px(TEXT_LINE_H))
         .text_color(rgb(theme::PANEL_ACTION_TEXT))
         .child(text)
 }

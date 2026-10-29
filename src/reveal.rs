@@ -322,7 +322,8 @@ impl RevealController {
     /// `from` 是调用点在**改端点之前**采下的「现在画面多宽」。它必须由调用点现采(**实时
     /// 端点**),不能让本模块回头去猜:本模块唯一能拿到的「动画自己的端点」在拖拽之后是
     /// **旧的**(拖拽绕过动画直接改 `resize.width()`),拿它采样会让画面从旧宽度重新铺——
-    /// 真机上就是「进全屏时面板先往右走了一下」(2026-09-18 用户报的;回归测试见 `app/tests.rs`)。
+    /// 真机上就是「进全屏时面板先往右走了一下」(2026-09-18 用户报的;回归测试见
+    /// `app/tests/right_panel_layout.rs::entering_fullscreen_after_a_drag_does_not_shrink_the_panel_first`)。
     ///
     /// 只在 [`Self::can_retarget`] 放行时生效。
     fn retarget_at(&mut self, from: f32, now: Instant) -> bool {

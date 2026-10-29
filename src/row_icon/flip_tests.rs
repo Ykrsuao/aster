@@ -70,7 +70,7 @@ fn the_half_turn_shows_the_back_by_reflecting_across_the_handle() {
 
 #[test]
 fn the_flip_never_enlarges_the_lens_or_escapes_its_icon_box() {
-    let half = crate::chrome::ICON_SIZE / 2.;
+    let half = crate::icon_asset::ICON_SIZE / 2.;
     for frame in 0..=360 {
         let delta = frame as f32 / 360.;
         for x in [-half, -half / 2., 0., half / 2., half] {

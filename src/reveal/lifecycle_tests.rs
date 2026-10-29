@@ -193,9 +193,8 @@ fn virtual_frames_align_normal_motion_size_and_stop_at_the_endpoint(cx: &mut Tes
     );
 }
 
-/// 运行中切换减少动态效果要落定当前意图，恢复动画不能让旧转场重新开始。
-#[gpui::test]
-fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut TestAppContext) {
+/// 普通动画下展开到一半:400ms 面板档走到 200ms,画面 40px。返回宿主、可视上下文与可变端点。
+fn opening_halfway(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext, Rc<Cell<f32>>) {
     cx.update(|cx| cx.set_reduce_motion(false));
     let (host, mut visual, _, extent) =
         mounted_with_timing(TargetState::Closed, 80., Timing::Panel, cx);
@@ -203,6 +202,13 @@ fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut T
     advance(cx, 200);
     assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
     assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(40.));
+    (host, visual, extent)
+}
+
+/// 展开途中切到减少动态效果要落定当前意图:立即画到完整宽度。
+#[gpui::test]
+fn reducing_motion_mid_opening_draws_the_full_extent_at_once(cx: &mut TestAppContext) {
+    let (host, mut visual, _) = opening_halfway(cx);
 
     // 只改变公开设置，由它触发刷新；不手动 draw 来替生产代码补通知。
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -216,6 +222,14 @@ fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut T
             .current_size(cx.background_executor().now())),
         80.
     );
+}
+
+/// 减少动态效果下重定端点立即画出新宽度;恢复动画不能让旧转场重新开始,
+/// 下一次收回从最新端点按普通动画走。
+#[gpui::test]
+fn restoring_motion_keeps_the_extent_retargeted_while_reduced(cx: &mut TestAppContext) {
+    let (host, mut visual, extent) = opening_halfway(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
 
     assert!(host.update(cx, |host, cx| {
         host.retarget_extent(
@@ -258,6 +272,7 @@ fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut T
         "恢复动画后静止的面板不应续排动画帧"
     );
 
+    // 收回从最新端点 60 起播,走到一半是 30,不是旧端点 80 的一半。
     host.update(cx, |host, cx| host.close(cx));
     advance(cx, 200);
     assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
@@ -267,6 +282,19 @@ fn changing_motion_preference_settles_and_preserves_the_latest_extent(cx: &mut T
             .current_size(cx.background_executor().now())),
         30.
     );
+    assert!(host.read_with(cx, |host, cx| host
+        .is_occupied(cx.background_executor().now())));
+}
+
+/// 收回途中切到减少动态效果:立即退出布局,占用同步释放。
+#[gpui::test]
+fn reducing_motion_mid_closing_leaves_the_layout_at_once(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (host, mut visual, _, _) = mounted_with_timing(TargetState::Open, 60., Timing::Panel, cx);
+    host.update(cx, |host, cx| host.close(cx));
+    advance(cx, 200);
+    assert!(visual.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+    assert_eq!(visual.debug_bounds("revealed").unwrap().size.width, px(30.));
     assert!(host.read_with(cx, |host, cx| host
         .is_occupied(cx.background_executor().now())));
 

@@ -64,6 +64,11 @@ pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel) -> E {
     element.shadow(level.shadows())
 }
 
+/// 主内容里 deferred 浮层的绘制档。输入卡与右面板同档,同档按注册顺序画,右面板因此
+/// 盖在输入卡上;左面板骑线的调宽柄再高一档(见 `drag_session::STRADDLE_PRIORITY`)。
+/// gpui-component 的弹层(100)与提示(200)远在其上。
+pub const CONTENT_FLOAT_PRIORITY: usize = 1;
+
 /// 图标的源规格与资源准备同处,这里保留布局侧的公共名字。
 pub use crate::icon_asset::ICON_SIZE;
 
@@ -88,6 +93,15 @@ pub const DIVIDER_W: f32 = 1.;
 /// 同一个 17px 曾经有两种编码——左柱写 `gap(px(17.))`,底栏写 `gap8 + 槽1 + gap8`,
 /// 只靠一句注释相连。现在左柱用这个派生值,改衬距时两边一起动。
 pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
+
+/// 与 13px 图标并排的界面文字字号(入口行、分组、托盘、快捷入口、标签栏标题),悬停提示
+/// 也跟这一档。取 12 而不是 13:13px 盒里 Lucide 的图形只有约 11–12px,13px 中文撑满整格,
+/// 并排时文字压过图标;也不把图标放大到 15 去配 13px 字。输入卡正文(14)、模式切换器(13)
+/// 与快捷键胶囊(10)各是自己的一档,不跟这里。
+pub const TEXT_SIZE: f32 = 12.;
+/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘 31、快捷入口
+/// 与标签栏 39),行盒居中才落整像素;偶数行盒坐在半像素上,文字发虚、与图标错半格。
+pub const TEXT_LINE_H: f32 = 17.;
 
 /// 悬停提示保留宽幅软阴影;输入卡改用 [`SurfaceLevel::InputCard`] 的贴边纸面阴影。
 fn card_shadow() -> Vec<BoxShadow> {
@@ -128,7 +142,7 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
         gpui_component::tooltip::Tooltip::new(text)
             .bg(rgb(theme::TOOLTIP_BG))
             .text_color(rgb(theme::TOOLTIP_TEXT))
-            .text_size(px(12.))
+            .text_size(px(TEXT_SIZE))
             .m(px(4.))
             .py_1()
             .px_2()
@@ -180,8 +194,9 @@ impl IconEmphasis {
 /// 凡走 [`IconEmphasis`] 的着色点共用一个,不随表面变(见 [`icon_shell`])。
 ///
 /// **是枚举而不是直接传 `u32`**:静置色只有两个合法值,裸 u32 让调用方能传进
-/// `theme::BORDER_STRONG` 之类,编译照过、测试照绿,只有肉眼能发现——同 CLAUDE.md 里
-/// `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型参数调换编译照过)。
+/// `theme::BORDER_STRONG` 之类,编译照过、测试照绿,只有肉眼能发现——同
+/// `docs/architecture/layers.md` 里 `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型
+/// 参数调换编译照过)。
 ///
 /// 也是**「卡上用哪一档」这个决定的唯一编码处**:输入卡底那一行有三个着色点
 /// (附件图标走 [`card_icon`]、模型选择器与卡底托盘自己设色),各写一份
@@ -471,10 +486,10 @@ fn icon_shell_with_content(
 #[cfg(test)]
 mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
-    // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 sidebar_panel.rs)。
+    // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 `sidebar_panel/entry.rs`)。
     use super::{
         elevated_surface, hover_ink, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W,
-        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE,
+        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE, TEXT_LINE_H,
     };
     use crate::icon_asset::ICON_STROKE_PX;
 
@@ -597,6 +612,19 @@ mod tests {
             "栏宽 {BAR_SIZE} 与图标盒 {ICON_SIZE} 的差是奇数,居中内缩 {ICON_INSET} 落在半像素上,整枚图标会发虚"
         );
         const { assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去") };
+    }
+
+    /// 与图标同行的文字行高必须是奇数:装它的行(入口行 27、托盘 31、快捷入口与标签栏 39)
+    /// 全是奇数高,偶数行盒居中会落在半像素上。托盘直接是栏高,所以第二条用 `BAR_SIZE`
+    /// 把这层关系写实。改行高时这条会先红。
+    #[test]
+    fn a_text_line_centred_beside_icons_lands_on_whole_pixels() {
+        assert_eq!(
+            TEXT_LINE_H % 2.,
+            1.,
+            "行高 {TEXT_LINE_H} 不是奇数,在奇数高的行里居中会落半像素"
+        );
+        assert_eq!(((BAR_SIZE - TEXT_LINE_H) / 2.).fract(), 0.);
     }
 
     /// 左柱与底栏的相邻图标目视距同源。写死 17 的话,改底栏衬距时左柱不会跟着动,

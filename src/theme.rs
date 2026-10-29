@@ -475,7 +475,8 @@ mod tests {
     #[test]
     fn the_resize_grip_stays_apart_from_the_scrollbar_and_darkens_when_held() {
         // 把手条与滚动条滑块都是贴面板右缘的竖条:同值时屏上分不清是哪根,
-        // `app/tests.rs` 按颜色认滑块与把手条的断言也会认错对象。
+        // 按颜色认滑块(`app/tests/session_lists.rs`)与把手条(`app/tests/left_panel.rs`)
+        // 的断言也会认错对象。
         for grip in [RESIZE_GRIP, RESIZE_GRIP_ACTIVE] {
             for thumb in [SCROLLBAR_THUMB, SCROLLBAR_THUMB_HOVER] {
                 assert_ne!(

@@ -7,7 +7,7 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 use crate::assets::icons;
 use crate::chrome::{
     card_icon, elevated_surface, hover_ink, refined_tooltip, IconSurface, SurfaceLevel, BAR_SIZE,
-    DEFAULT_PANEL_WIDTH, ICON_SIZE,
+    CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH, ICON_SIZE, TEXT_LINE_H, TEXT_SIZE,
 };
 use crate::project::Project;
 use crate::theme;
@@ -32,7 +32,7 @@ use crate::theme;
 ///
 /// 它只是**上限**,纸更窄时卡照旧自适应收窄(见 `CARD_MARGIN`)。所以它和 `CARD_MARGIN`
 /// 是两道闸:谁更紧谁生效。660 这档在常规窗口中仍由上限控制(见
-/// `app/tests.rs::the_input_card_stops_at_its_width_cap`;那条测试量到 left≠常量 就说明
+/// `app/tests/input_card.rs::the_input_card_stops_at_its_width_cap`;那条测试量到 left≠常量 就说明
 /// 边距那道闸已经接管,该往下收边距而不是继续调这里)。
 ///
 /// 偶数宽会不会落半像素:**不会**,只要主内容也是偶数宽。默认窗 1520、会话面板默认 210
@@ -79,7 +79,7 @@ const CARD_BORDER_W: f32 = 1.;
 /// 没有测试会告诉他总高变了多少。横向的上限(见 `CARD_MAX_W`)早就是常量 + 测试,
 /// 竖向却一直裸着——同一个几何两个待遇,这次补齐。
 ///
-/// 总高由 `app/tests.rs::the_input_card_height_follows_its_rhythm` 按同一套加法量。
+/// 总高由 `app/tests/input_card.rs::the_input_card_height_follows_its_rhythm` 按同一套加法量。
 pub(crate) const CARD_TOP_PAD: f32 = 14.;
 /// 文本行高。引擎默认 1.25rem=20,会让卡矮 3px,所以显式钉 23。
 pub(crate) const CARD_LINE_H: f32 = 23.;
@@ -119,7 +119,7 @@ pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 ///
 /// 成分之和是否等于它,由下面那条**编译期**自检守;渲染有没有真的按成分走,由
 /// `the_input_card_height_follows_its_rhythm` 守;渲染出来是不是这个数,由
-/// `app/tests.rs::the_input_card_stays_the_height_the_user_asked_for` 守。
+/// `app/tests/input_card.rs::the_input_card_stays_the_height_the_user_asked_for` 守。
 /// 三层缺一不可:少了编译期那条,把行高从 23 改成 30 会让成分与总高一起漂而测试全绿。
 pub(crate) const CARD_TOTAL_H: f32 = 151.;
 /// 底部图标行的高度 = 发送圆钮的直径,整行由它撑起来。
@@ -213,7 +213,7 @@ impl Render for AiInput {
         let card = v_flex()
             .id("input-card")
             // 与 `id` 同值:测试要量「卡片有没有被挤出主内容区」(见
-            // `app/tests.rs::exiting_fullscreen_never_pushes_the_input_card_out_of_the_content`),
+            // `app/tests/right_panel_layout.rs::fullscreen_never_moves_the_input_card`),
             // 而 `debug_bounds` 只认 `debug_selector`。
             .debug_selector(|| "input-card".into())
             // 宽度由外层共享给字标与卡片;卡高与输入行为仍在独立盒子内。
@@ -229,14 +229,14 @@ impl Render for AiInput {
             .on_mouse_down_out(|_, window, cx| window.blur(cx))
             // 托盘放在卡片下方,排在卡后绘制,盖住落向托盘的下方投影;卡顶与两侧
             // 保留投影(托盘在上方时为它裁掉的卡顶投影随之恢复)。
-            // 整体仍在独立层(1),提示在 gpui-component 的 200 层,仍在最上。
+            // 整体在主内容浮层档,提示在 gpui-component 的 200 层,仍在最上。
             .child(
                 deferred(
                     v_flex()
                         .child(input_card(&self.state, has_text))
                         .child(project_tray(&self.project, project_label)),
                 )
-                .with_priority(1),
+                .with_priority(CONTENT_FLOAT_PRIORITY),
             );
 
         v_flex()
@@ -277,7 +277,7 @@ fn model_selector() -> impl IntoElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis_middle()
-                .text_size(px(12.))
+                .text_size(px(TEXT_SIZE))
                 .child("Selecta Model"),
         )
         .child(
@@ -472,8 +472,8 @@ fn project_tray(
                         // 并排看文字压过图标(2026-09-22 用户反馈,与会话面板入口行、右面板
                         // 快捷入口同一轮改);行高钉 17,不取 18:31px 托盘里偶数行盒居中落
                         // 半像素((31-18)/2 = 6.5),文字发虚、与图标错半格,奇数才落整。
-                        .text_size(px(12.))
-                        .line_height(px(17.))
+                        .text_size(px(TEXT_SIZE))
+                        .line_height(px(TEXT_LINE_H))
                         .text_color(rgb(theme::TEXT_MUTED))
                         .group_hover("project-tray-hit", |s| s.text_color(rgb(hover_ink())))
                         .child(label),
