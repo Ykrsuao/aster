@@ -1,5 +1,5 @@
 Add-Type -AssemblyName System.Drawing
-$src = New-Object System.Drawing.Bitmap 'E:\rivus\.shot.png'
+$src = New-Object System.Drawing.Bitmap (Join-Path (Split-Path $PSScriptRoot -Parent) '.shot.png')
 
 function Measure-Rows([int]$y0, [int]$y1, [int]$ax0, [int]$ax1, [int]$bx0, [int]$bx1, [string]$title) {
     Write-Output "== $title  (y $y0..$y1; icon x $ax0..$ax1; text x $bx0..$bx1)"

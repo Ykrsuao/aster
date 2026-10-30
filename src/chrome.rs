@@ -136,7 +136,7 @@ pub fn install_tooltip_defaults(cx: &mut App) {
 }
 
 /// 精致 tooltip:白底浮层、12px 蓝灰字、圆角 6px、发丝边框、两层软阴影
-/// 比默认 tooltip 更轻、更贴合 Rivus 的视觉体系。
+/// 比默认 tooltip 更轻、更贴合 Zeno 的视觉体系。
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         gpui_component::tooltip::Tooltip::new(text)

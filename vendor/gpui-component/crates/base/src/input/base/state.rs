@@ -6680,7 +6680,7 @@ mod tests {
         );
     }
 
-    // Rivus 曾为此打过 vendor 补丁(重复聚焦把刚出现的光标反转为隐藏),上游 #3515
+    // Zeno 曾为此打过 vendor 补丁(重复聚焦把刚出现的光标反转为隐藏),上游 #3515
     // 已原样修掉、却没有对应测试;留着这条,刷新快照时上游改回去就会红。
     #[gpui::test]
     fn test_textarea_focus_immediately_shows_cursor(cx: &mut TestAppContext) {

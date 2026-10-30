@@ -106,9 +106,9 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
 fn pixel_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
-    let wordmark = bounds(&mut cx, "rivus-wordmark");
+    let wordmark = bounds(&mut cx, "zeno-wordmark");
     let card = bounds(&mut cx, "input-card");
-    assert_eq!(wordmark.size, size(px(223.), px(55.)));
+    assert_eq!(wordmark.size, size(px(199.), px(55.)));
     assert_eq!(card.top() - wordmark.bottom(), px(100.));
     assert_eq!(wordmark.center().x, card.center().x);
 }

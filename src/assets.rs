@@ -169,7 +169,7 @@ mod tests {
             .expect("组件库应有本地未覆盖的图标");
         let expected = gpui_kit_assets::Assets.load(&path).unwrap().unwrap();
         assert_eq!(super::Assets.load(&path).unwrap().unwrap(), expected);
-        let missing = "icons/rivus-missing-test.svg";
+        let missing = "icons/zeno-missing-test.svg";
         assert_eq!(
             super::Assets.load(missing).unwrap_err().to_string(),
             gpui_kit_assets::Assets

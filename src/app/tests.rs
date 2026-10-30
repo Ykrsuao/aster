@@ -1,6 +1,6 @@
 //! 根视图的整窗测试,按区域分文件;这里只放各区域共用的夹具与操作。
 
-use super::{Edge, RivusApp};
+use super::{Edge, ZenoApp};
 use crate::ai_input::CARD_MIN_W;
 use crate::chrome::BAR_SIZE;
 use crate::edge_gesture::PointerRegion;
@@ -33,14 +33,14 @@ fn panel_close_ms() -> u64 {
 }
 
 /// 1600×900 的默认窗口,减少动效,画好第一帧。
-fn open_app(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
+fn open_app(cx: &mut TestAppContext) -> (Entity<ZenoApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| RivusApp::new(window, cx));
+        let view = cx.new(|cx| ZenoApp::new(window, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -53,14 +53,14 @@ fn open_app(cx: &mut TestAppContext) -> (Entity<RivusApp>, VisualTestContext) {
 fn app_with_project(
     cx: &mut TestAppContext,
     project: Entity<Project>,
-) -> (Entity<RivusApp>, VisualTestContext) {
+) -> (Entity<ZenoApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| RivusApp::with_project(window, project, cx));
+        let view = cx.new(|cx| ZenoApp::with_project(window, project, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

@@ -48,8 +48,8 @@ impl Render for Wordmark {
         let ink_height = HEIGHT - PADDING * 2.0;
         div().flex().w_full().justify_center().child(
             div()
-                .id("rivus-wordmark")
-                .debug_selector(|| "rivus-wordmark".into())
+                .id("zeno-wordmark")
+                .debug_selector(|| "zeno-wordmark".into())
                 .w_full()
                 .max_w(px(ink_width))
                 .h(px(ink_height))

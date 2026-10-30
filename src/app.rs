@@ -20,7 +20,7 @@ use crate::title_bar::{logo_img, title_bar};
 #[cfg(test)]
 mod tests;
 
-pub struct RivusApp {
+pub struct ZenoApp {
     /// 三条边的透明让位块,下标 = [`Edge::index`]。
     ///
     /// 名字带 `spacer` 后缀是必要的:图层1 那三条栏的纯函数叫 `title_bar` /
@@ -46,7 +46,7 @@ pub struct RivusApp {
     gesture: EdgeGesture,
 }
 
-impl RivusApp {
+impl ZenoApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = cx.new(|_| Project::new());
         Self::with_project(window, project, cx)
@@ -275,7 +275,7 @@ impl RivusApp {
     }
 }
 
-impl Render for RivusApp {
+impl Render for ZenoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
         let surface = div()

@@ -36,10 +36,15 @@ fn boundaries(tracks: &[Track]) -> Vec<u64> {
 #[test]
 fn every_event_matches_the_approved_javascript_reference() {
     let motion = Motion::new();
-    assert_eq!(motion.cells.len(), 254);
+    assert_eq!(motion.cells.len(), 248);
     // 独立执行已确认 HTML 得到的全轨迹校验值，包含每个事件时刻、每颗方块位置及可见性。
-    // 变异：修改重建事件时刻，或把 preferences 中线改为整数除法，都会改变这些值。
-    let expected = [(58, 2_594_566_820), (62, 349_127_210), (62, 1_915_835_119)];
+    // 变异：修改重建事件时刻，或改动 preferences 的上下分界，都会改变这些值；四个字形
+    // 宽度都是偶数，把中线改成整数除法在这组字形上测不出来。
+    let expected = [
+        (50, 4_078_415_120),
+        (49, 1_582_885_312),
+        (49, 1_788_924_390),
+    ];
     for (sequence, &(count, expected_hash)) in expected.iter().enumerate() {
         let times = boundaries(&motion.rebuilds[sequence]);
         assert_eq!(times.len(), count);

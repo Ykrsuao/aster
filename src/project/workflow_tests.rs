@@ -105,7 +105,7 @@ impl WorkspaceDirectory {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = folder(&format!(
-            "rivus-project-registry-{}-{sequence}",
+            "zeno-project-registry-{}-{sequence}",
             std::process::id()
         ));
         fs::create_dir(&path).unwrap();
@@ -145,7 +145,7 @@ impl Render for FolderView {
 fn clearing_is_ignored_until_the_pending_pick_finishes(cx: &mut TestAppContext) {
     let (project, mut visual, picker) = setup(cx);
     let mut notifications = cx.notifications(&project);
-    let previous = folder("rivus-previous-workspace");
+    let previous = folder("zeno-previous-workspace");
 
     pick(&project, &mut visual);
     let first = picker.next_request();
@@ -159,13 +159,13 @@ fn clearing_is_ignored_until_the_pending_pick_finishes(cx: &mut TestAppContext) 
     assert_eq!(pending.initial_folder, Some(previous.clone()));
     cx.run_until_parked();
     project.update(cx, |project, cx| project.clear(cx));
-    assert_eq!(label(&project, cx), Some("rivus-previous-workspace".into()));
+    assert_eq!(label(&project, cx), Some("zeno-previous-workspace".into()));
     assert_eq!(notifications.next().now_or_never(), None);
     assert!(!picker.has_request());
 
     pending.finish(PickOutcome::Cancelled);
     cx.run_until_parked();
-    assert_eq!(label(&project, cx), Some("rivus-previous-workspace".into()));
+    assert_eq!(label(&project, cx), Some("zeno-previous-workspace".into()));
     assert_eq!(notifications.next().now_or_never(), None);
 
     project.update(cx, |project, cx| project.clear(cx));
@@ -219,10 +219,10 @@ fn choosing_and_clearing_refresh_the_rendered_folder_label(cx: &mut TestAppConte
     let root_label = if cfg!(windows) { r"C:\" } else { "/" };
     let mut previous = None;
     for (chosen, name) in [
-        (folder("rivus-workspace-one"), "rivus-workspace-one"),
-        (folder("rivus workspace two"), "rivus workspace two"),
+        (folder("zeno-workspace-one"), "zeno-workspace-one"),
+        (folder("zeno workspace two"), "zeno workspace two"),
         (
-            folder("rivus-parent").join("项目 资料").join(""),
+            folder("zeno-parent").join("项目 资料").join(""),
             "项目 资料",
         ),
         (PathBuf::from(root_label), root_label),
@@ -266,7 +266,7 @@ fn choosing_and_clearing_refresh_the_rendered_folder_label(cx: &mut TestAppConte
 
 #[gpui::test]
 fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestAppContext) {
-    for previous in [None, Some(folder("rivus-retained-workspace"))] {
+    for previous in [None, Some(folder("zeno-retained-workspace"))] {
         for ready_immediately in [false, true] {
             for outcome in [
                 PickOutcome::Cancelled,
@@ -284,7 +284,7 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
                 }
                 let expected = previous
                     .as_ref()
-                    .map(|_| "rivus-retained-workspace".to_string());
+                    .map(|_| "zeno-retained-workspace".to_string());
                 let expected_folders = previous.iter().cloned().collect::<Vec<_>>();
 
                 pick(&project, &mut visual);
@@ -318,8 +318,8 @@ fn cancellation_and_failure_preserve_the_folder_and_allow_retry(cx: &mut TestApp
 #[gpui::test]
 fn choosing_multiple_folders_keeps_their_full_paths_and_first_order(cx: &mut TestAppContext) {
     let (project, mut visual, picker) = setup(cx);
-    let first = folder("rivus-first-parent").join("same-name");
-    let second = folder("rivus-second-parent").join("same-name");
+    let first = folder("zeno-first-parent").join("same-name");
+    let second = folder("zeno-second-parent").join("same-name");
 
     for path in [&first, &second, &first] {
         let previous = selected(&project, cx);
@@ -513,7 +513,7 @@ fn a_late_result_does_not_keep_a_dropped_project_alive(cx: &mut TestAppContext) 
     cx.update(|_| {});
     assert!(weak.upgrade().is_none(), "等待选择结局不能强持有 Project");
 
-    pending.finish(PickOutcome::Chosen(folder("rivus-late-workspace")));
+    pending.finish(PickOutcome::Chosen(folder("zeno-late-workspace")));
     cx.run_until_parked();
     assert!(weak.upgrade().is_none());
     assert!(!picker.has_request());

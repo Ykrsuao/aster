@@ -1,6 +1,6 @@
-param([int]$x=0,[int]$y=869,[int]$w=170,[int]$h=31,[int]$zoom=8,[string]$out="E:\rivus\.crop.png")
+param([int]$x=0,[int]$y=869,[int]$w=170,[int]$h=31,[int]$zoom=8,[string]$out=(Join-Path (Split-Path $PSScriptRoot -Parent) '.crop.png'))
 Add-Type -AssemblyName System.Drawing
-$src=[System.Drawing.Image]::FromFile('E:\rivus\.shot.png')
+$src=[System.Drawing.Image]::FromFile((Join-Path (Split-Path $PSScriptRoot -Parent) '.shot.png'))
 $bmp=New-Object System.Drawing.Bitmap ($w*$zoom),($h*$zoom)
 $g=[System.Drawing.Graphics]::FromImage($bmp)
 $g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor

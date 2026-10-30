@@ -280,9 +280,8 @@ impl WorkspaceList {
         let (_, mut visual) = app_with_project(cx, project.clone());
         let fixed = FIXED.map(|selector| (selector, bounds(&mut visual, selector)));
         let mut folders = vec![selected.clone()];
-        folders.extend(
-            (0..LONG - 1).map(|index| selected.join(format!("rivus-long-sidebar-{index}"))),
-        );
+        folders
+            .extend((0..LONG - 1).map(|index| selected.join(format!("zeno-long-sidebar-{index}"))));
         let list = Self {
             project,
             selected,
