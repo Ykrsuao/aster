@@ -49,6 +49,8 @@ pub const ICON: u32 = 0x666666;
 pub const ICON_STRONG: u32 = 0x344054;
 /// OpenDesign 字标的墨色:OKLCH(0.34, 0.025, 250°) 转为 sRGB。
 pub const WORDMARK_INK: u32 = 0x2E3945;
+/// 左上角 Logo 的墨色:用户定的黑色版,纯黑。只由 `title_bar::logo_img` 引用。
+pub const LOGO_INK: u32 = 0x000000;
 /// 左柱「当前所在页」那一档(gray-900,与 ICON_STRONG 同族再深两级)。
 ///
 /// **比加深终点 `ICON_STRONG` 还深**,所以它压在悬停之上:悬停当前页不会把它拉浅

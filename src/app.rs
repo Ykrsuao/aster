@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex};
 
 use crate::ai_input::AiInput;
-use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE, ICON_INSET};
+use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE};
 use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
 use crate::edge_spacer::EdgeSpacer;
@@ -137,7 +137,7 @@ impl RivusApp {
             .absolute()
             .inset_0()
             .bg(rgb(theme::CHROME_BG))
-            // 左上角:唯一一枚 Logo(31×31 格,左 9、垂直居中)
+            // 左上角:唯一一枚 Logo(31×31 格,两向居中,与左柱图标同一条中轴)
             .child(
                 div()
                     .absolute()
@@ -147,7 +147,7 @@ impl RivusApp {
                     .h(px(BAR_SIZE))
                     .flex()
                     .items_center()
-                    .pl(px(ICON_INSET))
+                    .justify_center()
                     .child(logo_img()),
             )
             // 顶条:上缘 31px(拖拽区 + 窗控钮)

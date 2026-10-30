@@ -153,7 +153,7 @@ pub(crate) fn is_pixel_art(path: &str) -> bool {
     definition(path).recipe == Recipe::PixelArt
 }
 
-/// Logo 等非 SVG 资源不走图标准备,组件库回退也由应用读取者负责。
+/// `icons/` 以外的资源(包括 Logo 那枚 SVG)不走图标准备,组件库回退也由应用读取者负责。
 pub fn is_icon(path: &str) -> bool {
     path.starts_with("icons/") && path.ends_with(".svg")
 }

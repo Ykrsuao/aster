@@ -5,14 +5,23 @@ use crate::assets::{icons, LOGO};
 use crate::chrome::{hover_ink, IconSurface, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
 use crate::theme;
 
-/// 品牌 Logo 图(12×16):钉在图层1左上角的唯一一枚,纯展示。
+/// Logo 绘制盒:两边都是奇数,在 31 格里居中才落整像素;比例与资源画布的 viewBox
+/// 相同。两条都由本文件的测试守。
+const LOGO_W: f32 = 15.;
+const LOGO_H: f32 = 17.;
+
+/// 品牌 Logo(羚羊):钉在图层1左上角的唯一一枚,纯展示。
+///
+/// 用 `svg()` 不用 `img()`:`img` 按 SVG 画布自身尺寸的两倍栅格化(这枚上千像素宽),
+/// 再由 GPU 缩进十几像素的盒子;图集纹理没有 mipmap,线性采样每个像素只取 4 个纹素,
+/// 细角会缩成锯齿。`svg` 按绘制盒的两倍栅格化再降采样,与栏上图标同一条管线;它只取
+/// 覆盖率、按 `text_color` 上色,所以颜色看 `theme::LOGO_INK`,文件里的 fill 不参与绘制。
 pub fn logo_img() -> impl IntoElement {
-    img(LOGO)
-        .w(px(12.))
-        .h(px(16.))
-        // PNG 画布内容偏上(上留白 2px/下留白 4px):mt(2) 让墨水实际下移 1px 居中
-        .mt(px(2.))
-        .object_fit(ObjectFit::Contain)
+    svg()
+        .path(LOGO)
+        .w(px(LOGO_W))
+        .h(px(LOGO_H))
+        .text_color(rgb(theme::LOGO_INK))
 }
 
 /// 窗口控制按钮(— □ ×):自绘以统一进 chrome 的图标灰体系——组件版把颜色
@@ -112,4 +121,44 @@ pub fn title_bar(window: &Window) -> impl IntoElement {
                     true,
                 )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOGO_H, LOGO_W};
+    use crate::assets::{Embedded, LOGO};
+    use crate::chrome::BAR_SIZE;
+
+    /// Logo 在 31 格里两向居中:偏移不是整像素,整枚就坐在半像素上发虚。
+    #[test]
+    fn the_logo_is_centred_on_whole_pixels() {
+        for size in [LOGO_W, LOGO_H] {
+            assert_eq!(
+                ((BAR_SIZE - size) / 2.).fract(),
+                0.,
+                "Logo 边长 {size} 在 {BAR_SIZE} 格里居中会落半像素"
+            );
+        }
+    }
+
+    /// 绘制盒与资源画布同比例。GPUI 按盒宽等比栅格化 SVG,再以盒心为准贴图:比例对不上,
+    /// 栅格高就不是盒高的两倍,贴图溢出或缩进盒子,上下边落到半像素上发虚。
+    #[test]
+    fn the_logo_box_keeps_the_artwork_proportions() {
+        let file = Embedded::get(LOGO).expect("Logo 资源必须存在");
+        let svg = std::str::from_utf8(&file.data).expect("Logo 不是 UTF-8");
+        let key = r#"viewBox=""#;
+        let start = svg.find(key).expect("Logo 缺 viewBox") + key.len();
+        let end = start + svg[start..].find('"').expect("viewBox 没闭合");
+        let view_box: Vec<f32> = svg[start..end]
+            .split_whitespace()
+            .map(|value| value.parse().expect("viewBox 不是数字"))
+            .collect();
+        let (width, height) = (view_box[2], view_box[3]);
+        assert_eq!(
+            width * LOGO_H,
+            height * LOGO_W,
+            "Logo 画布 {width}×{height} 与绘制盒 {LOGO_W}×{LOGO_H} 比例不同"
+        );
+    }
 }

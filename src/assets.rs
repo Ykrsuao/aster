@@ -45,8 +45,9 @@ impl AssetSource for Assets {
 #[path = "../examples/svgsim/input.rs"]
 mod svgsim_input;
 
-/// 顶栏 Logo 位图:图层1 左上角唯一一枚(见 `title_bar::logo_img`)。
-pub const LOGO: &str = "titlebar-logo.png";
+/// 顶栏 Logo:图层1 左上角唯一一枚(见 `title_bar::logo_img`)。不在 `icons/` 下,
+/// 不走图标准备,原字节交给 GPUI。
+pub const LOGO: &str = "titlebar-logo.svg";
 
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
