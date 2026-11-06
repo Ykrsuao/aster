@@ -234,7 +234,7 @@ impl ComponentTooltip {
 // ── Managed tooltip trait ───────────────────────────────────────────────────
 // Local fork patch: upstream keeps this `pub(crate)` after migrating to the
 // window-level TooltipOverlay engine, leaving app authors no way to attach a
-// custom tooltip view to a plain div. Zeno re-exposes the trait as `pub` to
+// custom tooltip view to a plain div. Atlas re-exposes the trait as `pub` to
 // keep `managed_tooltip_at` available; the impl is otherwise unchanged.
 
 #[derive(Default)]

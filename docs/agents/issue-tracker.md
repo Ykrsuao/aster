@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-本仓库的 issue 与 PRD 都存为 GitHub issue(`Ykrsuao/Zeno`)。一切操作走 `gh` CLI——
+本仓库的 issue 与 PRD 都存为 GitHub issue(`Ykrsuao/Atlas`)。一切操作走 `gh` CLI——
 它在 clone 目录里会自己从 `git remote -v` 推断仓库,不用显式传 `--repo`。
 
 ## 约定

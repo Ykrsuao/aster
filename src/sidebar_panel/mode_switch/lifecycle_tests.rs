@@ -144,29 +144,14 @@ fn starts_in_work_without_scheduling_slider_frames(cx: &mut TestAppContext) {
 fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
     app.reduce_motion(true);
-    for selected in [
-        Some(PanelEntry::NewChat),
-        Some(PanelEntry::Archive),
-        Some(PanelEntry::Extensions),
-        None,
-    ] {
+    for selected in [Some(PanelEntry::NewChat), Some(PanelEntry::Projects), None] {
         app.select(selected);
         for mode in [Mode::Code, Mode::Work] {
             assert!(app.set_mode(mode));
             assert_eq!(app.view().current, mode);
-            assert_eq!(app.view().selected, selected, "共有入口和空选中必须保留");
+            assert_eq!(app.view().selected, selected, "入口和空选中必须保留");
         }
     }
-
-    assert!(app.select(Some(PanelEntry::Schedule)));
-    assert!(app.set_mode(Mode::Code));
-    assert_eq!(app.view().selected, Some(PanelEntry::NewChat));
-    assert!(app.set_mode(Mode::Work));
-    assert_eq!(
-        app.view().selected,
-        Some(PanelEntry::NewChat),
-        "切回不能恢复已回落的选中项"
-    );
 }
 
 #[gpui::test]
@@ -196,7 +181,7 @@ fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut Tes
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(app.view(), before);
 
-    assert!(app.select(Some(PanelEntry::Extensions)));
+    assert!(app.select(Some(PanelEntry::Projects)));
     assert_eq!(
         app.view().slider_position,
         before.slider_position,
@@ -231,7 +216,7 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
     for elapsed in [50, 250] {
         let mut app = Mounted::new(cx);
         app.set_mode(Mode::Code);
-        app.select(Some(PanelEntry::Extensions));
+        app.select(Some(PanelEntry::Projects));
         app.advance(elapsed);
         app.show(false);
         assert!(app.visual.debug_bounds("mode-slider").is_none());
@@ -239,7 +224,7 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
         app.advance(25);
         app.show(true);
         assert_eq!(app.view().current, Mode::Code);
-        assert_eq!(app.view().selected, Some(PanelEntry::Extensions));
+        assert_eq!(app.view().selected, Some(PanelEntry::Projects));
         app.assert_position(1.);
         app.assert_no_more_frames();
 

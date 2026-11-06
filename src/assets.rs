@@ -49,6 +49,10 @@ mod svgsim_input;
 /// 不走图标准备,原字节交给 GPUI。
 pub const LOGO: &str = "titlebar-logo.svg";
 
+/// 输入卡上方品牌组合里的羚羊(见 `wordmark::wordmark`)。路径与 [`LOGO`] 是同一条,
+/// 两份由 `wordmark.rs` 的测试对齐;同样不走图标准备。
+pub const WORDMARK_ANTELOPE: &str = "wordmark-antelope.svg";
+
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
 /// 路径原先是散在六个文件里的内联字面量,两个后果:
@@ -126,12 +130,12 @@ pub mod icons {
 
 #[cfg(test)]
 mod tests {
-    use super::{icons, Embedded, LOGO};
+    use super::{icons, Embedded, LOGO, WORDMARK_ANTELOPE};
 
     /// 对全部真实资源走 CLI 的文件读取入口,与应用最终交给 GPUI 的字节比较。
     /// 两侧共用 `icon_asset::load`,所以这里抓的是读取者分叉:CLI 读错目录、搜索拆层
     /// 读不到完整原图、尺寸取错;某枚图标登记了错的处理规则,两侧会一起错,那由
-    /// 各图标自己的栅格测试守(如扩展入口的逐格测试)。
+    /// 各图标自己的栅格测试守。
     #[test]
     fn svgsim_prepares_the_same_icons_as_the_application() {
         use gpui::AssetSource as _;
@@ -157,10 +161,12 @@ mod tests {
     fn images_and_component_assets_keep_their_original_loading_behavior() {
         use gpui::AssetSource as _;
 
-        assert_eq!(
-            super::Assets.load(LOGO).unwrap().unwrap(),
-            Embedded::get(LOGO).unwrap().data
-        );
+        for path in [LOGO, WORDMARK_ANTELOPE] {
+            assert_eq!(
+                super::Assets.load(path).unwrap().unwrap(),
+                Embedded::get(path).unwrap().data
+            );
+        }
         let path = gpui_kit_assets::Assets
             .list("icons/")
             .unwrap()
@@ -169,7 +175,7 @@ mod tests {
             .expect("组件库应有本地未覆盖的图标");
         let expected = gpui_kit_assets::Assets.load(&path).unwrap().unwrap();
         assert_eq!(super::Assets.load(&path).unwrap().unwrap(), expected);
-        let missing = "icons/zeno-missing-test.svg";
+        let missing = "icons/atlas-missing-test.svg";
         assert_eq!(
             super::Assets.load(missing).unwrap_err().to_string(),
             gpui_kit_assets::Assets
@@ -189,7 +195,7 @@ mod tests {
     /// **要用其中一枚:把它从这里搬进 `icon_asset::catalog`,渲染侧引名字。** 反过来,
     /// 某枚图标以后不再渲染了,`dead_code` 会先响一声,那时再搬回来。
     ///
-    /// archive 保留原版作拆层依据;归档入口分别渲染 archive-box 与 archive-lid。
+    /// 归档原图与盒盖拆层保留备查,恢复使用时按当前渲染需求重新登记。
     /// globe 是右面板「浏览器」行 2026-09-23 前用的那枚,13px 下太密被自绘的
     /// square-browser 换下(理由记在那个 svg 的头注释里),留着备查。
     /// bug / git-branch / list-tree / folder-tree 是同日删掉的底栏右组(调试 / Git /
@@ -206,11 +212,18 @@ mod tests {
         "icons/message-circle.svg",
         // 模式切换器 Chat 项用过的双气泡保留备查。
         "icons/messages-square.svg",
+        // 新聊天入口使用气泡图标,旧 square-pen 拆层保留备查。
+        "icons/square-pen-box.svg",
+        "icons/square-pen-nib.svg",
+        // 工作区标题只保留文字,加号资源留作备用。
+        "icons/plus.svg",
         "icons/file-diff.svg",
         "icons/folders.svg",
         "icons/square-browser.svg",
         "icons/origami.svg",
         "icons/archive.svg",
+        "icons/archive-box.svg",
+        "icons/archive-lid.svg",
         "icons/user-round.svg",
         "icons/globe.svg",
         "icons/bug.svg",
@@ -235,6 +248,10 @@ mod tests {
         "icons/reference-files.svg",
         "icons/reference-changes.svg",
         "icons/square-terminal.svg",
+        // 输入卡附件入口换成加号前用的回形针:13px 下四条平行斜线糊成一团实墨。
+        "icons/paperclip.svg",
+        // 左柱底部那枚 bolt(像设置的螺母):没接动作,用户要求移除。
+        "icons/bolt.svg",
     ];
 
     /// `assets/` 里应当有的全部文件 = 代码引用的 + 备而未渲的。
@@ -242,7 +259,7 @@ mod tests {
     /// 图标那一段来自 [`icons::ALL`](宏展开出来的),不再是手抄的第二份清单——
     /// 以前这里 34 行路径与六个渲染点各写一遍,两边漂了没人知道。
     fn registered() -> Vec<&'static str> {
-        let mut all = vec![LOGO];
+        let mut all = vec![LOGO, WORDMARK_ANTELOPE];
         all.extend_from_slice(icons::ALL);
         all.extend_from_slice(RESERVED);
         all
@@ -305,7 +322,7 @@ mod tests {
         };
         let (root, mut original) = parts("icons/archive.svg");
         let mut assembled = Vec::new();
-        for path in [icons::ARCHIVE_BOX, icons::ARCHIVE_LID] {
+        for path in ["icons/archive-box.svg", "icons/archive-lid.svg"] {
             let (layer_root, shapes) = parts(path);
             assert_eq!(layer_root, root, "{path} 改变了根样式");
             assembled.extend(shapes);
@@ -459,8 +476,7 @@ mod tests {
     /// - **源规格统一**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
     ///   1.5 / 1.4 / 1.67 之间调描边、加 viewBox 内缩,全是 13px 盒里直接栅格化时代的
     ///   补偿,吸附之后统统没有意义;默认线宽由 `icon_asset::ICON_STROKE_PX` 决定,
-    ///   加号在资源入口校正线宽,三点转成像素对齐的实心圆盘。唯一例外是扩展入口的
-    ///   手绘像素画(2026-10-26),它按图标盒作画,格式由加载时的 `pixel_art` 校验。
+    ///   附件加号在资源入口校正线宽,三点转成像素对齐的实心圆盘。
     /// - **吸附得了**:不认识的元素会让 `hint` 报错,运行时装载也报错,别等到屏上
     ///   看见一枚灰的才知道。
     /// - **吸附得对**:按登记表核对直线的像素中心;发送箭头为保持对称采用抗锯齿中轴,
@@ -473,16 +489,14 @@ mod tests {
         for path in Embedded::iter().filter(|p| icons::is_icon(p)) {
             let file = Embedded::get(&path).expect("iter 给出的路径必然能 get");
             let svg = std::str::from_utf8(&file.data).expect("svg 不是 UTF-8");
-            if !crate::icon_asset::is_pixel_art(&path) {
-                assert!(
-                    svg.contains(r#"viewBox="0 0 24 24""#),
-                    "{path}:不是统一的 24 网格"
-                );
-                assert!(
-                    svg.contains(r#"stroke-width="2""#),
-                    "{path}:源文件描边不是统一的 2"
-                );
-            }
+            assert!(
+                svg.contains(r#"viewBox="0 0 24 24""#),
+                "{path}:不是统一的 24 网格"
+            );
+            assert!(
+                svg.contains(r#"stroke-width="2""#),
+                "{path}:源文件描边不是统一的 2"
+            );
 
             let box_px = icons::box_px(&path);
             let hinted =
@@ -571,92 +585,6 @@ mod tests {
                     assert!(
                         (actual[i] - standard[i]).abs() < 0.01,
                         "外圈校正改动了内部短针 ({x},{y})",
-                    );
-                }
-            }
-        }
-    }
-
-    /// 扩展入口两层是按图标盒手绘的像素画(2026-10-26 用户要求重画),从实际资源入口
-    /// 栅格化后逐格锁住:改图必须同时改这里,吸附、渲染尺寸或加载接错都会在这里变红。
-    /// 图例:`#` 实像素,`c` 方块圆角 0.72,`e` 小圆四边两端 0.8,`h` 三角形斜边过渡 0.5。
-    ///
-    /// 另外单独守住用户逐轮定下的规则,免得有人连图带表一起改坏:不到一半的灰不画
-    /// (原版尖内、灰尾与圆内灰点发脏);斜边过渡两格合计一格墨(各 0.67 时用户说臃肿);
-    /// 三角形左右对称。全实像素的台阶「坑坑洼洼」、只补外拐角「像口钟」,这两版已经被否掉。
-    #[test]
-    fn the_extension_icon_keeps_its_hand_drawn_pixels() {
-        use gpui::AssetSource as _;
-
-        let legend = |cell: u8| match cell {
-            b'#' => 1.,
-            b'c' => 0.72,
-            b'e' => 0.8,
-            b'h' => 0.5,
-            _ => 0.,
-        };
-        // 两层叠放成一枚:三角形在上,第 0 行留空给悬停时整层上抬 1px。
-        let shapes = [
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".c###c..e#e..",
-            ".#...#.e...e.",
-            ".#...#.#...#.",
-            ".#...#.e...e.",
-            ".c###c..e#e..",
-            ".............",
-        ];
-        let triangle = [
-            ".............",
-            "......#......",
-            ".....#.#.....",
-            "....hh.hh....",
-            "....#...#....",
-            "....#####....",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-            ".............",
-        ];
-        for (path, rows) in [(icons::SHAPES, shapes), (icons::SHAPES_TRI, triangle)] {
-            let size = icons::box_px(path) as usize;
-            assert_eq!(rows.len(), size);
-            let actual = raster_coverage(&super::Assets.load(path).unwrap().unwrap(), size as u32);
-            let at = |x: usize, y: usize| actual[y * size + x];
-            for (y, row) in rows.iter().enumerate() {
-                for (x, cell) in row.bytes().enumerate() {
-                    let expected = legend(cell);
-                    assert!(
-                        (at(x, y) - expected).abs() < 0.01,
-                        "{path} ({x},{y}) 应为 {expected},实际 {}",
-                        at(x, y)
-                    );
-                    assert!(
-                        at(x, y) < 0.01 || at(x, y) > 0.49,
-                        "{path} ({x},{y}) 画了不到一半的灰 {}",
-                        at(x, y)
-                    );
-                }
-            }
-            if path == icons::SHAPES_TRI {
-                for y in 0..size {
-                    for x in 0..size {
-                        assert_eq!(at(x, y), at(size - 1 - x, y), "三角形在 ({x},{y}) 不对称");
-                    }
-                }
-                for (outer, inner) in [(4, 5), (8, 7)] {
-                    let ink = at(outer, 3) + at(inner, 3);
-                    assert!(
-                        (ink - 1.).abs() < 0.02,
-                        "斜边过渡合计 {ink} 格墨,应等于一格"
                     );
                 }
             }

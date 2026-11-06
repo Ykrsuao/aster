@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, Icon};
 
 use crate::assets::{icons, LOGO};
-use crate::chrome::{hover_ink, IconSurface, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
+use crate::chrome::{IconSurface, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
 use crate::theme;
 
 /// Logo 绘制盒:两边都是奇数,在 31 格里居中才落整像素;比例与资源画布的 viewBox
@@ -24,17 +24,14 @@ pub fn logo_img() -> impl IntoElement {
         .text_color(rgb(theme::LOGO_INK))
 }
 
-/// 窗口控制按钮(— □ ×):自绘以统一进 chrome 的图标灰体系——组件版把颜色
-/// 写死为主题前景色(近黑),与侧栏/底栏图标不一致;图标自绘在 Lucide 的 24 网格上
+/// 窗口控制按钮(— □ ×):自绘以统一尺寸、清晰度和独立的实墨色。
+/// 图标自绘在 Lucide 的 24 网格上
 /// (icons/window-*.svg,描边 2,与栏上其它图标同规格),装载时按 11px 盒做像素吸附
 /// (见 icon_hint.rs),组件库自带的三枚网格各异、缩小后发虚。点击/悬停命中交给系统窗口
 /// 控制区(WindowControlArea),与组件同机制,无需自己处理事件。
 ///
-/// 静置色从 [`IconSurface::Bar`] 取、悬停终点从 [`hover_ink`] 取,与栏上其它图标同一个枚举出
-/// ——以前这里自己引 `theme::ICON` / `ICON_STRONG`,绕开了 `chrome::IconEmphasis`。**两个值
-/// 分两个具名入口拿**:曾打包成 `bar_icon_ink() -> (u32, u32)`,元组两元素调换编译
-/// 照过、测试照绿,而这三枚钮没有任何测试盯颜色(2026-09-21 撤);两个入口的深浅关系由
-/// `chrome.rs` 的测试守。
+/// 常态与非关闭按钮的悬停色从 [`IconSurface::WindowControl`] 的具名入口取,
+/// 两档的深浅关系由 `chrome.rs` 的测试守。
 fn control_button(
     id: &'static str,
     icon_path: &'static str,
@@ -51,7 +48,10 @@ fn control_button(
             rgb(theme::WINDOW_CLOSE_HOVER_FG),
         )
     } else {
-        (rgb(theme::WINDOW_CTRL_HOVER_BG), rgb(hover_ink()))
+        (
+            rgb(theme::WINDOW_CTRL_HOVER_BG),
+            rgb(IconSurface::WindowControl.hovered()),
+        )
     };
     div()
         .id(id)
@@ -62,7 +62,7 @@ fn control_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .text_color(rgb(IconSurface::Bar.idle()))
+        .text_color(rgb(IconSurface::WindowControl.idle()))
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .window_control_area(area)
         // 11px 图标盒(尺寸在 assets::icons 登记表上,装载时按它吸附)在 31px 栏居中落半像素、

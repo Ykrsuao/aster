@@ -1,13 +1,14 @@
 use gpui::*;
-use gpui_component::{v_flex, Icon, Placement};
+use gpui_component::{v_flex, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{chrome_nav, IconSurface, BAR_SIZE, ICON_GAP, ICON_INSET, NAV_ITEM_INSET};
+use crate::chrome::{chrome_icon, chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET, NAV_ITEM_SIZE};
 use crate::page::{Page, Router};
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,顶部导航图标(Agent /
-/// 工作台 / 知识库)点击换页、当前页常亮并显示圆角底块;底部另放 Bolt 图标。
+/// 工作台 / 知识库 / 定时任务)点击换页、当前页常亮并显示圆角底块;
+/// 导航列末尾放静态三点入口,底部不放图标。
 /// 顶部不放 Logo 角格——Logo 是唯一一枚,由 app.rs 单独钉在图层1 左上角。
 ///
 /// **导航只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
@@ -27,32 +28,37 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
         .pt(px(10. - NAV_ITEM_INSET));
     for page in Page::ALL {
         let router = router.clone();
-        nav = nav.child(chrome_nav(
+        let item = chrome_nav(
             page.icon(),
             page.label(),
             Placement::Right,
             // 当前页的前景与圆角底块共用路由判据。
             page == current,
             move |_, cx| router.update(cx, |r, cx| r.go_to(page, cx)),
-        ));
+        );
+        nav = nav.child(match page.motion() {
+            Some(motion) => item.with_motion(motion),
+            None => item,
+        });
     }
+    nav = nav.child(
+        div()
+            // 与导航格同尺寸,槽高与中心间距一致。
+            .size(px(NAV_ITEM_SIZE))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(chrome_icon(icons::ELLIPSIS_RAIL, "更多", Placement::Right)),
+    );
     v_flex()
         .id("sidebar-rail")
         .w(px(BAR_SIZE))
         .h_full()
         .flex_none()
         .items_center()
-        // 底栏开关顶边上方留 ICON_GAP,两枚图标共用左栏中线与既有间距。
-        .pb(px(BAR_SIZE + ICON_GAP - ICON_INSET))
         // 顶部一格留白:避开图层1 左上角的 Logo 格(同为 BAR_SIZE 见方),
         // 导航图标从 y=42 开始
         .child(div().h(px(BAR_SIZE)))
         .child(nav)
-        .child(div().flex_1())
-        .child(
-            Icon::empty()
-                .path(icons::BOLT)
-                .size(px(icons::box_px(icons::BOLT)))
-                .text_color(rgb(IconSurface::Bar.idle())),
-        )
 }

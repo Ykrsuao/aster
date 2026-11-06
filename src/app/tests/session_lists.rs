@@ -1,181 +1,157 @@
-//! 面板列表区:分组标题的折叠命中区,以及长列表的滚动视口、滚动条与分界线。
+//! 面板工作区:标题折叠与搜索的独立命中,以及长列表的滚动视口、滚动条与分界线。
 
 use super::*;
 
-/// 分组标题的各个部件,以及另一个分组的空态(用来确认点击只折叠本组)。
-struct SectionHeader {
-    label: &'static str,
-    chevron: &'static str,
-    actions: &'static str,
-    empty: &'static str,
-    other_empty: &'static str,
+const WORKSPACE_LABEL: &str = "workspace-section-label";
+
+/// 工作区里有真实目录,标题折叠不能打开目录选择器。
+fn open_workspace(cx: &mut TestAppContext) -> VisualTestContext {
+    let project = cx.new(|_| {
+        Project::with_picker(Box::new(|_, _, _| {
+            panic!("工作区标题折叠不能打开目录选择器")
+        }))
+    });
+    project.update(cx, |project, cx| project.restore(std::env::temp_dir(), cx));
+    app_with_project(cx, project).1
 }
 
-const WORKSPACE_HEADER: SectionHeader = SectionHeader {
-    label: "workspace-section-label",
-    chevron: "workspace-section-chevron",
-    actions: "workspace-section-actions",
-    empty: "workspace-section-empty",
-    other_empty: "recent-section-empty",
-};
+/// 标题行上该能点中折叠的每一处,文字后的空白不能留点击死区。
+const HEADER_PARTS: [&str; 4] = ["文字", "文字后", "右侧空白", "右侧边缘"];
 
-const RECENT_HEADER: SectionHeader = SectionHeader {
-    label: "recent-section-label",
-    chevron: "recent-section-chevron",
-    actions: "recent-section-actions",
-    empty: "recent-section-empty",
-    other_empty: "workspace-section-empty",
-};
-
-/// 标题行上该能点中折叠的每一处,操作区前不能留点击死区。
-const HEADER_PARTS: [&str; 5] = ["文字", "箭头", "间隙", "右侧空白", "右侧边缘"];
-
-/// 标题行上 `part` 的点击位置。取操作区的实际边界，不拿 toggle 自身的宽度推导应可点击的空白。
-fn header_click(cx: &mut VisualTestContext, header: &SectionHeader, part: &str) -> Point<Pixels> {
-    let label = bounds(cx, header.label);
-    let chevron = bounds(cx, header.chevron);
-    let right = bounds(cx, header.actions).left();
+/// 标题折叠区的点击位置。右缘截止于搜索命中区,不把搜索当作折叠空白。
+fn header_click(cx: &mut VisualTestContext, part: &str) -> Point<Pixels> {
+    let label = bounds(cx, WORKSPACE_LABEL);
+    let right = bounds(cx, "workspace-section-search").left();
     match part {
         "文字" => label.center(),
-        "箭头" => chevron.center(),
-        "间隙" => point((label.right() + chevron.left()) / 2., label.center().y),
-        "右侧空白" => point((chevron.right() + right) / 2., label.center().y),
+        "文字后" => point(label.right() + px(1.), label.center().y),
+        "右侧空白" => point((label.right() + right) / 2., label.center().y),
         _ => point(right - px(1.), label.center().y),
     }
 }
 
-/// 从主区横向移到 `click` 再点一下。测试字体的“最近”字宽较窄，文字中心可能落在
-/// 左柱手势区；从主区瞬移进入，不给无关的边缘展开手势累计横向位移。
-fn approach_and_click_header(
-    cx: &mut VisualTestContext,
-    header: &SectionHeader,
-    click: Point<Pixels>,
-    context: &str,
-) {
-    let label = bounds(cx, header.label);
+/// 从主区瞬移进入标题,不给无关的边缘展开手势累计横向位移。
+fn approach_and_click_header(cx: &mut VisualTestContext, click: Point<Pixels>, context: &str) {
+    let label = bounds(cx, WORKSPACE_LABEL);
     let approach = point(bounds(cx, "content").center().x, click.y);
     cx.simulate_mouse_move(approach, None, Modifiers::none());
     cx.simulate_mouse_move(click, None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
-        bounds(cx, header.label),
+        bounds(cx, WORKSPACE_LABEL),
         label,
         "{context}: 点击前标题不应因边栏手势移动"
+    );
+    // 标题行只由折叠区与搜索首尾相接拼成:旁边再挂操作区(哪怕悬停前隐藏,隐藏时
+    // 仍占位)就会在两段之间或末端多出一截,这三条等式随之断开。
+    let header = bounds(cx, "workspace-section-header");
+    let toggle = bounds(cx, "workspace-section-toggle");
+    let search = bounds(cx, "workspace-section-search");
+    assert_eq!(
+        toggle.left(),
+        header.left(),
+        "{context}: 折叠区从标题行左缘起"
+    );
+    assert_eq!(toggle.right(), search.left(), "{context}: 搜索紧接折叠区");
+    assert_eq!(
+        search.right(),
+        header.right(),
+        "{context}: 搜索之后不该再有别的操作"
     );
     cx.simulate_click(click, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 标题的文字、箭头及右侧空白都能折叠,每次只折叠本组;再点一次恢复原样。
+/// 标题文字与搜索前的空白都能折叠工作区;搜索始终独立命中。
 #[gpui::test]
-fn every_part_of_a_section_header_folds_only_its_own_section(cx: &mut TestAppContext) {
-    let (_, mut cx) = open_app(cx);
+fn every_part_of_the_workspace_header_folds_its_folder_rows(cx: &mut TestAppContext) {
+    let mut cx = open_workspace(cx);
     for mode in ["panel-mode-work", "panel-mode-code"] {
         click_control(&mut cx, mode);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        for header in [&WORKSPACE_HEADER, &RECENT_HEADER] {
-            for part in HEADER_PARTS {
-                let label = bounds(&mut cx, header.label);
-                let chevron = bounds(&mut cx, header.chevron);
-                assert_eq!(label.center().y, chevron.center().y);
-                assert!(chevron.left() > label.right());
-                let context = format!("{mode}/{}/{part}", header.label);
-                let click = header_click(&mut cx, header, part);
-                let recent_top = bounds(&mut cx, "recent-section-toggle").top();
-                approach_and_click_header(&mut cx, header, click, &context);
-                assert!(
-                    cx.debug_bounds(header.empty).is_none(),
-                    "{context}: 点击 {click:?} 后分组应收起"
-                );
-                assert!(
-                    cx.debug_bounds(header.other_empty).is_some(),
-                    "另一个分组保持展开"
-                );
-
-                cx.simulate_click(click, Modifiers::none());
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                assert!(
-                    cx.debug_bounds(header.empty).is_some(),
-                    "{context}: 再次点击应恢复空态"
-                );
-                assert_eq!(bounds(&mut cx, "recent-section-toggle").top(), recent_top);
-            }
-        }
-    }
-}
-
-/// 收起的分组连同空态与组内间距一起卸载,不留空白占位:收起工作区时最近分组上移
-/// 18px 空态加 12px 间距,收起最近不动自己的标题。
-#[gpui::test]
-fn a_folded_section_leaves_no_placeholder(cx: &mut TestAppContext) {
-    let (_, mut cx) = open_app(cx);
-    for mode in ["panel-mode-work", "panel-mode-code"] {
-        click_control(&mut cx, mode);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        for (header, shift) in [(&WORKSPACE_HEADER, 30.), (&RECENT_HEADER, 0.)] {
-            let recent_top = bounds(&mut cx, "recent-section-toggle").top();
-            let click = header_click(&mut cx, header, "文字");
-            approach_and_click_header(&mut cx, header, click, mode);
-            assert_eq!(
-                recent_top - bounds(&mut cx, "recent-section-toggle").top(),
-                px(shift),
-                "{mode}/{}: 收起工作区应移除 18px 空态及 12px 间距，不能留下空白占位",
-                header.label
+        let label = bounds(&mut cx, WORKSPACE_LABEL);
+        let search = bounds(&mut cx, "workspace-section-search");
+        let toggle = bounds(&mut cx, "workspace-section-toggle");
+        assert_eq!(toggle.right(), search.left(), "搜索位于折叠区右侧");
+        assert!(search.left() > label.right());
+        assert_eq!(search.center().y, toggle.center().y);
+        click_control(&mut cx, "workspace-section-search");
+        assert!(cx.debug_bounds("workspace-folder-0-toggle").is_some());
+        for part in HEADER_PARTS {
+            let context = format!("{mode}/{WORKSPACE_LABEL}/{part}");
+            let click = header_click(&mut cx, part);
+            let folder = bounds(&mut cx, "workspace-folder-0-toggle");
+            approach_and_click_header(&mut cx, click, &context);
+            assert!(
+                cx.debug_bounds("workspace-folder-0-toggle").is_none(),
+                "{context}: 点击 {click:?} 后分组应收起"
             );
+            assert_eq!(bounds(&mut cx, "workspace-section-search"), search);
+            cx.simulate_click(search.center(), Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                cx.debug_bounds("workspace-folder-0-toggle").is_none(),
+                "{context}: 点击搜索不能展开工作区"
+            );
+
             cx.simulate_click(click, Modifiers::none());
             cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                cx.debug_bounds("workspace-folder-0-toggle").is_some(),
+                "{context}: 再次点击应恢复目录行"
+            );
+            assert_eq!(bounds(&mut cx, "workspace-folder-0-toggle"), folder);
         }
     }
 }
 
-/// 操作按钮不属于折叠命中区；隐藏内容不能因切模式或重开面板而复位。
+/// 收起工作区卸载目录和组内间距,只保留标题本身;空工作区也没有占位行。
 #[gpui::test]
-fn section_visibility_survives_mode_and_panel_changes_without_actions_toggling_it(
-    cx: &mut TestAppContext,
-) {
-    // 工作区加号已有真实行为；这里只验折叠命中区，不能启动系统选择器。
-    let project = cx.new(|_| {
-        Project::with_picker(Box::new(|_, _, _| {
-            Box::pin(async { PickOutcome::Cancelled })
-        }))
-    });
-    let (_, mut cx) = app_with_project(cx, project);
+fn a_folded_section_leaves_no_placeholder(cx: &mut TestAppContext) {
+    let (_, mut empty_cx) = open_app(cx);
+    assert_eq!(
+        bounds(&mut empty_cx, "workspace-section").bottom(),
+        bounds(&mut empty_cx, "workspace-section-toggle").bottom(),
+        "未添加目录时只保留工作区标题"
+    );
+    let mut cx = open_workspace(cx);
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        click_control(&mut cx, mode);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let title = bounds(&mut cx, "workspace-section-toggle");
+        let click = header_click(&mut cx, "文字");
+        approach_and_click_header(&mut cx, click, mode);
+        let section = bounds(&mut cx, "workspace-section");
+        assert_eq!(
+            section.size.height, title.size.height,
+            "{mode}: 收起工作区不能保留目录或组内间距的占位"
+        );
+        assert_eq!(section.top(), title.top());
+        cx.simulate_click(click, Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+}
+
+/// 隐藏内容不能因切模式或重开面板而复位,重新展开后目录仍在。
+#[gpui::test]
+fn section_visibility_survives_mode_and_panel_changes(cx: &mut TestAppContext) {
+    let mut cx = open_workspace(cx);
     click_control(&mut cx, "workspace-section-toggle");
     click_control(&mut cx, "panel-mode-code");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("workspace-section-empty").is_none());
-    assert!(cx.debug_bounds("recent-section-empty").is_some());
-
-    click_control(&mut cx, "recent-section-toggle");
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_none());
     click_control(&mut cx, "panel-mode-work");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("workspace-section-empty").is_none());
-    assert!(cx.debug_bounds("recent-section-empty").is_none());
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_none());
+    reopen_left_panel(&mut cx);
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_none());
 
     click_control(&mut cx, "workspace-section-toggle");
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let half_icon = px(crate::assets::icons::box_px(crate::assets::icons::PLUS)) / 2.;
-    for (actions, toggle) in [
-        ("workspace-section-actions", "workspace-section-toggle"),
-        ("recent-section-actions", "recent-section-toggle"),
-    ] {
-        let actions = bounds(&mut cx, actions);
-        let toggle = bounds(&mut cx, toggle);
-        assert_eq!(actions.left(), toggle.right(), "折叠区域应延伸到操作区前");
-        for x in [actions.left() + half_icon, actions.right() - half_icon] {
-            let click = point(x, actions.center().y);
-            // 操作图标先通过标题行 hover 显示，再发送实际点击。
-            cx.simulate_mouse_move(click, None, Modifiers::none());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.simulate_click(click, Modifiers::none());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            assert!(cx.debug_bounds("workspace-section-empty").is_some());
-            assert!(cx.debug_bounds("recent-section-empty").is_none());
-        }
-    }
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_some());
 
     reopen_left_panel(&mut cx);
-    assert!(cx.debug_bounds("workspace-section-empty").is_some());
-    assert!(cx.debug_bounds("recent-section-empty").is_none());
+    assert!(cx.debug_bounds("workspace-folder-0-toggle").is_some());
 }
 
 /// 本帧真实绘制的滚动条滑块;取色块,不复制组件内部的长度、位置或拖动公式。
@@ -248,7 +224,7 @@ fn scroll_wheel(visual: &mut VisualTestContext, position: Point<Pixels>) {
 }
 
 /// 滚动列表、拖动滑块都不能移动的固定内容。
-const FIXED: [&str; 9] = [
+const FIXED: [&str; 8] = [
     "input-card",
     "primary-body",
     "sidepanel",
@@ -256,11 +232,10 @@ const FIXED: [&str; 9] = [
     "panel-mode-work",
     "panel-mode-code",
     "panel-entry-new-chat",
-    "panel-entry-archive",
-    "panel-entry-extensions",
+    "panel-entry-projects",
 ];
 
-/// 长列表的文件夹数:选中的目录再加 30 个,足够把最近分组推出视口。
+/// 长列表的文件夹数:选中的目录再加 30 个,足够把末行推出视口。
 const LONG: usize = 31;
 
 /// 工作区列表夹具。打开时只有选中的那一个目录,固定内容的位置在这时记下;
@@ -280,8 +255,9 @@ impl WorkspaceList {
         let (_, mut visual) = app_with_project(cx, project.clone());
         let fixed = FIXED.map(|selector| (selector, bounds(&mut visual, selector)));
         let mut folders = vec![selected.clone()];
-        folders
-            .extend((0..LONG - 1).map(|index| selected.join(format!("zeno-long-sidebar-{index}"))));
+        folders.extend(
+            (0..LONG - 1).map(|index| selected.join(format!("atlas-long-sidebar-{index}"))),
+        );
         let list = Self {
             project,
             selected,
@@ -323,7 +299,7 @@ fn a_short_workspace_list_shows_no_scrollbar_or_divider(cx: &mut TestAppContext)
     );
 }
 
-/// 长列表只在自己的视口里排开:视口顶边平分扩展入口与工作区之间原有的间距,
+/// 长列表只在自己的视口里排开:视口顶边平分项目入口与工作区之间的间距,
 /// 固定内容不动;滚动条与视口等高,滑块与面板右缘留出 `EDGE_GAP`;停在顶部时不画分割线。
 #[gpui::test]
 fn a_long_workspace_list_lays_out_inside_its_own_viewport(cx: &mut TestAppContext) {
@@ -332,12 +308,12 @@ fn a_long_workspace_list_lays_out_inside_its_own_viewport(cx: &mut TestAppContex
     list.assert_fixed(&mut visual);
     let viewport = bounds(&mut visual, "sidebar-session-lists");
     let scrollbar_viewport = bounds(&mut visual, "sidebar-session-scrollbar-viewport");
-    let extensions = bounds(&mut visual, "panel-entry-extensions");
-    assert_eq!(viewport.top() - extensions.bottom(), px(12.));
+    let projects = bounds(&mut visual, "panel-entry-projects");
+    assert_eq!(viewport.top() - projects.bottom(), px(12.));
     assert_eq!(
         bounds(&mut visual, "workspace-section-toggle").top() - viewport.top(),
         px(12.),
-        "滚动边界应平分扩展与工作区之间原有的 24px 间距"
+        "滚动边界应平分项目与工作区之间的 24px 间距"
     );
     assert_eq!(scrollbar_viewport.top(), viewport.top());
     assert_eq!(scrollbar_viewport.bottom(), viewport.bottom());
@@ -359,7 +335,8 @@ fn the_scrollbar_thumb_length_follows_the_content(cx: &mut TestAppContext) {
     let (list, mut visual) = WorkspaceList::open(cx);
     list.show(&mut visual, LONG);
     let initial_thumb = scrollbar_thumb(&mut visual).expect("长列表应显示可拖动的滑块");
-    list.show(&mut visual, 16);
+    // 中间样本要减少内容且仍超出视口,才能验证滑块按比例变长。
+    list.show(&mut visual, LONG * 3 / 4);
     assert!(
         scrollbar_thumb(&mut visual)
             .expect("减少部分内容后列表仍可滚动")
@@ -378,12 +355,12 @@ fn only_the_wheel_inside_the_list_scrolls_it(cx: &mut TestAppContext) {
     let (list, mut visual) = WorkspaceList::open(cx);
     list.show(&mut visual, LONG);
     let viewport = bounds(&mut visual, "sidebar-session-lists");
-    let extensions = bounds(&mut visual, "panel-entry-extensions");
+    let projects = bounds(&mut visual, "panel-entry-projects");
     let first_folder = bounds(&mut visual, "workspace-folder-0-toggle");
     let middle_folder = bounds(&mut visual, "workspace-folder-4-toggle");
     let initial_thumb = scrollbar_thumb(&mut visual).expect("长列表应显示可拖动的滑块");
     for position in [
-        extensions.center(),
+        projects.center(),
         point(viewport.center().x, viewport.top() - px(1.)),
     ] {
         scroll_wheel(&mut visual, position);
@@ -422,7 +399,13 @@ fn dragging_the_thumb_scrolls_the_real_range(cx: &mut TestAppContext) {
     let viewport = bounds(&mut visual, "sidebar-session-lists");
     let scrollbar_viewport = bounds(&mut visual, "sidebar-session-scrollbar-viewport");
     let first_folder = bounds(&mut visual, "workspace-folder-0-toggle");
-    let scroll_extent = bounds(&mut visual, "recent-section-empty").bottom() - viewport.bottom();
+    // 调试接口要求静态选择器;测试只生成一次,末行仍从夹具目录数派生。
+    let last_folder: &'static str = format!("workspace-folder-{}-toggle", LONG - 1).leak();
+    let scroll_extent = visual
+        .debug_bounds(last_folder)
+        .expect("长列表的最后一个目录应存在")
+        .bottom()
+        - viewport.bottom();
     // 从滚轮滚过的位置接着拖:滚轮与滑块共用同一个滚动位置。
     scroll_wheel(&mut visual, viewport.center());
     let scrolled_thumb = scrollbar_thumb(&mut visual).expect("滚动后滑块应继续显示");
@@ -461,11 +444,12 @@ fn dragging_the_thumb_scrolls_the_real_range(cx: &mut TestAppContext) {
     draw(&mut visual);
     visual.simulate_mouse_up(bottom, MouseButton::Left, Modifiers::none());
     draw(&mut visual);
-    let recent = bounds(&mut visual, "recent-section-toggle");
-    let recent_empty = bounds(&mut visual, "recent-section-empty");
+    let last_folder = visual
+        .debug_bounds(last_folder)
+        .expect("滑块拖到底后最后一个目录应存在");
     assert!(
-        recent.top() >= viewport.top() && recent_empty.bottom() <= viewport.bottom(),
-        "把滑块拖到底必须能看到列表末尾的最近分组：视口 {viewport:?}，分组 {recent:?}，空态 {recent_empty:?}"
+        last_folder.top() >= viewport.top() && last_folder.bottom() <= viewport.bottom(),
+        "把滑块拖到底必须能看到最后一个目录：视口 {viewport:?}，目录 {last_folder:?}"
     );
     assert_eq!(
         scroll_divider(&mut visual),

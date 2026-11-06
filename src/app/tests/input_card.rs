@@ -35,7 +35,7 @@ fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
 /// 加起来,改完也没人告诉你总高变了多少。横向的上限早有常量 + 测试,竖向一直裸着。
 ///
 /// 加法逐项:顶留白 + 文本行 + **文本下方余量**(唯一的弹性段)+ 图标行 + 卡底留白,
-/// 再各加一条上下 1px 描边,加上卡底托盘(`BAR_SIZE`,与底栏同规格)。
+/// 再各加一条上下 1px 描边,加上独立的托盘底部空间(`TRAY_BOTTOM_H`)。
 /// 每一段都从 `ai_input` 的常量取,"2" 是上下两条描边。
 ///
 /// 这里**不再**重复断言「加法 == `CARD_TOTAL_H`」:那条已由 `ai_input.rs` 的
@@ -52,9 +52,8 @@ fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     use crate::ai_input::{
-        CARD_BOTTOM_PAD, CARD_ICON_ROW_H, CARD_LINE_H, CARD_TEXT_SLACK, CARD_TOP_PAD,
+        CARD_BOTTOM_PAD, CARD_ICON_ROW_H, CARD_LINE_H, CARD_TEXT_SLACK, CARD_TOP_PAD, TRAY_BOTTOM_H,
     };
-    use crate::chrome::BAR_SIZE;
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let card = bounds(&mut cx, "input-card");
@@ -64,7 +63,7 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
         + CARD_ICON_ROW_H
         + CARD_BOTTOM_PAD
         + 2.
-        + BAR_SIZE;
+        + TRAY_BOTTOM_H;
     assert_eq!(
         card.size.height,
         px(expected),
@@ -72,6 +71,19 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
         f32::from(card.size.height),
         expected
     );
+    // 托盘包住整个卡面,目录选择入口直接占用底部留出的空间。
+    let tray = bounds(&mut cx, "project-tray");
+    let surface = bounds(&mut cx, "input-card-surface");
+    let picker = bounds(&mut cx, "project-tray-hit");
+    assert_eq!(tray, card);
+    assert_eq!(surface.origin, tray.origin);
+    assert_eq!(surface.size.width, tray.size.width);
+    assert!(picker.left() >= tray.left());
+    assert!(picker.right() <= tray.right());
+    assert_eq!(picker.top(), surface.bottom());
+    assert_eq!(picker.bottom(), tray.bottom());
+    assert_eq!(picker.size.height, px(TRAY_BOTTOM_H));
+    assert_eq!(tray.size.height, surface.size.height + picker.size.height);
 }
 
 /// 卡高必须等于**用户点名的那个总高**(`CARD_TOTAL_H`),而不是「各段加起来是它自己」。
@@ -101,14 +113,49 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
     );
 }
 
-/// OD 的外扩画布只服务于归位路径，不能挤占字标与输入卡之间的净距。
+/// 长文件夹名在托盘里中段打点,点击组与文字都不越过托盘两侧的内衬。
+///
+/// 点击组曾用外边距让出衬距再叠 `max_w_full`:百分比上限不扣外边距,长名字把组推出
+/// 托盘右缘一个衬距,文字压过描边、点击区伸到托盘外。
 #[gpui::test]
-fn pixel_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
+fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!(
+        "atlas-tray-{}-{}",
+        std::process::id(),
+        "很长的工作文件夹名称".repeat(12)
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = cx.new(|_| Project::new());
+    let (_app, mut cx) = app_with_project(cx, project.clone());
+    project.update(&mut cx, |project, cx| project.restore(folder.clone(), cx));
+    settle(&mut cx);
+    let tray = bounds(&mut cx, "project-tray");
+    let hit = bounds(&mut cx, "project-tray-hit");
+    let text = bounds(&mut cx, "project-tray-text");
+    std::fs::remove_dir(&folder).ok();
+    let pad = px(crate::ai_input::CARD_HORIZONTAL_PAD);
+    assert_eq!(hit.left(), tray.left() + pad);
+    assert!(
+        hit.right() <= tray.right() - pad,
+        "点击组越过托盘右侧内衬:组右缘 {:?},托盘右缘 {:?}",
+        hit.right(),
+        tray.right()
+    );
+    assert!(text.right() <= hit.right());
+}
+
+/// 字标与输入卡保持 60px 净距、两者中线对齐;整组高度就是羚羊高,羚羊按画布原尺寸绘制。
+/// 标语宽度随系统字体而变,这里不量。
+#[gpui::test]
+fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
+    use crate::wordmark::{ANTELOPE_H, ANTELOPE_W};
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
-    let wordmark = bounds(&mut cx, "zeno-wordmark");
+    let wordmark = bounds(&mut cx, "atlas-wordmark");
+    let antelope = bounds(&mut cx, "atlas-wordmark-antelope");
     let card = bounds(&mut cx, "input-card");
-    assert_eq!(wordmark.size, size(px(199.), px(55.)));
-    assert_eq!(card.top() - wordmark.bottom(), px(100.));
+    assert_eq!(antelope.size, size(px(ANTELOPE_W), px(ANTELOPE_H)));
+    assert_eq!(wordmark.size.height, px(ANTELOPE_H));
+    assert_eq!(card.top() - wordmark.bottom(), px(60.));
     assert_eq!(wordmark.center().x, card.center().x);
 }

@@ -64,6 +64,7 @@ impl ModeSwitch {
         }
     }
 
+    /// 切模式只换模式与滑块;两种模式排同样的入口行,选中项原样保留。
     pub(super) fn set_mode(&mut self, mode: Mode, cx: &App) -> bool {
         if self.current == mode {
             return false;
@@ -75,9 +76,6 @@ impl ModeSwitch {
             started: cx.background_executor().now(),
         });
         self.current = mode;
-        if self.selected.is_some_and(|entry| !entry.visible_in(mode)) {
-            self.selected = Some(PanelEntry::NewChat);
-        }
         true
     }
 
@@ -130,7 +128,7 @@ impl ModeSwitch {
     }
 }
 
-/// 切换器的一项:图标 + 文字,选中侧着深色。
+/// 切换器的一项:图标 + 文字,当前模式通过滑块、深色与字重强调。
 ///
 /// 两项除模式/图标/文案外完全同构。抽出来不是为了省行数,是为了改样式时不会
 /// 只改一侧——原先两块 36 行逐字复制,漏改一处切换器就左右不对称。
@@ -142,12 +140,7 @@ fn mode_item(
     entity: &Entity<SidebarPanel>,
 ) -> impl IntoElement {
     let e = entity.clone();
-    // 图标与文字着同一档,一起亮灭:选中侧深字,未选侧灰字
-    let fg = rgb(if mode == current {
-        theme::ICON_STRONG
-    } else {
-        theme::PANEL_LABEL
-    });
+    let active = mode == current;
     h_flex()
         .id(match mode {
             Mode::Work => "panel-mode-work",
@@ -164,9 +157,12 @@ fn mode_item(
         .justify_center()
         .gap(px(6.))
         .relative()
-        .text_color(fg)
+        .text_color(rgb(if active {
+            theme::PANEL_ICON
+        } else {
+            theme::SWITCH_INACTIVE_INK
+        }))
         .cursor_pointer()
-        .hover(|s| s.text_color(rgb(theme::ICON_STRONG)))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             e.update(cx, |panel, cx| panel.set_mode(mode, cx))
         })
@@ -175,7 +171,12 @@ fn mode_item(
             div()
                 .text_size(px(13.))
                 .line_height(px(19.))
-                .font_weight(if mode == current {
+                .text_color(rgb(if active {
+                    theme::PANEL_TEXT
+                } else {
+                    theme::SWITCH_INACTIVE_INK
+                }))
+                .font_weight(if active {
                     FontWeight::MEDIUM
                 } else {
                     FontWeight::NORMAL
@@ -190,8 +191,11 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
     let mode = v.mode;
     let current = mode.current;
     let switcher_w = v.width - 2. * PANEL_GUTTER;
-    let switcher_h = 33.;
-    let inset = 3.;
+    let switcher_h = 31.;
+    // 四边共用内衬,让滑块在两端停靠时的侧边留白与上下相等。
+    let inset = 2.;
+    // 滑块圆角与槽同心:槽半径减去内衬,两端停靠时转角留白与直边一样宽。
+    let radius = 7.;
     let item_w = (switcher_w - 2. * inset) / 2.;
 
     h_flex()
@@ -201,7 +205,7 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
         .mx(px(PANEL_GUTTER))
         .mt(px(16.))
         .bg(rgb(theme::SWITCH_TRACK_BG))
-        .rounded(px(7.))
+        .rounded(px(radius))
         .p(px(inset))
         .relative()
         .child({
@@ -215,7 +219,7 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
                 .w(px(item_w))
                 .h(px(switcher_h - 2. * inset))
                 .bg(rgb(theme::SWITCH_SLIDER_BG))
-                .rounded(px(4.))
+                .rounded(px(radius - inset))
                 .border_1()
                 .border_color(rgba(theme::CARD_BORDER))
         })

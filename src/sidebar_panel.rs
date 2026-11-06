@@ -1,5 +1,5 @@
 //! 左侧会话面板:实体状态、开合与调宽、按页取内容。各块的渲染分在子模块里——入口行
-//! (`entry`)、模式切换器(`mode_switch`)、工作区与最近列表(`session_lists`)。
+//! (`entry`)、模式切换器(`mode_switch`)、工作区列表(`session_lists`)。
 
 mod entry;
 mod mode_switch;
@@ -14,7 +14,7 @@ use entry::{entry_rows, PanelEntry};
 use gpui::{prelude::FluentBuilder, *};
 use gpui_component::v_flex;
 use mode_switch::{mode_switcher, Mode, ModeSwitch, ModeView};
-use session_lists::{session_lists, HistoryView, ListSection};
+use session_lists::{session_lists, HistoryView};
 
 use crate::chrome::DEFAULT_PANEL_WIDTH;
 use crate::drag_session::{self, ResizeHost};
@@ -25,28 +25,27 @@ use crate::resize_drag::{ResizeAction, ResizeDrag};
 use crate::reveal::{
     self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
 };
-use crate::row_icon::{play_once, RowMotion};
 
 const REVEAL_KEY: &str = "sidepanel-reveal";
 const PANEL_GUTTER: f32 = 12.;
 const PANEL_CONTENT_INSET: f32 = 20.;
 /// 行内图标到文字的间距。入口行与文件夹行共用,两种行的文字因此落在同一列。
-const WORKSPACE_FOLDER_GAP: f32 = 8.;
+pub(crate) const WORKSPACE_FOLDER_GAP: f32 = 8.;
 const PANEL_ROW_PADDING: f32 = PANEL_CONTENT_INSET - PANEL_GUTTER;
 /// 入口行与文件夹行的行高。与 `chrome::TEXT_LINE_H` 同为奇数,文字行盒居中才落整像素。
-const PANEL_ROW_H: f32 = 27.;
+pub(crate) const PANEL_ROW_H: f32 = 27.;
 
 /// 会话列表面板(图层2"纸"上的真实面板,非三栏那种透明垫片):
 /// 由底栏 panel-left 点击开合(默认以最小宽度展开),展开时把主区 content 往右挤,
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
 ///
-/// **壳三页共用、内容随页变**(2026-09-01):宽度、用户拖出的值、开合动画状态都在
+/// **壳各页共用、内容随页变**(2026-09-01):宽度、用户拖出的值、开合动画状态都在
 /// 本实例上,切页不重建,所以拖宽与开合跨页保持。里面放什么由 [`panel_body`] 按页
-/// 取——当前只有 Agent 页有内容(模式切换器 + 入口行 + 列表区),工作台与知识库是纯
-/// 空色板,那两页的面板还没设计。
+/// 取——当前只有 Agent 页有内容(模式切换器 + 入口行 + 列表区),工作台、知识库与定时任务是纯
+/// 空色板,这几页的面板还没设计。
 ///
-/// **已知后果,刻意接受**:在那两页按底栏 panel-left 会开合出一条纯色空面板。壳共用
-/// 的代价;备选是那两页把开关变灰不可点,但「面板开着」是壳的状态而非页的状态,
+/// **已知后果,刻意接受**:在这几页按底栏 panel-left 会开合出一条纯色空面板。壳共用
+/// 的代价;备选是这几页把开关变灰不可点,但「面板开着」是壳的状态而非页的状态,
 /// 按页禁用会让开关的语义随页漂移。
 pub struct SidebarPanel {
     reveal: RevealController,
@@ -56,14 +55,11 @@ pub struct SidebarPanel {
     /// 当前在哪一页。**自己 read,不由根视图下传**:`Render` 里拿不到外部参数,
     /// 而根视图另存一份再 set 同步就是漂移的形状(理由见 `page.rs` 的 [`Router`])。
     router: Entity<Router>,
-    /// 与输入卡托盘共用,工作区加号沿用同一选择流程和重入保护。
+    /// 与输入卡托盘共用;文件夹行的新建经它选中目录,沿用同一套重入保护。
     project: Entity<Project>,
     mode_switch: ModeSwitch,
-    /// 各入口行的图标动效状态,下标 = [`PanelEntry::idx`]。
-    /// 悬停点起、定时器熄灭,不在鼠标离开时熄——见 [`SidebarPanel::play_row_motion`]。
-    row_motion: [RowMotion; PanelEntry::COUNT],
-    /// 默认展开;切换 Work/Code 或开合面板不重置列表分组。
-    sections_expanded: [bool; 2],
+    /// 默认展开;切换 Work/Code 或开合面板不重置工作区。
+    workspace_expanded: bool,
     /// 按完整目录分别记折叠状态；新增文件夹默认展开，不复位已有目录。
     collapsed_workspace_folders: HashSet<PathBuf>,
     /// 滚轮与滚动条共用位置，重绘和面板开合不复位。
@@ -124,8 +120,7 @@ impl SidebarPanel {
             router,
             project,
             mode_switch: ModeSwitch::new(),
-            row_motion: [RowMotion::default(); PanelEntry::COUNT],
-            sections_expanded: [true; 2],
+            workspace_expanded: true,
             collapsed_workspace_folders: HashSet::new(),
             session_scroll: ScrollHandle::default(),
             session_viewport: None,
@@ -174,9 +169,8 @@ impl SidebarPanel {
         }
     }
 
-    fn toggle_section(&mut self, section: ListSection, cx: &mut Context<Self>) {
-        let expanded = &mut self.sections_expanded[section.idx()];
-        *expanded = !*expanded;
+    fn toggle_workspace(&mut self, cx: &mut Context<Self>) {
+        self.workspace_expanded = !self.workspace_expanded;
         cx.notify();
     }
 
@@ -208,29 +202,15 @@ impl SidebarPanel {
         }
     }
 
-    /// 入口行图标的一次性动效:悬停进入时点起,定时器到点熄灭。
-    ///
-    /// 播放与定时收尾归 [`play_once`]；面板只选择本行固定的状态槽位。
-    fn play_row_motion(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
-        let i = entry.idx();
-        play_once(
-            self,
-            entry.icon(),
-            move |panel| &mut panel.row_motion[i],
-            cx,
-        );
-    }
-
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
     ///
-    /// 当前页由 `Render` 先 read 出来，目录与历史另取共享状态快照。
+    /// 当前页由 `Render` 先 read 出来，目录另取共享状态快照。
     fn view(&self, page: Page, mode: ModeView) -> PanelView {
         PanelView {
             width: self.resize.width(),
             page,
             mode,
-            row_motion: self.row_motion,
-            sections_expanded: self.sections_expanded,
+            workspace_expanded: self.workspace_expanded,
             session_scroll: self.session_scroll.clone(),
         }
     }
@@ -247,18 +227,17 @@ struct PanelView {
     /// 当前页,决定面板里放什么(见 [`panel_body`])。
     page: Page,
     mode: ModeView,
-    row_motion: [RowMotion; PanelEntry::COUNT],
-    sections_expanded: [bool; 2],
+    workspace_expanded: bool,
     session_scroll: ScrollHandle,
 }
 
-/// 面板内容(固定 width 宽):壳三页共用,里面放什么按页取。
+/// 面板内容(固定 width 宽):壳各页共用,里面放什么按页取。
 /// 面板与右侧 content 靠色差分界,不画竖线。
 /// 动画期间由外层裁切逐渐露出,内容不随宽度缩放。
 ///
 /// **穷尽 match 而不是 `if page == Agent`**:加页时编译器会在这里点一次「这一页
-/// 面板里放什么」,`if` 的 else 会静默把新页给成空板。工作台与知识库当前就是空板
-/// (2026-09-01 用户定的起点)——那两页的面板还没设计,先不摆占位内容。
+/// 面板里放什么」,`if` 的 else 会静默把新页给成空板。工作台、知识库与定时任务当前就是空板
+/// (2026-09-01 用户定的起点)——这几页的面板还没设计,先不摆占位内容。
 ///
 /// 这与图层2 白纸那边的 match(`app.rs`)是**两个决定**,当前答案相同只是巧合:
 /// 一页的纸与它的面板会各自演化,不该合成一个「这一页有没有内容」的谓词。
@@ -272,10 +251,10 @@ fn panel_body(
         Page::Agent => body
             .child(mode_switcher(&v, entity))
             .child(entry_rows(&v, entity))
-            // 列表区:两组在 Work/Code 模式下共用标题、空态文案与组内间距。
-            // 两组共用滚动区,历史条目多时不挤掉上方模式与新建入口。
+            // 工作区在 Work/Code 模式下共用目录与折叠状态。
+            // 目录共用滚动区,条目多时不挤掉上方模式与新建入口。
             .child(session_lists(&v, entity, history)),
-        Page::Workbench | Page::Library => body,
+        Page::Workbench | Page::Library | Page::Schedule => body,
     }
 }
 

@@ -22,35 +22,37 @@ pub const SCROLLBAR_THUMB_HOVER: u32 = 0xC4C4C4;
 /// 两者都是贴右缘的竖条,同值会让它们在屏上与测试里(按色找滑块)都分不清。
 pub const RESIZE_GRIP: u32 = 0xDADADA;
 pub const RESIZE_GRIP_ACTIVE: u32 = 0xADADAD;
-/// 卡片发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba),输入卡聚焦时也不加深。
-/// 实线灰边是"工具感"来源,浮起感交给阴影,边只留一根极淡的定形线。
+/// 浅色控件与托盘的发丝描边(#101828 @ 7%,0xRRGGBBAA,用 gpui::rgba)。
+/// 输入卡单独使用更清楚的 INPUT_CARD_BORDER。
 pub const CARD_BORDER: u32 = 0x10182812;
-/// 卡片阴影(#101828 低透明度,0xRRGGBBAA,用 gpui::rgba):
+/// 输入卡的 1px 常态描边(#101828 @ 14%,0xRRGGBBAA),聚焦时也不加深。
+pub const INPUT_CARD_BORDER: u32 = 0x10182824;
+/// 输入卡的两层柔影共用此色(#101828 @ 8%,0xRRGGBBAA):
+/// 贴边层下移 1px/模糊 3px,远影层下移 4px/模糊 12px,扩展均为 0。
+/// 托盘自身不投影,输入卡的阴影几何由 ai_input.rs 独立设置。
+pub const INPUT_CARD_SHADOW: u32 = 0x10182814;
+/// 悬停提示阴影(#101828 低透明度,0xRRGGBBAA,用 gpui::rgba):
 /// 近层贴触(小偏移小模糊)+ 远层环境(大偏移大模糊),两层才有"浮"的体积感。
 pub const CARD_SHADOW_NEAR: u32 = 0x1018280D;
 pub const CARD_SHADOW_FAR: u32 = 0x1018280F;
-/// 大面积浮起表面的贴触与环境阴影,与输入卡共用墨色族。
+/// 大面积浮起表面的贴触与环境阴影,与悬停提示共用墨色族。
 pub const SURFACE_SHADOW_NEAR: u32 = 0x10182818;
 pub const SURFACE_SHADOW_FAR: u32 = 0x10182810;
-/// 输入卡保留同族阴影,透明度减半;不连带改变纸面与提示框。
-pub const INPUT_SHADOW_NEAR: u32 = 0x1018280C;
-pub const INPUT_SHADOW_FAR: u32 = 0x10182808;
 /// 发送按钮底色与悬停底色(gray-900 / gray-800)。
 pub const SEND_BG: u32 = 0x111827;
 pub const SEND_BG_HOVER: u32 = 0x1F2937;
 /// 发送钮上的箭头:墨底上的反白前景。
 pub const SEND_FG: u32 = 0xFFFFFF;
-/// 图层1 三条栏的图标静置灰。**只由 `chrome::IconSurface::Bar` 引用**:栏上任何着色点——左柱与
-/// 底栏经 `chrome::icon_shell` 一族、顶栏窗控钮经 `IconSurface::Bar.idle()`——都从 chrome 取,
-/// 不直接引这个令牌(2026-09-20 收口,此前顶条自己引)。
-/// 中性灰,不属下面那族蓝灰;图层2 卡上那一档走 `TEXT_MUTED`,分工见 `chrome::IconSurface`。
+/// 左柱与底栏的图标静置灰,只由 `chrome::IconSurface::Bar` 引用。
+/// 窗控钮、卡面与托盘分别使用独立前景令牌,由 `chrome::IconSurface` 统一取色。
 pub const ICON: u32 = 0x666666;
-/// 悬停 / active 的加深终点。chrome 图标、卡上图标、面板选中行共用一个终点。
+/// 栏图标悬停与 active 的加深终点,卡面与面板各自使用独立令牌。
 pub const ICON_STRONG: u32 = 0x344054;
-/// OpenDesign 字标的墨色:OKLCH(0.34, 0.025, 250°) 转为 sRGB。
-pub const WORDMARK_INK: u32 = 0x2E3945;
 /// 左上角 Logo 的墨色:用户定的黑色版,纯黑。只由 `title_bar::logo_img` 引用。
 pub const LOGO_INK: u32 = 0x000000;
+/// 输入卡上方品牌组合(羚羊 + 标语)的墨色。与左上角 Logo 同一个:两只羚羊同屏,
+/// 颜色不同就像两个标志。只由 `wordmark::wordmark` 引用。
+pub const WORDMARK_INK: u32 = LOGO_INK;
 /// 左柱「当前所在页」那一档(gray-900,与 ICON_STRONG 同族再深两级)。
 ///
 /// **比加深终点 `ICON_STRONG` 还深**,所以它压在悬停之上:悬停当前页不会把它拉浅
@@ -61,20 +63,15 @@ pub const LOGO_INK: u32 = 0x000000;
 pub const ICON_CURRENT: u32 = 0x101828;
 /// 左柱当前页的中性浅灰底块,无描边和阴影。
 pub const NAV_CURRENT_BG: u32 = 0xDCDCDC;
-/// 次级前景那一档蓝灰(gray-500,与 ICON_STRONG 同族)。共用**同一个令牌**:
-/// 会话面板未选中行的图标与文字、输入卡卡底那一行(附件图标 +
-/// 模型选择器)与项目托盘的静置色。
-///
-/// 卡上与栏上的静置图标继续分档;纯白背景上的附件图标取较浅一档,避免常亮感。
-/// 要「卡上 = 面板未选中行」这条关系由编译期保证,
-/// 所以是共用令牌而不是两个等值常量——同下面 TEXT_PLACEHOLDER「语义一致就该同色」
-/// 那条纪律。哪个表面取哪一档收在 `chrome::IconSurface` 一处,详见 `chrome::card_icon`。
-pub const TEXT_MUTED: u32 = 0x667085;
-/// 白色输入卡的占位提示(gray-400 与 gray-300 之间)。
-/// 面板空态是需要读出的状态,在灰底上另用 PANEL_EMPTY_TEXT,不沿用这档弱提示。
+/// 输入卡与托盘的文字和静置图标共用实墨色,避免同一行的前景各自漂移。
+pub const CARD_INK: u32 = 0x303030;
+/// 卡面与托盘悬停加深,不通过描边或背景改变图标分量。
+pub const CARD_INK_HOVER: u32 = 0x101010;
+/// 白色输入卡的占位提示,使用浅灰以区别于正文和控件文字。
+/// 面板文字独立使用 PANEL_TEXT,不沿用这档弱提示。
 /// `main.rs` 的 `muted_foreground` 覆盖也引用本常量。
 pub const TEXT_PLACEHOLDER: u32 = 0xB4BCC8;
-/// 输入卡与主内容同为纯白,通过发丝边框和统一的纸面阴影区分。
+/// 输入卡与主内容同为纯白,通过独立的清晰边框、轻影和托盘底色区分。
 pub const INPUT_BG: u32 = 0xFFFFFF;
 /// 输入光标 gray-600:#344054 看着近黑、品牌蓝太跳,取中间档。
 /// 由 `main.rs` 覆盖进 gpui-component 全局主题(与 TEXT_PLACEHOLDER 同为三槽之一,
@@ -82,58 +79,59 @@ pub const INPUT_BG: u32 = 0xFFFFFF;
 pub const CARET: u32 = 0x475467;
 
 // ── 会话面板内容与反馈 ─────────────────────────────────────────────────
-/// 分组标题与未选中模式的文字:低色度深灰,不改变输入卡与栏上的前景档位。
-pub const PANEL_LABEL: u32 = 0x535862;
-/// 灰纸上的空态:比标题安静。2026-09-19 用户要求「没有项目 / 无任务」浅一些,
-/// 连调五轮(对比度 4.63 → 4.18 → 3.49 → 2.56 → 2.12 → 1.85)。**教训是小步调不出来**:
-/// 前几轮每次只抬 7 级明度,用户连回「还是太明显」「没啥变化」——屏幕上看不出,
-/// 反倒让人怀疑改动没生效(实测是生效的:空态最深像素精确等于本值的绿通道)。
-/// 五轮都**只沿明度抬、色相偏移不动**(R=G−7、B=R+17 六段一致),所以它始终是同一族
-/// 蓝灰在变淡,不是一路换成另一种灰。
-///
-/// 与 PANEL_SIDE_BG 的对比度 1.85:1 **远低于 AA 的 4.5:1**,这一档由用户连看真机定:
-/// 空态是「这里暂时没东西」的弱提示,读得出即可,不该与标题争视线。
-/// 这条豁免**只给空态**——同文件 tests 那张表里的其余面板文字继续守 4.5:1。
-///
-/// **这一档已顶到天花板**:再浅一档(G≥188)就比输入卡占位符 `TEXT_PLACEHOLDER` 还浅,
-/// 越过 `panel_empty_text_stays_quieter_than_its_heading` 守的那条语义序(空态比占位符
-/// 安静,因为占位符在纯白卡上、空态在灰纸上)。要再浅就得先决定那条序怎么改。
-pub const PANEL_EMPTY_TEXT: u32 = 0xB1B8C2;
+/// 选中入口、目录名称与当前模式的文字使用实墨色,不继承图标强调档。
+pub const PANEL_TEXT: u32 = 0x202020;
+/// 未选中入口的文字与图标共用浅灰,悬停也保持此档以突出当前选择。
+pub const ENTRY_INACTIVE_INK: u32 = 0x666666;
+/// 工作区标题与右侧搜索共用浅灰,悬停不加深,以区别于入口和目录名称。
+pub const PANEL_LABEL: u32 = 0x707070;
+/// 选中项目入口、当前模式、目录与行尾操作共用静置图标色,均保持清晰。
+pub const PANEL_ICON: u32 = 0x303030;
+/// 常规面板图标的悬停加深色。
+pub const PANEL_ICON_HOVER: u32 = 0x101010;
+/// 选中的新聊天图标保持近黑色,与未选中入口的浅灰形成层次。
+pub const NEW_CHAT_ICON: u32 = 0x101010;
+/// 选中的新聊天悬停继续加深,保持清楚的可点反馈。
+pub const NEW_CHAT_ICON_HOVER: u32 = 0x000000;
 
 // 以中间纸 PANEL_SIDE_BG 的**绿通道**(0xF6F6F6 → G=246)为基准记亮度差:
-// 悬停 Δ6(G=240)/ 选中 Δ11(G=235)/ 按下 Δ17(G=229),三档递进。
-// 悬停与纸面同为中性灰,选中/按下仅留轻微冷调;不再沿用旧暖纸面的米色反馈。
-// 色差、低色度与文字对比度由本模块末尾的测试一起守住。
+// 悬停 Δ12(G=234),选中 Δ17(G=229),常驻底框比悬停反馈更深一档。
+// 悬停与选中都和纸面保持中性灰,只用深浅区分两种反馈。
+// 色差、中性与文字对比度由本模块末尾的测试一起守住。
 /// 悬停:中性平铺底色,不额外浮起。
-pub const ROW_BG_HOVER: u32 = 0xF0F0F0;
-/// 选中:轻冷灰底,配合入口文字字重标示当前项,常驻不随光标走。
-pub const ROW_BG_SELECTED: u32 = 0xE9EBED;
-/// 按压:瞬间再深一档,点击有落点感,松手即转选中态。
-pub const ROW_BG_ACTIVE: u32 = 0xE3E5E7;
+pub const ROW_BG_HOVER: u32 = 0xEAEAEA;
+/// 选中:常驻浅灰圆角底框,不改变字号或文字字重。
+pub const ROW_BG_SELECTED: u32 = 0xE5E5E5;
 
 // ── 模式切换器(Work / Code)─────────────────────────────────────────
-/// 槽底:中性灰,比中间纸深半档(G=238,Δ8),显形但不抢眼。
-pub const SWITCH_TRACK_BG: u32 = 0xEEEEEE;
+/// 槽底:中性灰,比中间纸深一档(G=232,Δ14),清楚衬出白色滑块。
+pub const SWITCH_TRACK_BG: u32 = 0xE8E8E8;
+/// 未选模式的图标与文字使用同一浅色,只在切换为当前模式后加深。
+pub const SWITCH_INACTIVE_INK: u32 = 0x666666;
 /// 滑块:纯白,只用发丝描边定形,不再叠一层阴影。
 pub const SWITCH_SLIDER_BG: u32 = 0xFFFFFF;
 
 // ── 自绘窗控钮 ─────────────────────────────────────────────────────────
+/// 窗控图标的常态实墨色,在浅灰顶栏上保持清楚。
+pub const WINDOW_CTRL_INK: u32 = 0x303030;
+/// 最小化与最大化图标悬停时继续加深;关闭图标使用独立的反白前景。
+pub const WINDOW_CTRL_INK_HOVER: u32 = 0x101010;
 /// 最小化/最大化悬停底:中性灰,只作命中反馈,不进暖调阶梯。以栏底 CHROME_BG 的
 /// 绿通道记差,取 Δ20(G=216)。
 ///
 /// 起初的 #E9E9E9 是照暖灰栏底 #F2F1ED 定的(Δ8);2026-09-13 栏底换成中性灰 #ECECEC 时
 /// 它没跟着重算,只剩 Δ3,悬停在屏上等于消失——2026-09-23 用户以为窗控钮根本没有悬停。
 /// 重定时先提 Δ10,用户回「明显一点」,
-/// 于是直接翻倍:小步调在屏上看不出来(PANEL_EMPTY_TEXT 那五轮的教训)。
+/// 于是直接翻倍:小步调在屏上看不出来。
 /// Δ 由 `window_control_hover_tracks_the_chrome_bg` 守,改栏底而忘了它时那条先红。
 pub const WINDOW_CTRL_HOVER_BG: u32 = 0xD8D8D8;
 /// 关闭钮悬停:沿用 Windows 惯例的红底白叉。
 pub const WINDOW_CLOSE_HOVER_BG: u32 = 0xC42B1C;
 pub const WINDOW_CLOSE_HOVER_FG: u32 = 0xFFFFFF;
 
-/// Tooltip 配色:白底浮层,文字用 ICON_STRONG 蓝灰(比纯黑柔,比 ICON 灰实)。
-pub const TOOLTIP_BG: u32 = 0xFFFFFF;
-pub const TOOLTIP_TEXT: u32 = 0x344054;
+/// 悬停提示统一使用黑底白字,与浅色界面形成清楚的对比。
+pub const TOOLTIP_BG: u32 = 0x000000;
+pub const TOOLTIP_TEXT: u32 = 0xFFFFFF;
 
 #[cfg(test)]
 mod tests {
@@ -230,20 +228,9 @@ mod tests {
 
     #[test]
     fn panel_row_feedback_deltas_track_panel_side_bg() {
-        // 三档反馈底色以 PANEL_SIDE_BG 的绿通道为基准记差,递进 6 / 11 / 17。
-        // 改 PANEL_SIDE_BG 而忘了重算三档,这里会红。
-        let base = g(PANEL_SIDE_BG);
-        for (name, hex, delta) in [
-            ("悬停 ROW_BG_HOVER", ROW_BG_HOVER, 6),
-            ("选中 ROW_BG_SELECTED", ROW_BG_SELECTED, 11),
-            ("按下 ROW_BG_ACTIVE", ROW_BG_ACTIVE, 17),
-        ] {
-            assert_eq!(
-                base - g(hex),
-                delta,
-                "{name} 相对面板底的 Δ 应为 {delta},实为 {}",
-                base - g(hex),
-            );
+        // 悬停与选中底色以 PANEL_SIDE_BG 的绿通道为基准记差。
+        for (color, delta) in [(ROW_BG_HOVER, 12), (ROW_BG_SELECTED, 17)] {
+            assert_eq!(g(PANEL_SIDE_BG) - g(color), delta);
         }
     }
 
@@ -267,32 +254,25 @@ mod tests {
 
     #[test]
     fn panel_controls_match_the_neutral_paper() {
-        for color in [ROW_BG_HOVER, SWITCH_TRACK_BG] {
-            assert_eq!(r(color), g(color), "悬停与切换槽应保持中性灰");
-            assert_eq!(g(color), b(color), "悬停与切换槽不应偏黄或偏蓝");
-        }
-        for (name, hex) in [
-            ("选中 ROW_BG_SELECTED", ROW_BG_SELECTED),
-            ("按下 ROW_BG_ACTIVE", ROW_BG_ACTIVE),
-        ] {
-            assert!(
-                r(hex) <= g(hex) && g(hex) <= b(hex) && (2..=6).contains(&(b(hex) - r(hex))),
-                "{name} 只保留轻微冷调:B-R={},不应退回高色度底色",
-                b(hex) - r(hex),
-            );
+        for color in [ROW_BG_HOVER, ROW_BG_SELECTED, SWITCH_TRACK_BG] {
+            assert_eq!(r(color), g(color), "行反馈底色与切换槽应保持中性灰");
+            assert_eq!(g(color), b(color), "行反馈底色与切换槽不应偏黄或偏蓝");
         }
     }
 
     #[test]
     fn panel_text_is_readable_on_each_surface() {
         for (name, foreground, background) in [
-            ("入口", TEXT_MUTED, PANEL_SIDE_BG),
+            ("选中入口", PANEL_TEXT, PANEL_SIDE_BG),
+            ("未选中入口", ENTRY_INACTIVE_INK, PANEL_SIDE_BG),
+            ("未选中入口悬停", ENTRY_INACTIVE_INK, ROW_BG_HOVER),
             ("分组标题", PANEL_LABEL, PANEL_SIDE_BG),
-            ("未选中模式", PANEL_LABEL, SWITCH_TRACK_BG),
-            ("选中模式", ICON_STRONG, SWITCH_SLIDER_BG),
-            ("悬停入口", ICON_STRONG, ROW_BG_HOVER),
-            ("选中入口", ICON_STRONG, ROW_BG_SELECTED),
-            ("按下入口", ICON_STRONG, ROW_BG_ACTIVE),
+            ("未选中模式", SWITCH_INACTIVE_INK, SWITCH_TRACK_BG),
+            ("选中模式", PANEL_TEXT, SWITCH_SLIDER_BG),
+            ("悬停入口", PANEL_TEXT, ROW_BG_HOVER),
+            ("选中入口", PANEL_TEXT, ROW_BG_SELECTED),
+            ("输入文字与图标", CARD_INK, INPUT_BG),
+            ("托盘文字与图标", CARD_INK, PANEL_SIDE_BG),
         ] {
             let ratio = contrast(foreground, background);
             assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");
@@ -300,56 +280,20 @@ mod tests {
     }
 
     #[test]
-    fn panel_empty_text_stays_quieter_than_its_heading() {
-        assert!(luminance(PANEL_EMPTY_TEXT) > luminance(PANEL_LABEL));
-        assert!(luminance(PANEL_EMPTY_TEXT) < luminance(TEXT_PLACEHOLDER));
-    }
-
-    /// 空态**不在** `panel_text_is_readable_on_each_surface` 那张表里:2026-09-19
-    /// 用户要求「没有项目 / 无任务」浅一些,连调五轮后它成了唯一被允许低于 AA 的面板
-    /// 文字(取值、五轮数字与色相理由见 PANEL_EMPTY_TEXT 注释)。这条守两件事:
-    /// ① 浅是有地板的——跌到 1.8:1 以下就成「屏上几乎看不见」,那不是「浅一些」;
-    /// ② 它确实低于 4.5:1——有人把它调回 AA 那一档时,这条会红,提醒他连注释一起改。
-    #[test]
-    fn panel_empty_text_is_lightly_lit_but_has_a_floor() {
-        let ratio = contrast(PANEL_EMPTY_TEXT, PANEL_SIDE_BG);
-        assert!(
-            ratio >= 1.8,
-            "空态对比度 {ratio:.2}:1 跌破 1.8:1,已经读不出来了——「浅一些」不该走到这一步",
-        );
-        assert!(
-            ratio < 4.5,
-            "空态对比度 {ratio:.2}:1 又回到 AA 了。若这是有意收回 2026-09-19 那次变浅,\
-             把这条测试与 PANEL_EMPTY_TEXT 的注释一起改,别只动颜色",
-        );
-    }
-
-    #[test]
-    fn the_card_idle_grey_is_lighter_than_the_bar_idle_grey() {
-        // 「卡上静置图标比栏上浅一档」是 chrome::IconSurface 两个变体存在的前提
-        // (2026-08-30:同一个 ICON 在纯白卡上与底的亮度差 153、在当时的暖灰栏底上只有 137,
-        // 现栏底 CHROME_BG 下是 134;卡上因此显重、被读成选中态)。谁传哪一档由类型守,但**哪一档更浅**得靠这条——
-        // 把 TEXT_MUTED 调得比 ICON 深,两个变体就白分了,而编译器不会响。
-        assert!(
-            g(TEXT_MUTED) > g(ICON),
-            "卡上那档(TEXT_MUTED G={})必须比栏上那档(ICON G={})浅,否则 IconSurface 的两个变体失去意义",
-            g(TEXT_MUTED),
-            g(ICON),
-        );
-    }
-
-    #[test]
     fn both_idle_greys_darken_toward_the_same_endpoint() {
-        // 悬停 / active 的加深终点只有一个,两档静置色都必须比它浅——否则「悬停加深」
-        // 在某个表面上会变成「悬停变浅」。凡走 chrome::IconEmphasis 的着色点共用 ICON_STRONG
-        // 这一点由 chrome::icon_shell 不把该档交给调用方来保证(骨架外的走 chrome::hover_ink),
-        // 这里守的是方向。
-        for (name, idle) in [("栏上 ICON", ICON), ("卡上 TEXT_MUTED", TEXT_MUTED)] {
+        // 各表面的静置色独立,悬停都必须向更深的前景变化。
+        for (name, idle, hovered) in [
+            ("栏图标", ICON, ICON_STRONG),
+            ("窗控图标", WINDOW_CTRL_INK, WINDOW_CTRL_INK_HOVER),
+            ("卡面与托盘", CARD_INK, CARD_INK_HOVER),
+            ("面板图标", PANEL_ICON, PANEL_ICON_HOVER),
+            ("新聊天图标", NEW_CHAT_ICON, NEW_CHAT_ICON_HOVER),
+        ] {
             assert!(
-                g(idle) > g(ICON_STRONG),
-                "{name}(G={})必须比加深终点 ICON_STRONG(G={})浅,否则悬停会变浅",
+                g(idle) > g(hovered),
+                "{name}(G={})必须比悬停终点(G={})浅,否则悬停会变浅",
                 g(idle),
-                g(ICON_STRONG),
+                g(hovered),
             );
         }
     }
@@ -365,7 +309,7 @@ mod tests {
             g(ICON_CURRENT),
             g(ICON_STRONG),
         );
-        // 与 ICON_STRONG / TEXT_MUTED 同属蓝灰族:三档是同一条阶梯上的三级,
+        // 与 ICON_STRONG 同属蓝灰族,保持当前页与栏悬停的色温一致。
         // 换成中性灰或带别的色温就不再是「同一件事的不同强度」了。
         assert!(
             b(ICON_CURRENT) - r(ICON_CURRENT) >= 6,
@@ -375,37 +319,19 @@ mod tests {
     }
 
     #[test]
-    fn the_card_idle_grey_shares_the_panel_row_hue_family() {
-        // 「卡上静置图标 = 面板未选中行图标」这条关系由**共用同一个令牌**保证,
-        // 所以没什么可断言的;这里守的是它确实属于蓝灰族(B>R),不是中性灰——
-        // 有人把它调回 #666666 那样的中性灰,与面板那族的色温分工就没了,
-        // 而「共用令牌」这条性质还在,不会有别的东西响。
-        assert!(
-            b(TEXT_MUTED) - r(TEXT_MUTED) >= 6,
-            "TEXT_MUTED 褪成中性灰了:B-R={},与 ICON_STRONG 的蓝灰族对不上",
-            b(TEXT_MUTED) - r(TEXT_MUTED),
-        );
-        assert_eq!(
-            r(ICON),
-            b(ICON),
-            "ICON 是刻意的中性灰(R=B),改成带色温的话它与 TEXT_MUTED 的分工要重新想",
-        );
-    }
-
-    #[test]
     fn switch_track_sits_one_step_below_the_panel() {
-        // 模式切换器槽底:比面板底深半档(Δ8),显形但不抢眼。
+        // 模式切换器槽底以面板底记差,保持 14 级中性灰层次。
         assert_eq!(
             g(PANEL_SIDE_BG) - g(SWITCH_TRACK_BG),
-            8,
-            "槽底相对面板底的 Δ 应为 8,实为 {}",
+            14,
+            "槽底相对面板底的 Δ 应为 14,实为 {}",
             g(PANEL_SIDE_BG) - g(SWITCH_TRACK_BG),
         );
     }
 
     #[test]
     fn slider_and_card_sit_at_the_top_of_the_ladder() {
-        // 主内容、输入卡与滑块都取纯白,层次由阴影和边框体现。
+        // 主内容、输入卡与滑块都取纯白;卡面用独立轻影与描边,滑块只用边框定形。
         assert_eq!(INPUT_BG, CONTENT_BG, "输入卡与主内容同为纯白");
         assert_eq!(SWITCH_SLIDER_BG, INPUT_BG, "滑块应与输入卡同取纯白顶档");
     }

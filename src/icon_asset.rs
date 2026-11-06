@@ -1,13 +1,14 @@
 //! 图标资源准备:按资源路径决定尺寸、描边、吸附策略与派生图层。
 //!
 //! 应用的 Embedded 与 svgsim 的文件读取共用此入口。读取者只负责路径到原始字节,
-//! 搜索必须先吸完整图再拆层、归档必须吸附后裁切这些顺序都留在这里。
-//! 本模块不依赖 GPUI;单 binary crate 的验收工具通过 #[path] 复用同一份代码。
+//! 搜索必须先吸完整图再拆层的准备顺序留在这里。
+//! 几何吸附复用纯算法,不另加图像依赖。
+//! 单 binary crate 的验收工具通过 #[path] 复用同一份代码。
 
 use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
-    hint, hint_close_cross, hint_dots, hint_ring_edges, pixel_art, with_stroke_width, HintSpec,
+    hint, hint_close_cross, hint_dots, hint_ring_edges, with_stroke_width, HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -43,15 +44,21 @@ pub const ICON_STROKE_PX: f32 = 1.;
 macro_rules! catalog {
     ($declare:ident) => {
         $declare! {
-            // ── 左柱导航与底部图标(sidebar.rs) ──
+            // ── 左柱导航(sidebar.rs) ──
             SPARKLE = "sparkle";
             LAYOUT_DASHBOARD = "layout-dashboard";
             LIBRARY = "library";
-            BOLT = "bolt";
+            // 定时任务页:表盘静止,悬停时指针转一圈(拆层理由见 row_icon.rs)。
+            CLOCK_DIAL = "clock-dial" => RingEdges;
+            CLOCK_HANDS = "clock-hands";
+            // 左栏三点使用导航的默认盒宽,点距随盒宽吸附,不缩放列表里的 17px 版本。
+            ELLIPSIS_RAIL = "ellipsis-rail" => Dots;
 
             // ── 底栏(status_bar.rs);面板开关图标随开合翻转 ──
             PANEL_LEFT = "panel-left";
             PANEL_LEFT_FILLED = "panel-left-filled";
+
+            // ── 工作区标题(sidebar_panel/session_lists.rs);镜圈翻转,手柄静止 ──
             SEARCH = "search";
             SEARCH_HANDLE = "search-handle" => SearchHandle;
             SEARCH_LENS = "search-lens" => SearchLens;
@@ -65,36 +72,30 @@ macro_rules! catalog {
             // ── 输入卡(ai_input.rs) ──
             // 发送圆钮里的箭头比 chrome 图标大一号
             ARROW_UP = "arrow-up" @ 14. => PreserveGeometry;
-            PAPERCLIP = "paperclip";
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
             CODE_XML = "code-xml";
 
-            // 17px 盒内的加号墨迹为 11px,与工作区 12px 中文的实际字形高度一致。
-            PLUS = "plus" @ 17., 1.2;
-            // 同组的三点与加号共用盒高,保持垂直中心一致。
+            // 附件保留 17px 盒与圆头,使用 1.2px 描边保持清楚的分量。
+            PLUS_ATTACHMENT = "plus-attachment" @ 17., 1.2;
+            // 三点的 17px 盒也作为目录行尾操作的共用命中尺寸。
             ELLIPSIS = "ellipsis" @ 17. => Dots;
-            // 最近分组的新建按钮使用完整原图,保持静态。
+            // 工作文件夹行的新建按钮使用完整原图,保持静态。
             SQUARE_PEN = "square-pen";
 
-            // ── 会话面板入口行的分层动效(规格见 row_icon.rs) ──
-            SQUARE_PEN_BOX = "square-pen-box";
-            SQUARE_PEN_NIB = "square-pen-nib";
-            ARCHIVE_BOX = "archive-box" => ArchiveBox;
-            ARCHIVE_LID = "archive-lid";
-            CLOCK_DIAL = "clock-dial" => RingEdges;
-            CLOCK_HANDS = "clock-hands";
-            // 扩展入口两层按图标盒手绘像素画,逐轮取舍记在两个 svg 的头注释里。
-            SHAPES = "shapes" => PixelArt;
-            SHAPES_TRI = "shapes-tri" => PixelArt;
+            // ── 会话面板入口行(sidebar_panel/entry.rs) ──
+            // 新聊天与项目使用静态 Lucide 原版。
+            MESSAGE_SQUARE_PLUS = "message-square-plus";
+            COMPUTER = "computer";
 
             // ── 多处共用 ──
             // 下拉箭头:输入卡的模型选择器,比 chrome 图标小一号
             CHEVRON_DOWN = "chevron-down" @ 12.;
-            // folder 两枚:输入卡项目托盘悬停换脸。
+            // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";
             FOLDER_OPEN = "folder-open";
+            FOLDER_TRAY = "folder-tray" @ 14.;
             // 清除:项目托盘已选文件夹时图标变 ×
             X = "x";
         }
@@ -108,9 +109,7 @@ enum Recipe {
     Dots,
     CloseCross,
     RingEdges,
-    PixelArt,
     PreserveGeometry,
-    ArchiveBox,
     SearchHandle,
     SearchLens,
 }
@@ -145,12 +144,6 @@ self::catalog!(define_specs);
 /// 同一份尺寸供界面布局与原图对照使用;正式准备直接使用完整登记规则。
 pub fn spec(path: &str) -> HintSpec {
     definition(path).spec
-}
-
-/// 手绘像素画不是 Lucide 原版,源文件按图标盒作画;资源测试据此分开校验两类源格式。
-#[cfg(test)]
-pub(crate) fn is_pixel_art(path: &str) -> bool {
-    definition(path).recipe == Recipe::PixelArt
 }
 
 /// `icons/` 以外的资源(包括 Logo 那枚 SVG)不走图标准备,组件库回退也由应用读取者负责。
@@ -203,24 +196,10 @@ pub fn load<B: AsRef<[u8]>>(
             Recipe::Dots => hint_dots(svg, prepared.spec),
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
-            Recipe::PixelArt => pixel_art(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),
             _ => hint(svg, prepared.spec),
         };
-        let mut result = result.with_context(|| format!("{path} 吸附失败"))?;
-        if definition.recipe == Recipe::ArchiveBox {
-            // 箱体吸附后顶部一行与闭合盖底重合。只保留其下的箱体,开盖轻抬
-            // 1px 即能分开;闭合时盖底补齐原轮廓。裁切边界不能再吸到半像素。
-            let top = ((8. * prepared.spec.box_px / 24.).floor() + 1.) * 24. / prepared.spec.box_px;
-            let root = result.find("<svg ").context("归档箱体缺少 svg 根元素")?;
-            let body = root + result[root..].find('>').context("归档箱体根元素未闭合")? + 1;
-            let clip = format!(
-                r#"<defs><clipPath id="archive-body-clip"><rect x="0" y="{top}" width="24" height="24"/></clipPath></defs><g clip-path="url(#archive-body-clip)">"#,
-            );
-            result.insert_str(body, &clip);
-            result = result.replace("</svg>", "</g></svg>");
-        }
-        result
+        result.with_context(|| format!("{path} 吸附失败"))?
     };
     Ok(Some(prepared))
 }

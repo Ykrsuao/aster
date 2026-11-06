@@ -19,21 +19,15 @@ fn search_icon() -> RowIcon {
     }
 }
 
-#[derive(Default)]
+/// 挂触发元素的夹具;播放状态与生产一样住在独立的 `Entity<RowMotion>` 里。
 struct Host {
-    motions: [RowMotion; 2],
+    motion: Entity<RowMotion>,
     trigger_visible: bool,
 }
 
-impl Host {
-    fn request(&mut self, slot: usize, cx: &mut Context<Self>) {
-        play_once(self, search_icon(), move |host| &mut host.motions[slot], cx);
-    }
-}
-
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let motion = self.motion.clone();
         div()
             .size_full()
             .flex()
@@ -46,23 +40,16 @@ impl Render for Host {
                     .size(px(20.))
                     .on_hover(move |hovered, _, cx| {
                         if *hovered {
-                            entity.update(cx, |host, cx| host.request(0, cx));
+                            play_once(&motion, search_icon(), cx);
                         }
                     })
             }))
     }
 }
 
-fn request_slot(host: &Entity<Host>, slot: usize, cx: &mut TestAppContext) {
-    host.update(cx, |host, cx| host.request(slot, cx));
+fn request(motion: &Entity<RowMotion>, cx: &mut TestAppContext) {
+    cx.update(|cx| play_once(motion, search_icon(), cx));
     // 先让真实异步任务登记定时器，后续才按该次等待推进虚拟时钟。
-    cx.run_until_parked();
-}
-
-fn request_bare(host: &Entity<RowMotion>, cx: &mut TestAppContext) {
-    host.update(cx, |motion, cx| {
-        play_once(motion, search_icon(), |motion| motion, cx);
-    });
     cx.run_until_parked();
 }
 
@@ -74,14 +61,19 @@ fn advance(cx: &TestAppContext, milliseconds: u64) {
     cx.run_until_parked();
 }
 
-fn mounted(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
+fn mounted(cx: &mut TestAppContext) -> (Entity<Host>, Entity<RowMotion>, VisualTestContext) {
+    let motion = cx.new(|_| RowMotion::default());
     let window = cx.open_window(size(px(100.), px(100.)), |_, _| Host {
+        motion: motion.clone(),
         trigger_visible: true,
-        ..Host::default()
     });
     let host = window.root(cx).unwrap();
     cx.run_until_parked();
-    (host, VisualTestContext::from_window(window.into(), cx))
+    (
+        host,
+        motion,
+        VisualTestContext::from_window(window.into(), cx),
+    )
 }
 
 /// 搜索动效为 400ms，既有收尾余量为 20ms；重复请求不能把这轮等待向后推。
@@ -91,7 +83,7 @@ fn playback_waits_420ms_and_replays_only_after_finishing(cx: &mut TestAppContext
     let mut notifications = cx.notifications(&host);
 
     cx.update(|cx| cx.set_reduce_motion(true));
-    request_bare(&host, cx);
+    request(&host, cx);
     assert_eq!(
         notifications.next().now_or_never(),
         None,
@@ -99,19 +91,19 @@ fn playback_waits_420ms_and_replays_only_after_finishing(cx: &mut TestAppContext
     );
 
     cx.update(|cx| cx.set_reduce_motion(false));
-    request_bare(&host, cx);
+    request(&host, cx);
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     assert_eq!(notifications.next().now_or_never(), None);
 
     advance(cx, 200);
-    request_bare(&host, cx);
+    request(&host, cx);
     assert_eq!(
         notifications.next().now_or_never(),
         None,
         "播放中重复请求不能重播或白重绘"
     );
     advance(cx, 219);
-    request_bare(&host, cx);
+    request(&host, cx);
     assert_eq!(
         notifications.next().now_or_never(),
         None,
@@ -125,7 +117,7 @@ fn playback_waits_420ms_and_replays_only_after_finishing(cx: &mut TestAppContext
     );
     assert_eq!(notifications.next().now_or_never(), None);
 
-    request_bare(&host, cx);
+    request(&host, cx);
     assert_eq!(
         notifications.next().now_or_never(),
         Some(Some(())),
@@ -136,12 +128,12 @@ fn playback_waits_420ms_and_replays_only_after_finishing(cx: &mut TestAppContext
     assert_eq!(notifications.next().now_or_never(), None);
 }
 
-/// 移出只结束悬停，卸载只隐藏触发元素；两者都不能让仍存在的宿主永远卡在播放中。
+/// 移出只结束悬停，卸载只隐藏触发元素；两者都不能让仍存在的状态永远卡在播放中。
 #[gpui::test]
 fn leaving_and_unmounting_the_trigger_still_finish_and_allow_reentry(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(false));
-    let (host, mut visual) = mounted(cx);
-    let mut notifications = cx.notifications(&host);
+    let (host, motion, mut visual) = mounted(cx);
+    let mut notifications = cx.notifications(&motion);
     let inside = point(px(30.), px(30.));
     let outside = point(px(80.), px(80.));
     visual.simulate_mouse_move(outside, None, Modifiers::none());
@@ -168,14 +160,14 @@ fn leaving_and_unmounting_the_trigger_still_finish_and_allow_reentry(cx: &mut Te
         host.trigger_visible = false;
         cx.notify();
     });
-    // 先消费夹具隐藏元素的通知，下一次应来自原播放任务的定时收尾。
-    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    cx.run_until_parked();
     assert!(visual.debug_bounds("motion-trigger").is_none());
+    assert_eq!(notifications.next().now_or_never(), None);
     advance(cx, 320);
     assert_eq!(
         notifications.next().now_or_never(),
         Some(Some(())),
-        "触发元素已卸载，宿主仍应收到定时收尾通知"
+        "触发元素已卸载，状态仍应收到定时收尾通知"
     );
     assert_eq!(notifications.next().now_or_never(), None);
 
@@ -185,7 +177,7 @@ fn leaving_and_unmounting_the_trigger_still_finish_and_allow_reentry(cx: &mut Te
         host.trigger_visible = true;
         cx.notify();
     });
-    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    cx.run_until_parked();
     assert!(visual.debug_bounds("motion-trigger").is_some());
     visual.simulate_mouse_move(inside, None, Modifiers::none());
     cx.run_until_parked();
@@ -204,69 +196,22 @@ fn leaving_and_unmounting_the_trigger_still_finish_and_allow_reentry(cx: &mut Te
     );
 }
 
-/// 裸 RowMotion 宿主和数组宿主分别对应现有两种存储；数组访问必须固定到起播时的槽位。
 #[gpui::test]
-fn hosts_and_captured_slots_keep_independent_playback_rounds(cx: &mut TestAppContext) {
+fn a_pending_playback_does_not_keep_its_state_alive(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(false));
-    let panel = cx.new(|_| Host::default());
-    let bare = cx.new(|_| RowMotion::default());
-    let mut panel_notifications = cx.notifications(&panel);
-    let mut bare_notifications = cx.notifications(&bare);
-
-    request_slot(&panel, 0, cx);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-    assert_eq!(bare_notifications.next().now_or_never(), None);
-    advance(cx, 100);
-    request_slot(&panel, 1, cx);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-    request_bare(&bare, cx);
-    assert_eq!(bare_notifications.next().now_or_never(), Some(Some(())));
-
-    advance(cx, 320);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-    assert_eq!(bare_notifications.next().now_or_never(), None);
-    request_slot(&panel, 1, cx);
-    request_bare(&bare, cx);
-    assert_eq!(
-        panel_notifications.next().now_or_never(),
-        None,
-        "第一个槽位收尾不能提前结束另一个槽位"
-    );
-    assert_eq!(bare_notifications.next().now_or_never(), None);
-    request_slot(&panel, 0, cx);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-
-    advance(cx, 100);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-    assert_eq!(bare_notifications.next().now_or_never(), Some(Some(())));
-    request_slot(&panel, 0, cx);
-    assert_eq!(
-        panel_notifications.next().now_or_never(),
-        None,
-        "后起槽位收尾不能掐掉第一个槽位的新一轮"
-    );
-    request_slot(&panel, 1, cx);
-    assert_eq!(panel_notifications.next().now_or_never(), Some(Some(())));
-    request_bare(&bare, cx);
-    assert_eq!(bare_notifications.next().now_or_never(), Some(Some(())));
-}
-
-#[gpui::test]
-fn a_pending_playback_does_not_keep_its_host_alive(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(false));
-    let host = cx.new(|_| Host::default());
-    let weak = host.downgrade();
-    let mut notifications = cx.notifications(&host);
-    request_slot(&host, 1, cx);
+    let motion = cx.new(|_| RowMotion::default());
+    let weak = motion.downgrade();
+    let mut notifications = cx.notifications(&motion);
+    request(&motion, cx);
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
 
-    drop(host);
+    drop(motion);
     cx.update(|_| {});
     cx.run_until_parked();
-    assert!(weak.upgrade().is_none(), "等待中的播放任务不能保活宿主");
+    assert!(weak.upgrade().is_none(), "等待中的播放任务不能保活状态");
     assert_eq!(notifications.next().now_or_never(), Some(None));
 
-    // 弱宿主已释放，原定时器到点后应正常退出，不报错或重新创建宿主。
+    // 状态已释放，原定时器到点后应正常退出，不报错或重新创建状态。
     advance(cx, 420);
     assert!(weak.upgrade().is_none());
 }

@@ -20,7 +20,7 @@ use crate::title_bar::{logo_img, title_bar};
 #[cfg(test)]
 mod tests;
 
-pub struct ZenoApp {
+pub struct AtlasApp {
     /// 三条边的透明让位块,下标 = [`Edge::index`]。
     ///
     /// 名字带 `spacer` 后缀是必要的:图层1 那三条栏的纯函数叫 `title_bar` /
@@ -29,13 +29,13 @@ pub struct ZenoApp {
     spacers: [Entity<EdgeSpacer>; Edge::COUNT],
     /// 会话列表面板(点击底栏 panel-left 开合,主区内推开的真实面板)。
     ///
-    /// **三页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
+    /// **各页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
     /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
     /// 输入卡(Agent 页的纸面内容)。启动时构造一次,换页保留草稿;
     /// 编辑与焦点由它自己管理。
     ai_input: Entity<AiInput>,
-    /// 当前在哪一页(左柱三枚导航图标切换)。**纯状态 Entity,不渲染**。
+    /// 当前在哪一页(左柱四枚导航图标切换)。**纯状态 Entity,不渲染**。
     ///
     /// 三个读者:左柱的常亮判据与点击回调、下面图层2 白纸的内容、以及会话面板
     /// 自己 read 它决定面板内容。**不在根视图另存一份再下传给面板**——面板是独立
@@ -46,7 +46,7 @@ pub struct ZenoApp {
     gesture: EdgeGesture,
 }
 
-impl ZenoApp {
+impl AtlasApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = cx.new(|_| Project::new());
         Self::with_project(window, project, cx)
@@ -220,14 +220,14 @@ impl ZenoApp {
 
     /// 主内容白纸:量宽度的 canvas,以及这一页纸上的内容。
     fn main_content(&self, page: Page) -> Stateful<Div> {
-        // 纸上放什么:Agent 页放输入卡;工作台与知识库当前是纯空白纸——那两页的内容
+        // 纸上放什么:Agent 页放输入卡;工作台、知识库与定时任务当前是纯空白纸——这几页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
         //
         // **穷尽 match 而不是 `if page == Agent`**:加页时编译器会在这里点一次
         // 「这一页纸上放什么」,而 `if` 的 else 分支会静默把新页给成空白。
         let paper = match page {
             Page::Agent => Some(self.ai_input.clone()),
-            Page::Workbench | Page::Library => None,
+            Page::Workbench | Page::Library | Page::Schedule => None,
         };
         // 主内容白纸不投影:与左面板的分界只靠色差
         // (2026-10-28 用户「分界线阴影不要了」)。
@@ -275,7 +275,7 @@ impl ZenoApp {
     }
 }
 
-impl Render for ZenoApp {
+impl Render for AtlasApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
         let surface = div()

@@ -1,7 +1,7 @@
 # 显隐生命周期 `reveal.rs`
 
 > `CLAUDE.md` 的「模块地图」指向本文件。**代码注释是这个仓库唯一的决策记录**,文档只是它的目录。
-> 文中用「…」引小节名,对照:布局与悬浮层级 → `layers.md`;图层1 公共构件、边缘展开策略 → `chrome-and-gesture.md`;Reveal 状态模块 → `reveal.md`;会话面板、一轮拖拽的接线 → `panels.md`;入口行图标动效、页面路由 → `entry-and-pages.md`;状态组件 vs 纯函数、主题 / 字体 / 资源 → `state-and-assets.md`;视觉准则、常用命令、依赖铁律 仍在 `CLAUDE.md`。
+> 文中用「…」引小节名,对照:布局与悬浮层级 → `layers.md`;图层1 公共构件、边缘展开策略 → `chrome-and-gesture.md`;Reveal 状态模块 → `reveal.md`;会话面板、一轮拖拽的接线 → `panels.md`;图标动效、入口与页面路由 → `entry-and-pages.md`;状态组件 vs 纯函数、主题 / 字体 / 资源 → `state-and-assets.md`;视觉准则、常用命令、依赖铁律 仍在 `CLAUDE.md`。
 
 ## Reveal 状态模块
 
@@ -25,5 +25,5 @@
 
 - **真实接线与中途几何在 `reveal/lifecycle_tests.rs` 测**:测试 host 经 `RevealHost` 和展示入口覆盖展开、到期释放、晚调度、重复目标、反向、连续开关、实例隔离与通知。减少动态效果的用例直接对齐采样尺寸、实际布局与占用;正常动画推进虚拟时钟并调用 `Window::simulate_next_frame`,可量中途尺寸、终点停帧与设置切换后不重播。原有释放测试仍观察通知和自动退出布局,不人工兑现票据。制造晚调度时使用 `dispatcher.scheduler().clock().advance`,再显式调度;`executor.advance_clock` 会先运行排队任务,无法制造同一条件。
 - **纯转移契约与应用几何各测所在 seam**:`reveal.rs` 的内部测试守早到/重复/旧票据、正常两档时长和释放余量、初始 Open、反向、空间不足时的立即关闭,以及任务完全不运行时的期限兜底。`app/tests/` 下的整窗测试用虚拟时钟和模拟帧守左面板的开合与拖拽、输入卡位置,等待助手不再依赖真实 `sleep`。测试数量与本次执行结果以 `cargo test` 输出为准。
-- **其它动效独立**:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeSwitch` 自持起点与 executor 时钟,`present` 采样并自行请求帧)和入口行图标(`row_icon.rs`,`layer_anim_id`)各自计时,不走 reveal 展示交接。
+- **其它动效独立**:模式切换器滑块(`sidebar_panel/mode_switch.rs`,200ms,`ModeSwitch` 自持起点与 executor 时钟,`present` 采样并自行请求帧)和入口行图标(`row_icon.rs::play_once`)各自计时,不走 reveal 展示交接。
 

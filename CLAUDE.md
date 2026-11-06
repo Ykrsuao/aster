@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Zeno 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱三页切换(工作台与知识库尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、项目托盘选工作文件夹、自绘窗控钮。**右面板已整体移除、等待重新设计**(2026-10-29 用户决定;旧实现在提交 `404def3` 里,它的图标留在 `assets.rs` 的 `RESERVED` 里)。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
+Atlas 是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱四页切换(工作台、知识库与定时任务尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、项目托盘选工作文件夹、自绘窗控钮。**右面板已整体移除、等待重新设计**(2026-10-29 用户决定;旧实现在提交 `404def3` 里,它的图标留在 `assets.rs` 的 `RESERVED` 里)。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
 
 **界面不再对照早期 Pencil 设计稿。** 现由用户即兴决定;用户提供的截图作为当次改动参考,不读取旧 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -19,18 +19,18 @@ cargo test edge_gesture::                # 按模块前缀过滤(测试都在各
 ITERATIONS=50 cargo test lifecycle_tests # gpui::test 多调度种子复跑;SEED=<n> 钉住某一个种子复现
 cargo fmt --check                        # CI 闸门之一
 cargo clippy --all-targets -- -D warnings # CI 闸门之二(本 crate 的警告即错误)
-powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗口已开着,产物 .shot.png 落仓库根
+powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗口已开着,产物在 .local/visual-checks/
 ```
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
-- **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
+- **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.local/visual-checks/shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
 - **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找左面板与主内容分界处的 x → 左垫片收着时它就是左面板宽度,启动时应等于 `resize_drag::MIN_W`。
-- **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\zeno.exe`),不是命令写错:先关掉 zeno 进程再跑。
+- **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\atlas.exe`),不是命令写错:先关掉 atlas 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests/`、`reveal/lifecycle_tests.rs`、`row_icon/lifecycle_tests.rs`、`sidebar_panel/mode_switch/lifecycle_tests.rs`、`project/workflow_tests.rs`、`ai_input.rs`。
-- 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动效包络/动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性与扩展图标逐格锁定(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析、像素画校验(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
+- 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
-- **运行行为与代码树矛盾时,先删 `target/debug/zeno.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
+- **运行行为与代码树矛盾时,先删 `target/debug/atlas.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
 - **CI 在 `.github/workflows/ci.yml`**(2026-09-05 加),两个 job:**Windows** 依次跑 `cargo fmt --check` / `clippy --all-targets -- -D warnings` / `test` / `build`(真的链一次 exe——check 与 clippy 都不链接,MSVC 与 embed 资源的问题只有这一步能抓);**Linux** 只跑 clippy,存在理由只有一个:让 `folder_picker.rs` 里 `cfg(not(target_os = "windows"))` 那条分支真正被编译一次(见该文件头注释)。所以「`cargo check` 零警告」这条验收线**已经从习惯变成闸门**,改动落地前至少本地跑一遍 fmt 与 clippy;`rust-toolchain.toml` 显式列了 `clippy` + `rustfmt` 两个 component 就是为它俩。
 
 ### Windows 构建环境
@@ -76,12 +76,12 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 真机截图放大验证,肉眼和「看起来对齐」都不可靠。
 
-- **定时任务与扩展图标**以新建、归档为分量和深浅参照:时钟取中间分量;扩展图标是 13px 手绘像素画(2026-10-26 用户要求重画),照原图轮廓只去掉覆盖率不到一半的灰,三角形斜边过渡两格合计一格墨。静置和悬停都做原尺寸视觉核对,详见 `docs/architecture/state-and-assets.md`。
+- **定时任务外圈**取中间分量,静置和悬停都做原尺寸视觉核对,详见 `docs/architecture/state-and-assets.md`。
 
-- **图标文件默认使用 Lucide 原版**(`viewBox 0 0 24 24`、描边 2、坐标一个不动),盒子默认 13px(`chrome::ICON_SIZE`;窗控钮 11、发送箭头 14、模型选择器箭头 12 按枚登记在 `icon_asset::catalog` 上,渲染尺寸也从那张表取)。**像素对齐由装载时的吸附完成**(`icon_hint.rs`,2026-09-22,与字体 hinting 同源):**只有横平竖直线段的端点与矩形的边**吸到最近的像素中心,斜线、曲线的端点一律不动(第一版把每个端点都吸,square-pen 的笔尖被吸成一团、用户当场看出来——斜线本就靠抗锯齿成形,吸了只改形状不会更清晰);`<circle>` 圆心吸到像素中心、半径取整像素,半径变化超过 1/8 的小圆(git-branch 的圆点)不动(2026-09-23,修「定时任务」表盘四个极点各两列灰),落在圆周上的路径端点跟着圆走(search 的柄);描边改写成 `icon_asset::ICON_STROKE_PX`(1px,绝对像素、不随盒子缩放)。所以**不要再在 svg 里调描边(1.5/1.4/1.67)、加 viewBox 内缩、按 13 网格手绘钉像素**——那些都是直接栅格化时代的补偿,现在全是无效改动;新增常规图标 = 把 Lucide 原版放进 `assets/icons/`、在登记表上登记名字(与尺寸)。`assets.rs::every_icon_hints_cleanly` 守源格式与对应的吸附或保形策略。**右面板的文件、变更图标按用户截图自绘**,是用户明确授权的来源例外;右面板移除后它们留在 `assets.rs` 的 `RESERVED` 里,轮廓尺寸与重新登记时要补的验收见 `docs/architecture/state-and-assets.md`「主题 / 字体 / 资源」。**扩展入口(`shapes` / `shapes-tri`)按图标盒手绘像素画**,是第二个用户授权的例外:5 像素的弧与斜边吸附管不到,源文件直接画整数像素,装载时由 `icon_hint::pixel_art` 只校验不改写。
+- **图标文件默认使用 Lucide 原版**(`viewBox 0 0 24 24`、描边 2、坐标一个不动),盒子默认 13px(`chrome::ICON_SIZE`;窗控钮 11、发送箭头 14、模型选择器箭头 12 按枚登记在 `icon_asset::catalog` 上,渲染尺寸也从那张表取)。**像素对齐由装载时的吸附完成**(`icon_hint.rs`,2026-09-22,与字体 hinting 同源):**只有横平竖直线段的端点与矩形的边**吸到最近的像素中心,斜线、曲线的端点一律不动(第一版把每个端点都吸,square-pen 的笔尖被吸成一团、用户当场看出来——斜线本就靠抗锯齿成形,吸了只改形状不会更清晰);`<circle>` 圆心吸到像素中心、半径取整像素,半径变化超过 1/8 的小圆(git-branch 的圆点)不动(2026-09-23,修「定时任务」表盘四个极点各两列灰),落在圆周上的路径端点跟着圆走(search 的柄);描边改写成 `icon_asset::ICON_STROKE_PX`(1px,绝对像素、不随盒子缩放)。所以**不要再在 svg 里调描边(1.5/1.4/1.67)、加 viewBox 内缩、按 13 网格手绘钉像素**——那些都是直接栅格化时代的补偿,现在全是无效改动;新增常规图标 = 把 Lucide 原版放进 `assets/icons/`、在登记表上登记名字(与尺寸)。`assets.rs::every_icon_hints_cleanly` 守源格式与对应的吸附或保形策略。**右面板的文件、变更图标按用户截图自绘**,是用户明确授权的来源例外;右面板移除后它们留在 `assets.rs` 的 `RESERVED` 里,轮廓尺寸与重新登记时要补的验收见 `docs/architecture/state-and-assets.md`「主题 / 字体 / 资源」。
 - **根因与两条走过的弯路**:13px 盒装 24 网格,每格 0.54px,没有一条直边能落到像素边界上,每条线按各自落点变成一列 70% 灰或两列灰——这是「图标不干净」的全部原因,gpui 管线本身没问题(2× 栅格 + 2×2 盒式降采样,`snap_bounds` 先把盒子对齐物理像素,所以盒子坐不坐整像素不影响 SVG 的清晰度)。同日试过 12px 盒 + 把直线逐枚挪到奇数坐标:干净了,但强迫矩形取偶数格、对称图形挪半格,工作台变稀、文件夹变方,用户否掉。13 是奇数,24 网格的正中正好在第 7 列中心,对称图形的中线天然干净,反而比 12 更适合吸附。
 - **线的分量在 `ICON_STROKE_PX` 里调,不在颜色里调**:吸附后的线以像素中心为轴,不超过 1px 就整条落在一列里;现取 1.0(2026-09-22 晚用户要「1px 绝对笔画」,图标与文字同一分量)。同日早些曾取 0.85(原先 13px 盒里 1.5 描边落成的实际宽度),那时用户嫌 1px 重三成、后来又嫌图标比文字轻一档——实际只有 ≤0.875「轻」与 ≥0.9「重」两档可选。
-- **量覆盖率,别靠肉眼**:`GRID=1 cargo run --example svgsim -- assets/icons/*.svg` 自动按应用登记的尺寸、描边、吸附与派生处理打印覆盖率网格,轴向直线全是同一档(1px 线打成 9)即合格;`RAW=1` 按登记尺寸看原文件。显式传 `13 1` 等尺寸/描边是实验模式,策略开关只用于实验。PowerShell 先用 `$env:GRID='1'` 设置环境变量。选中/未选中行的前景背景色都不同,等效线宽按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和再比。
+- **量覆盖率,别靠肉眼**:`GRID=1 cargo run --example svgsim -- assets/icons/*.svg` 自动按应用登记的尺寸、描边、吸附与派生处理打印覆盖率网格,轴向直线全是同一档(1px 线打成 9)即合格;`RAW=1` 按登记尺寸看原文件。显式传 `13 1` 等尺寸/描边是实验模式,策略开关只用于实验。PowerShell 先用 `$env:GRID='1'` 设置环境变量。量等效线宽时使用当前控件与悬停状态的实际前景背景色,按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和再比。
 - **图标网格自带光学补偿,别去「对齐」它**:Lucide 的 24 网格里方形占 18 单位、圆形占 20、横矩形宽 20——等外框下正方形比圆形视觉重约 27%,方形本就该更小。看到方形比同排圆形小一圈那是设计意图,**放大它会显大**。分量不齐时改网格里的尺寸、**不改描边**:描边一律 2,由吸附统一改写。
 - **整数像素**:31px 是奇数,里面居中的盒子边长也取奇数(13、11)才落整数偏移;SVG 的盒子 gpui 会先对齐物理像素,真正必须整数的是被拿去当 padding 的 `ICON_INSET`。文字同理——11px 字要钉 17px 整数行高,默认 φ×11≈17.8 的行盒居中就落半像素。中文字形在几何居中后偏上,常配 1px 下压(`top(px(1.))`)才与文字视觉同线;拉丁字母**行盒**本就居中,文字不加补偿。
 - **图标与文字并排时对齐 x-height 中心,不是盒子中心**:`items_center` 对齐的是两个盒子的中心,而文字行盒底部要给降部(g/y/p)留空间,一串没有降部字母的文字(如「Selecta Model」)墨迹底就是基线,行盒中心因此高于视觉重心。**对齐目标取 x-height 中心而不是 cap 中心**——大小写混排里小写那条带主导视觉重心;实测两者可差 1.25px,只按 cap 中心补的话屏上仍偏高(2026-08-30 用户报「没变化」)。x-height 中心与墨量加权重心应当吻合,互为验算。这与上一条不冲突:上一条说的是**文字相对图标盒**,这条是**图标相对文字重心**。同类补偿另见 `title_bar.rs` 窗控钮的 `mt(px(1.))`。
@@ -89,19 +89,19 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 ## 仓库现状与约定
 
 - **当前树不接后端**(2026-10-14 起,见「项目概述」):备份分支已丢失,接回 Agent 要重写。原先的做法留作参考:在外部 NOOA 进程上通过 ACP 驱动,不在 Rust 界面内实现 Agent 循环(接入文档 `docs/architecture/agent-integration.md` 随分支一起丢了)。补丁 ⑤(`MessageScroller` 滚动条回调)当前无调用方,是给接回后的消息区留的,别当死补丁删掉。
-- **仓库历史被刻意清空过**:只有 `main` 一条分支(原名 `feat/shell-dnfzt`,后随主干改名切成 `main`,CI 的触发分支同步改过),与远端 `origin`(`Ykrsuao/Zeno`)同步。项目原名 Rivus(包名还曾短暂改叫 aether),现名 Zeno、包名 `zeno`;git 历史里的 Rivus 就是它。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
+- **仓库历史被刻意清空过**:只有 `main` 一条分支(原名 `feat/shell-dnfzt`,后随主干改名切成 `main`,CI 的触发分支同步改过),与远端 `origin`(`Ykrsuao/Atlas`)同步。项目原名 Rivus(包名还曾短暂改叫 aether),后改名 Zeno,现名 Atlas、包名 `atlas`;git 历史里的 Rivus、Zeno 就是它。所以 `git log` / `git blame` 查不出清空点之前任何一行代码的来由——**代码注释是唯一的决策记录**,别指望从提交历史里翻上下文。
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/refactor/docs/test/polish/chore/ci)+ **中文**描述。代码注释、文档一律中文。
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - **新写的注释不带日期,也不讲演变经过**:不写「2026-xx-xx 用户要求……」「原先是 X,后来改成 Y」,改动的来龙去脉写进提交信息(清空点之后的历史 `git log` 查得到)。被否掉的方案照样值得记,但写成现在时的理由——「不用 X:因为 Y」。现有注释里的日期与历史叙述不追溯改写。
 - **注释与文档里指路用 `文件.rs::名字`、`模块::名字` 或完整测试名**:`tests/doc_references.rs` 逐条核对它们仍然存在,改名、拆分、挪文件后它会红。提到已经删掉的项时别写成这种可解析的形式(写裸名,如「曾有 `bar_icon_ink()`」)。
-- 截图产物 `.shot*.png` / `_shot*.png` / `.crop*.png`(置顶截图 → 裁切 → 放大的中间产物)都在 gitignore,不要提交。`scripts/` 下:`shot.ps1`(真机截图)、`vendor-test.sh`(跑 vendor crate 自己的单测,见依赖铁律),以及读 `.shot.png` 的三个测量辅助——`crop.ps1`(裁切放大)、`measure.ps1`(量颜色分段)、`rows.ps1`(按行统计墨量);`hover-bottom.ps1` 把鼠标移到窗口底缘看底栏手势。根目录只放配置文件,别再往根上丢脚本或截图之外的产物。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
+- 调试产物集中在 `.local/visual-checks/`(已 gitignore):`shot.png` 是最新截图,`crop.png` 是默认裁切,旧截图归档在 `archive/`。`scripts/` 下:`shot.ps1`(真机截图)、`vendor-test.sh`(跑 vendor crate 自己的单测,见依赖铁律),以及读 `shot.png` 的三个测量辅助——`crop.ps1`(裁切放大)、`measure.ps1`(量颜色分段)、`rows.ps1`(按行统计墨量);`hover-bottom.ps1` 把鼠标移到窗口底缘看底栏手势。根目录只放项目配置文件,脚本放 `scripts/`,调试产物放 `.local/`。`.nooa/` 会话数据与 `.claude/settings.local.json` 本地配置也已忽略,整理时保留。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
 
 ## Agent skills
 
 ### Issue tracker
 
-issue 与 PRD 存为 GitHub issue(`Ykrsuao/Zeno`),走 `gh` CLI;外部 PR **不**作为
+issue 与 PRD 存为 GitHub issue(`Ykrsuao/Atlas`),走 `gh` CLI;外部 PR **不**作为
 triage 入口。见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels

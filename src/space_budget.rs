@@ -22,7 +22,7 @@ pub fn release_sidebar(content_width: f32, page: Page) -> bool {
 fn primary_min_width(page: Page) -> f32 {
     match page {
         Page::Agent => INPUT_MIN_WIDTH,
-        Page::Workbench | Page::Library => 0.,
+        Page::Workbench | Page::Library | Page::Schedule => 0.,
     }
 }
 
@@ -41,7 +41,7 @@ mod tests {
     /// 空白页不护主内容:多窄都不让位;回到 Agent 页同一宽度才让位。
     #[test]
     fn blank_pages_never_release_the_sidebar() {
-        for page in [Page::Workbench, Page::Library] {
+        for page in [Page::Workbench, Page::Library, Page::Schedule] {
             assert!(!release_sidebar(100., page), "{page:?}");
         }
         assert!(release_sidebar(100., Page::Agent));

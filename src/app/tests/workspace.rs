@@ -1,4 +1,4 @@
-//! 工作区文件夹:恢复的目录、托盘与加号共用的选择流程、同名目录各自的状态。
+//! 工作区文件夹:恢复的目录、托盘选择流程、同名目录各自的状态。
 
 use super::*;
 
@@ -29,94 +29,113 @@ fn app_with_restored_folder(
     (project, selected, cx)
 }
 
-/// 恢复目录的首帧就展开:名称在、子空态在它下方且向内缩进,下拉箭头与右侧操作不显示。
+/// 目录开合由实际绘制的文件夹图标验证,不依赖会话历史或空态占位。
+fn assert_folder_expanded(cx: &mut VisualTestContext, index: usize, expanded: bool) {
+    let (open, closed) = [
+        (
+            "workspace-folder-0-icon-open",
+            "workspace-folder-0-icon-closed",
+        ),
+        (
+            "workspace-folder-1-icon-open",
+            "workspace-folder-1-icon-closed",
+        ),
+    ][index];
+    assert_eq!(cx.debug_bounds(open).is_some(), expanded, "{open}");
+    assert_eq!(cx.debug_bounds(closed).is_some(), !expanded, "{closed}");
+}
+
+/// 折叠区里只有文件夹图标与名称:图标贴折叠区左缘,名称隔一个行内间距紧随其后。
+/// 在两者前面或中间塞进下拉箭头之类的东西,这两条等式就会断开。
+fn assert_fold_target_is_icon_then_name(cx: &mut VisualTestContext, expanded: bool) {
+    let toggle = bounds(cx, "workspace-folder-0-toggle");
+    let icon = bounds(
+        cx,
+        if expanded {
+            "workspace-folder-0-icon-open"
+        } else {
+            "workspace-folder-0-icon-closed"
+        },
+    );
+    let name = bounds(cx, "workspace-folder-0-name");
+    assert_eq!(icon.left(), toggle.left(), "折叠区以文件夹图标开头");
+    assert_eq!(
+        name.left() - icon.right(),
+        px(crate::sidebar_panel::WORKSPACE_FOLDER_GAP),
+        "图标与名称之间不该夹别的元素"
+    );
+}
+
+/// 恢复目录的首帧就展开:名称与打开的文件夹图标在,折叠区不带下拉箭头,右侧操作不显示。
 #[gpui::test]
 fn a_restored_folder_is_expanded_on_the_first_frame(cx: &mut TestAppContext) {
     let (_, _, mut cx) = app_with_restored_folder(cx);
-    assert!(cx.debug_bounds("workspace-section-empty").is_none());
     assert!(bounds(&mut cx, "workspace-folder-0-name").size.width > px(0.));
-    assert!(cx.debug_bounds("workspace-folder-0-chevron").is_none());
+    assert_folder_expanded(&mut cx, 0, true);
+    assert_fold_target_is_icon_then_name(&mut cx, true);
     assert!(cx.debug_bounds("workspace-folder-0-more").is_none());
     assert!(cx.debug_bounds("workspace-folder-0-create").is_none());
-    let folder = bounds(&mut cx, "workspace-folder-0-toggle");
-    let empty = bounds(&mut cx, "workspace-folder-0-empty");
-    assert!(empty.top() >= folder.bottom(), "子空态应在文件夹行下方");
-    assert!(empty.left() > folder.left(), "子空态应向文件夹内缩进");
 }
 
-/// 文件夹行的操作区不属于折叠命中区,尺寸与位置和「最近」分组的操作逐枚对齐。
+/// 文件夹行的操作区不属于折叠命中区,三点与新建共用登记尺寸的命中盒。
 #[gpui::test]
-fn folder_actions_line_up_with_the_recent_section_actions(cx: &mut TestAppContext) {
+fn folder_actions_have_equal_hit_boxes_outside_the_fold_target(cx: &mut TestAppContext) {
     let (_, _, mut cx) = app_with_restored_folder(cx);
     let folder = bounds(&mut cx, "workspace-folder-0-toggle");
     let folder_actions = bounds(&mut cx, "workspace-folder-0-actions");
-    let recent_actions = bounds(&mut cx, "recent-section-actions");
     assert_eq!(
         folder.right(),
         folder_actions.left(),
         "操作区不属于折叠命中区"
     );
-    assert_eq!(folder_actions.size, recent_actions.size);
-    assert_eq!(folder_actions.left(), recent_actions.left());
-    show_actions(&mut cx, "recent-section-actions");
-    let recent_buttons = [
-        (
-            "workspace-folder-0-more",
-            bounds(&mut cx, "recent-section-more"),
-        ),
-        (
-            "workspace-folder-0-create",
-            bounds(&mut cx, "recent-section-create"),
-        ),
-    ];
     show_actions(&mut cx, "workspace-folder-0-actions");
-    for (selector, recent_button) in recent_buttons {
-        let button = bounds(&mut cx, selector);
-        assert_eq!(button.size, recent_button.size);
-        assert_eq!(button.left(), recent_button.left());
-    }
+    let more = bounds(&mut cx, "workspace-folder-0-more");
+    let create = bounds(&mut cx, "workspace-folder-0-create");
+    let hit_px = px(crate::assets::icons::box_px(crate::assets::icons::ELLIPSIS));
+    assert_eq!(more.size, size(hit_px, hit_px));
+    assert_eq!(create.size, more.size);
+    assert_eq!(more.left(), folder_actions.left());
+    assert_eq!(create.right(), folder_actions.right());
+    assert_eq!(more.center().y, create.center().y);
+    assert!(more.right() < create.left(), "两个操作之间保留间距");
 }
 
-/// 折叠的文件夹移除子空态占位,并且不随外层分组、模式或面板开合复位。
+/// 文件夹折叠只改变图标形态,状态不随工作区、模式或面板开合复位。
 #[gpui::test]
 fn a_folded_folder_stays_folded_across_section_mode_and_panel_changes(cx: &mut TestAppContext) {
     let (_, _, mut cx) = app_with_restored_folder(cx);
-    let expanded_recent_top = bounds(&mut cx, "recent-section-toggle").top();
+    let folder_bounds = bounds(&mut cx, "workspace-folder-0-toggle");
     click_control(&mut cx, "workspace-folder-0-toggle");
     assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
-    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-    assert!(cx.debug_bounds("recent-section-empty").is_some());
-    assert!(
-        bounds(&mut cx, "recent-section-toggle").top() < expanded_recent_top,
-        "折叠文件夹应移除子空态占位"
-    );
+    assert_folder_expanded(&mut cx, 0, false);
+    assert_eq!(bounds(&mut cx, "workspace-folder-0-toggle"), folder_bounds);
 
     click_control(&mut cx, "workspace-section-toggle");
     assert!(cx.debug_bounds("workspace-folder-0-toggle").is_none());
     click_control(&mut cx, "workspace-section-toggle");
     assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
-    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+    assert_folder_expanded(&mut cx, 0, false);
 
     for mode in ["panel-mode-code", "panel-mode-work"] {
         click_control(&mut cx, mode);
         assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
     }
 
     reopen_left_panel(&mut cx);
     assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
-    assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+    assert_folder_expanded(&mut cx, 0, false);
 }
 
 /// 点名称开合文件夹;展开或折叠时点三点、新建都不改变开合,也不换掉当前选择。
 #[gpui::test]
 fn folder_actions_never_fold_the_folder(cx: &mut TestAppContext) {
     let (project, selected, mut cx) = app_with_restored_folder(cx);
-    let expanded_recent_top = bounds(&mut cx, "recent-section-toggle").top();
+    let folder_bounds = bounds(&mut cx, "workspace-folder-0-toggle");
     for expanded in [true, false] {
         if !expanded {
             click_control(&mut cx, "workspace-folder-0-name");
-            assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+            assert_folder_expanded(&mut cx, 0, false);
         }
         show_actions(&mut cx, "workspace-folder-0-actions");
         for selector in ["workspace-folder-0-more", "workspace-folder-0-create"] {
@@ -124,20 +143,13 @@ fn folder_actions_never_fold_the_folder(cx: &mut TestAppContext) {
             cx.simulate_mouse_move(center, None, Modifiers::none());
             cx.simulate_click(center, Modifiers::none());
             assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
-            assert_eq!(
-                cx.debug_bounds("workspace-folder-0-empty").is_some(),
-                expanded,
-                "{selector} 的点击不能折叠或展开文件夹"
-            );
+            assert_folder_expanded(&mut cx, 0, expanded);
         }
     }
-    assert!(cx.debug_bounds("workspace-folder-0-chevron").is_none());
+    assert_fold_target_is_icon_then_name(&mut cx, false);
     click_control(&mut cx, "workspace-folder-0-name");
-    assert!(cx.debug_bounds("workspace-folder-0-empty").is_some());
-    assert_eq!(
-        bounds(&mut cx, "recent-section-toggle").top(),
-        expanded_recent_top
-    );
+    assert_folder_expanded(&mut cx, 0, true);
+    assert_eq!(bounds(&mut cx, "workspace-folder-0-toggle"), folder_bounds);
     cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(selected.as_path())));
 }
 
@@ -165,12 +177,8 @@ fn app_with_queued_picker(
     (project, requests, cx)
 }
 
-/// 点击托盘文字、托盘图标或工作区加号。
+/// 点击托盘文字或托盘图标。
 fn click_entry(cx: &mut VisualTestContext, selector: &'static str) {
-    if selector == "workspace-section-create" {
-        // 隐藏图标尚未登记调试边界，先悬停始终占位的操作区，等图标画出再取命中盒。
-        show_actions(cx, "workspace-section-actions");
-    }
     let center = bounds(cx, selector).center();
     cx.simulate_mouse_move(center, None, Modifiers::none());
     cx.simulate_click(center, Modifiers::none());
@@ -186,7 +194,7 @@ fn begin_pick(
     requests
         .borrow_mut()
         .pop_front()
-        .unwrap_or_else(|| panic!("{entry} 应调用共享选择器"))
+        .unwrap_or_else(|| panic!("{entry} 应调用目录选择器"))
 }
 
 fn finish_pick(
@@ -198,10 +206,10 @@ fn finish_pick(
     cx.run_until_parked();
 }
 
-/// 用加号选中 `a` 并把它折叠起来,返回 `a` 的完整路径。
+/// 用托盘选中 `a` 并把它折叠起来,返回 `a` 的完整路径。
 fn choose_and_fold_first(cx: &mut VisualTestContext, requests: &PickRequests) -> PathBuf {
     let chosen = std::env::temp_dir().join("a");
-    let (_, complete) = begin_pick(cx, requests, "workspace-section-create");
+    let (_, complete) = begin_pick(cx, requests, "project-tray-text");
     finish_pick(cx, complete, PickOutcome::Chosen(chosen.clone()));
     click_control(cx, "workspace-folder-0-toggle");
     chosen
@@ -216,37 +224,13 @@ fn add_and_fold_second(cx: &mut VisualTestContext, requests: &PickRequests) -> P
     second
 }
 
-/// 托盘与工作区加号共用一次进行中的选择:任一入口在选,两个入口都不再开选择器。
-#[gpui::test]
-fn the_tray_and_the_workspace_plus_share_one_pending_pick(cx: &mut TestAppContext) {
-    for mode in MODES {
-        let (_, requests, mut cx) = app_with_queued_picker(cx, mode);
-        let (initial, complete) = begin_pick(&mut cx, &requests, "workspace-section-create");
-        assert_eq!(initial, None);
-        assert!(cx.debug_bounds("workspace-section-empty").is_some());
-        for entry in ["project-tray-text", "workspace-section-create"] {
-            click_entry(&mut cx, entry);
-            assert!(requests.borrow().is_empty(), "两个入口须共享重入保护");
-        }
-        finish_pick(&mut cx, complete, PickOutcome::Cancelled);
-
-        let (_, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
-        click_entry(&mut cx, "workspace-section-create");
-        assert!(
-            requests.borrow().is_empty(),
-            "托盘选择期间加号不能再开选择器"
-        );
-        finish_pick(&mut cx, complete, PickOutcome::Cancelled);
-    }
-}
-
 /// 选定目录后托盘改画文件夹名,工作区出现默认展开的文件夹行;折叠外层分组不丢这一行。
 #[gpui::test]
 fn choosing_a_folder_updates_the_tray_and_the_workspace(cx: &mut TestAppContext) {
     for mode in MODES {
         let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
         let initial_text_width = bounds(&mut cx, "project-tray-text").size.width;
-        let (_, complete) = begin_pick(&mut cx, &requests, "workspace-section-create");
+        let (_, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
         finish_pick(
             &mut cx,
             complete,
@@ -258,28 +242,20 @@ fn choosing_a_folder_updates_the_tray_and_the_workspace(cx: &mut TestAppContext)
             bounds(&mut cx, "project-tray-text").size.width < initial_text_width,
             "托盘应重绘为文件夹名称"
         );
-        assert!(
-            cx.debug_bounds("workspace-section-empty").is_none(),
-            "选定文件夹后，工作区必须移除暂无工作区空态"
-        );
         let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
         assert!(workspace_name_width > px(0.), "工作区必须显示文件夹名称");
-        assert!(
-            cx.debug_bounds("workspace-folder-0-empty").is_some(),
-            "新选文件夹应默认展开并显示子空态"
-        );
+        assert_folder_expanded(&mut cx, 0, true);
 
         click_control(&mut cx, "workspace-section-toggle");
         assert!(cx.debug_bounds("workspace-folder-0-name").is_none());
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        assert!(cx.debug_bounds("workspace-folder-0-icon-open").is_none());
         click_control(&mut cx, "workspace-section-toggle");
         assert_eq!(
             bounds(&mut cx, "workspace-folder-0-name").size.width,
             workspace_name_width,
             "折叠再展开应保留已选文件夹"
         );
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_some());
+        assert_folder_expanded(&mut cx, 0, true);
     }
 }
 
@@ -289,7 +265,7 @@ fn cancelling_a_pick_keeps_the_folder_and_its_fold(cx: &mut TestAppContext) {
     for mode in MODES {
         let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
         let chosen = choose_and_fold_first(&mut cx, &requests);
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
         assert!(requests.borrow().is_empty(), "折叠文件夹不能再次选择目录");
         let chosen_text_width = bounds(&mut cx, "project-tray-text").size.width;
         let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
@@ -307,10 +283,7 @@ fn cancelling_a_pick_keeps_the_folder_and_its_fold(cx: &mut TestAppContext) {
             workspace_name_width,
             "取消选择必须保留工作区中的文件夹"
         );
-        assert!(
-            cx.debug_bounds("workspace-folder-0-empty").is_none(),
-            "取消选择必须保留文件夹的折叠状态"
-        );
+        assert_folder_expanded(&mut cx, 0, false);
     }
 }
 
@@ -344,11 +317,8 @@ fn choosing_another_folder_appends_a_row(cx: &mut TestAppContext) {
             bounds(&mut cx, "workspace-folder-1-name").size.width > workspace_name_width,
             "第二个目录必须有自己的文件夹行"
         );
-        assert!(
-            cx.debug_bounds("workspace-folder-0-empty").is_none(),
-            "添加目录不能重置第一个目录的折叠状态"
-        );
-        assert!(cx.debug_bounds("workspace-folder-1-empty").is_some());
+        assert_folder_expanded(&mut cx, 0, false);
+        assert_folder_expanded(&mut cx, 1, true);
         assert!(
             bounds(&mut cx, "workspace-folder-0-toggle").top()
                 < bounds(&mut cx, "workspace-folder-1-toggle").top(),
@@ -358,7 +328,7 @@ fn choosing_another_folder_appends_a_row(cx: &mut TestAppContext) {
     }
 }
 
-/// 清除托盘只释放当前选择,已添加的目录与各自的折叠留在工作区;之后加号从空选择开始,
+/// 清除托盘只释放当前选择,已添加的目录与各自的折叠留在工作区;之后托盘从空选择开始,
 /// 取消也不动它们。
 #[gpui::test]
 fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) {
@@ -367,8 +337,8 @@ fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) 
         let initial_text_width = bounds(&mut cx, "project-tray-text").size.width;
         let chosen = choose_and_fold_first(&mut cx, &requests);
         let second = add_and_fold_second(&mut cx, &requests);
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
+        assert_folder_expanded(&mut cx, 1, false);
 
         click_entry(&mut cx, "project-tray-icon");
         assert!(requests.borrow().is_empty());
@@ -385,22 +355,20 @@ fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) 
         );
         assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
         assert!(cx.debug_bounds("workspace-folder-1-name").is_some());
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
-        assert!(cx.debug_bounds("workspace-section-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
+        assert_folder_expanded(&mut cx, 1, false);
 
-        let (initial, complete) = begin_pick(&mut cx, &requests, "workspace-section-create");
+        let (initial, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
         assert_eq!(initial, None);
         finish_pick(&mut cx, complete, PickOutcome::Cancelled);
-        assert!(cx.debug_bounds("workspace-section-empty").is_none());
         assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
         assert!(cx.debug_bounds("workspace-folder-1-name").is_some());
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
+        assert_folder_expanded(&mut cx, 1, false);
     }
 }
 
-/// 重选已添加的目录(清托盘后经加号,或经托盘换回另一个)只换当前选择,
+/// 经托盘重选已添加的目录只换当前选择,
 /// 不重置折叠、不追加新行。
 #[gpui::test]
 fn re_picking_an_added_folder_keeps_its_fold_and_adds_no_row(cx: &mut TestAppContext) {
@@ -411,15 +379,11 @@ fn re_picking_an_added_folder_keeps_its_fold_and_adds_no_row(cx: &mut TestAppCon
         let second = add_and_fold_second(&mut cx, &requests);
         click_entry(&mut cx, "project-tray-icon");
 
-        let (initial, complete) = begin_pick(&mut cx, &requests, "workspace-section-create");
+        let (initial, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
         assert_eq!(initial, None);
         finish_pick(&mut cx, complete, PickOutcome::Chosen(second.clone()));
-        assert!(cx.debug_bounds("workspace-section-empty").is_none());
-        assert!(
-            cx.debug_bounds("workspace-folder-1-empty").is_none(),
-            "清托盘后重选已添加目录不能重置折叠"
-        );
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
+        assert_folder_expanded(&mut cx, 1, false);
+        assert_folder_expanded(&mut cx, 0, false);
         assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
 
         let (initial, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
@@ -436,8 +400,8 @@ fn re_picking_an_added_folder_keeps_its_fold_and_adds_no_row(cx: &mut TestAppCon
             bounds(&mut cx, "workspace-folder-0-name").size.width,
             workspace_name_width
         );
-        assert!(cx.debug_bounds("workspace-folder-0-empty").is_none());
-        assert!(cx.debug_bounds("workspace-folder-1-empty").is_none());
+        assert_folder_expanded(&mut cx, 0, false);
+        assert_folder_expanded(&mut cx, 1, false);
         assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
         assert!(requests.borrow().is_empty());
     }
@@ -464,7 +428,7 @@ fn app_with_same_named_folders(
 ) {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let temporary = std::env::temp_dir().join(format!(
-        "zeno-app-workspaces-{}-{}",
+        "atlas-app-workspaces-{}-{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
@@ -490,19 +454,16 @@ fn app_with_same_named_folders(
     (temporary, project, [first, second], cx)
 }
 
-/// 两个目录行都在,各自的子空态是否显示与 `expanded` 一致。
+/// 两个目录行都在,实际文件夹图标与各自的开合状态一致。
 fn assert_folders(cx: &mut VisualTestContext, expanded: [bool; 2]) {
-    assert!(cx.debug_bounds("workspace-section-empty").is_none());
     assert!(cx.debug_bounds("workspace-folder-2-name").is_none());
-    for ((name, empty), expanded) in [
-        ("workspace-folder-0-name", "workspace-folder-0-empty"),
-        ("workspace-folder-1-name", "workspace-folder-1-empty"),
-    ]
-    .into_iter()
-    .zip(expanded)
+    for (index, (name, expanded)) in ["workspace-folder-0-name", "workspace-folder-1-name"]
+        .into_iter()
+        .zip(expanded)
+        .enumerate()
     {
         assert!(cx.debug_bounds(name).is_some(), "缺少目录行 {name}");
-        assert_eq!(cx.debug_bounds(empty).is_some(), expanded, "{empty}");
+        assert_folder_expanded(cx, index, expanded);
     }
 }
 
@@ -516,11 +477,14 @@ fn same_named_folders_fold_independently(cx: &mut TestAppContext) {
         bounds(&mut cx, "workspace-folder-1-name").size.width,
         "两个目录的末级名称相同，仍必须绘制为两行"
     );
-    let second_expanded_top = bounds(&mut cx, "workspace-folder-1-toggle").top();
+    let second_top = bounds(&mut cx, "workspace-folder-1-toggle").top();
 
     click_control(&mut cx, "workspace-folder-0-name");
     assert_folders(&mut cx, [false, true]);
-    assert!(bounds(&mut cx, "workspace-folder-1-toggle").top() < second_expanded_top);
+    assert_eq!(
+        bounds(&mut cx, "workspace-folder-1-toggle").top(),
+        second_top
+    );
     click_control(&mut cx, "workspace-folder-1-toggle");
     assert_folders(&mut cx, [false, false]);
     click_control(&mut cx, "workspace-folder-0-toggle");

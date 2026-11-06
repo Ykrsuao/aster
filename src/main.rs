@@ -58,7 +58,7 @@ fn main() {
         };
 
         cx.open_window(window_options, |window, cx| {
-            let view = cx.new(|cx| app::ZenoApp::new(window, cx));
+            let view = cx.new(|cx| app::AtlasApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("Failed to open window");

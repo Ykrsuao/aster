@@ -102,68 +102,6 @@ pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError>
     Ok(svg.replacen(root, &rewritten, 1))
 }
 
-/// 手绘像素画:源文件直接画在目标像素网格上,装载时只校验、原样交付。
-///
-/// 扩展入口的小圆与三角形只有五六像素宽,吸附只管横平竖直的线,弧与斜边的灰像素
-/// 先后试过覆盖率整形与对比度校正都去不干净,2026-10-26 用户要求重画。所以这一族
-/// 不经吸附:viewBox 必须等于图标盒,只允许整数坐标、不带描边与变换的 `<rect>`,
-/// 每格至多画一次——落在半格上会被插值成两列灰,重叠的半透明格会叠深。
-pub fn pixel_art(svg: &str, spec: HintSpec) -> Result<String, HintError> {
-    let size = viewbox_size(svg)?;
-    if size != spec.box_px || size.fract() != 0. {
-        return Err(HintError::BadAttribute(format!(
-            "像素画的 viewBox 有 {size} 格,图标盒是 {}px",
-            spec.box_px
-        )));
-    }
-    let n = size as usize;
-    let mut painted = vec![false; n * n];
-    for tag in tags(svg)? {
-        // 注释与闭合标签的元素名为空。
-        match element_name(tag).as_str() {
-            "" => continue,
-            "svg" | "rect" => {}
-            other => return Err(HintError::UnsupportedElement(other.to_owned())),
-        }
-        for name in ["stroke", "transform", "rx", "ry"] {
-            if let Some((start, end)) = attr_span(tag, name) {
-                if name != "stroke" || &tag[start..end] != "none" {
-                    return Err(HintError::BadAttribute(format!(
-                        "像素画不能带 {name}:{tag}"
-                    )));
-                }
-            }
-        }
-        if is_element(tag, "svg") {
-            continue;
-        }
-        let (x, y) = (attr(tag, "x")?, attr(tag, "y")?);
-        let (w, h) = (attr(tag, "width")?, attr(tag, "height")?);
-        let on_grid = [x, y, w, h].iter().all(|v| v.fract() == 0.)
-            && x >= 0.
-            && y >= 0.
-            && w >= 1.
-            && h >= 1.
-            && x + w <= size
-            && y + h <= size;
-        if !on_grid {
-            return Err(HintError::BadAttribute(format!(
-                "像素画的方块不在整像素网格内:{tag}"
-            )));
-        }
-        for row in y as usize..(y + h) as usize {
-            for col in x as usize..(x + w) as usize {
-                if std::mem::replace(&mut painted[row * n + col], true) {
-                    return Err(HintError::BadAttribute(format!(
-                        "像素 ({col}, {row}) 画了两次"
-                    )));
-                }
-            }
-        }
-    }
-    Ok(svg.to_owned())
-}
-
 /// 三点本是实心点,缩细描边却会在 r=1 的小圆里留下内孔。仅为这类图标把圆
 /// 转成实心圆盘:外径取整像素、外沿落在像素边界,避免 2px 点散到 3×3 灰边。
 /// 各圆心相对图标中心取整,保留等距与同一像素相位;普通小圆环仍由 `hint` 保形。
@@ -1159,53 +1097,6 @@ mod tests {
     fn unknown_elements_are_rejected() {
         let err = hint(&svg(r#"<line x1="1" y1="1" x2="5" y2="5"/>"#), SPEC_13).unwrap_err();
         assert_eq!(err, HintError::UnsupportedElement("line".to_owned()));
-    }
-
-    /// 手绘像素画只校验、原样交付。落在半格、出界、重叠、带描边或变换、不是 rect、
-    /// viewBox 与图标盒不符都要报错:放过去就是屏上多出两列灰,或半透明格叠深。
-    #[test]
-    fn pixel_art_passes_through_only_whole_pixel_rects() {
-        let art = |body: &str| {
-            format!(
-                r#"<!-- 注释 --><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 13 13" fill="currentColor">{body}</svg>"#
-            )
-        };
-        let good = art(concat!(
-            r#"<rect x="6" y="1" width="1" height="1"/>"#,
-            r#"<rect x="4" y="3" width="2" height="1" fill-opacity="0.5"/>"#,
-            r#"<rect x="8" y="4" width="1" height="1" stroke="none"/>"#,
-        ));
-        assert_eq!(pixel_art(&good, SPEC_13).unwrap(), good);
-        for (why, body) in [
-            ("落在半格", r#"<rect x="6.5" y="1" width="1" height="1"/>"#),
-            ("出界", r#"<rect x="12" y="1" width="2" height="1"/>"#),
-            ("负坐标", r#"<rect x="-1" y="1" width="1" height="1"/>"#),
-            ("零宽", r#"<rect x="6" y="1" width="0" height="1"/>"#),
-            (
-                "重叠",
-                r#"<rect x="4" y="3" width="2" height="1"/><rect x="5" y="3" width="1" height="1"/>"#,
-            ),
-            (
-                "带描边",
-                r#"<rect x="6" y="1" width="1" height="1" stroke="currentColor"/>"#,
-            ),
-            (
-                "带变换",
-                r#"<rect x="6" y="1" width="1" height="1" transform="translate(0.5 0)"/>"#,
-            ),
-            (
-                "带圆角",
-                r#"<rect x="6" y="1" width="1" height="1" rx="0.5"/>"#,
-            ),
-            ("不是 rect", r#"<circle cx="6.5" cy="1.5" r="0.5"/>"#),
-        ] {
-            assert!(pixel_art(&art(body), SPEC_13).is_err(), "{why}应被拒绝");
-        }
-        let wrong_box = good.replace(r#"viewBox="0 0 13 13""#, r#"viewBox="0 0 24 24""#);
-        assert!(
-            pixel_art(&wrong_box, SPEC_13).is_err(),
-            "viewBox 与图标盒不符应被拒绝"
-        );
     }
 
     /// 没有 viewBox 或 stroke-width 的文件不是本仓库认的 Lucide 规格。

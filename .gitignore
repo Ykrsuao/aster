@@ -2,11 +2,14 @@
 **/*.rs.bk
 Cargo.lock.bak
 .DS_Store
-# 真机截图验证的中间产物(置顶截图→裁切→放大),每次视觉验收都会重写
+# 本地调试产物集中放在 .local/,根目录截图规则兼容手动指定的旧路径
+/.local/
 .shot*.png
 _shot*.png
 .crop*.png
 # 本地 AI 辅助工具的配置与缓存,与项目无关
+/.nooa/
+/.claude/settings.local.json
 .serena/
 .spec-workflow/
 .ruff_cache/

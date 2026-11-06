@@ -54,7 +54,7 @@ fn mouse_moves_outside_window_do_not_expand_bars(cx: &mut TestAppContext) {
 
 /// 左面板对 `position` 报告的交互范围。
 fn sidebar_region(
-    app: &Entity<ZenoApp>,
+    app: &Entity<AtlasApp>,
     cx: &mut VisualTestContext,
     position: Point<Pixels>,
 ) -> PointerRegion {
@@ -68,7 +68,7 @@ fn sidebar_region(
 
 /// 在列表视口的 `x` 列上走一遍底缘手势:窄带唤出底栏,停在滚动条轨道上(仍在列表内)
 /// 越过原收回线就关闭,收回后列表视口复原,离开列表回到普通规则。
-fn assert_list_bottom_flow(app: &Entity<ZenoApp>, cx: &mut VisualTestContext, x: Pixels) {
+fn assert_list_bottom_flow(app: &Entity<AtlasApp>, cx: &mut VisualTestContext, x: Pixels) {
     let window_bottom = cx.update(|window, _| window.viewport_size().height);
     let closed_viewport = bounds(cx, "sidebar-session-lists");
     // 从窄带外向下移动一像素即进入，不依赖普通边缘手势的累计推动距离。
@@ -135,7 +135,7 @@ fn the_blank_below_a_short_list_uses_the_list_bottom_rules(cx: &mut TestAppConte
     let (app, mut cx) = app_with_project(cx, project);
     let viewport = bounds(&mut cx, "sidebar-session-lists");
     let below_content = point(viewport.center().x, viewport.bottom() - px(1.));
-    assert!(bounds(&mut cx, "recent-section-empty").bottom() < below_content.y);
+    assert!(bounds(&mut cx, "workspace-section-toggle").bottom() < below_content.y);
     assert_eq!(
         sidebar_region(&app, &mut cx, below_content),
         PointerRegion::SessionList,
@@ -144,14 +144,14 @@ fn the_blank_below_a_short_list_uses_the_list_bottom_rules(cx: &mut TestAppConte
     assert_list_bottom_flow(&app, &mut cx, below_content.x);
 }
 
-/// 长列表把内容延伸到窗口底部,会话行两侧留白沿用相同的窄底缘入口。
+/// 长列表把内容延伸到窗口底部,目录行两侧留白沿用相同的窄底缘入口。
 #[gpui::test]
 fn the_side_margins_of_a_long_list_use_the_list_bottom_rules(cx: &mut TestAppContext) {
     let project = cx.new(|_| Project::new());
     let (app, mut cx) = app_with_project(cx, project.clone());
     project.update(&mut cx, |project, cx| {
         let folders = (0..30)
-            .map(|index| std::env::temp_dir().join(format!("zeno-edge-sidebar-{index}")))
+            .map(|index| std::env::temp_dir().join(format!("atlas-edge-sidebar-{index}")))
             .collect();
         project.restore_folders(folders, None, cx);
     });
@@ -159,7 +159,7 @@ fn the_side_margins_of_a_long_list_use_the_list_bottom_rules(cx: &mut TestAppCon
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let viewport = bounds(&mut cx, "sidebar-session-lists");
     let near_bottom = point(viewport.center().x, viewport.bottom() - px(1.));
-    assert!(bounds(&mut cx, "recent-section-empty").bottom() > viewport.bottom());
+    assert!(bounds(&mut cx, "workspace-folder-29-toggle").bottom() > viewport.bottom());
     assert_eq!(
         sidebar_region(&app, &mut cx, near_bottom),
         PointerRegion::SessionList
@@ -168,7 +168,7 @@ fn the_side_margins_of_a_long_list_use_the_list_bottom_rules(cx: &mut TestAppCon
         assert_eq!(
             sidebar_region(&app, &mut cx, point(x, near_bottom.y)),
             PointerRegion::SessionList,
-            "会话行两侧留白仍属于列表视口"
+            "目录行两侧留白仍属于列表视口"
         );
         assert_list_bottom_flow(&app, &mut cx, x);
     }
@@ -191,7 +191,7 @@ fn an_unmounted_list_no_longer_claims_the_bottom_edge(cx: &mut TestAppContext) {
         let app = app.read(cx);
         (app.router.clone(), app.sidebar_panel.clone())
     });
-    for page in [Page::Workbench, Page::Library] {
+    for page in [Page::Workbench, Page::Library, Page::Schedule] {
         router.update(&mut cx, |router, cx| router.go_to(page, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("sidebar-session-lists").is_none());
@@ -261,4 +261,19 @@ fn sidebar_bottom_gesture_ignores_the_clipped_area_during_reopen(cx: &mut TestAp
             "固定布局内尚未露出的部分实际属于主区，不能套用列表的窄底缘规则"
         );
     });
+}
+
+/// 左柱带动效的导航格:动效触发盒与外壳同大。外壳的加深、提示与点击按整格算,
+/// 触发盒只有图标大的话,指针落在外圈时图标加深了却不起播。
+#[gpui::test]
+fn a_nav_motion_trigger_fills_its_whole_cell(cx: &mut TestAppContext) {
+    let (_app, mut cx) = open_app(cx);
+    let path = Page::Schedule.icon();
+    let cell = bounds(&mut cx, path);
+    let trigger = bounds(
+        &mut cx,
+        Box::leak(format!("{path}-motion").into_boxed_str()),
+    );
+    assert_eq!(trigger, cell);
+    assert_eq!(cell.size.width, px(crate::chrome::NAV_ITEM_SIZE));
 }

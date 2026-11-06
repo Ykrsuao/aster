@@ -1,4 +1,4 @@
-//! 图层1 chrome 的公共规格与构件:栏宽、13px 图标包装、悬停提示、卡片阴影。
+//! 图层1 chrome 的公共规格与构件:栏宽、13px 图标包装、悬停提示及其阴影。
 //!
 //! 收在一处是因为这几样横跨三条栏与输入卡,原先各处都是副本:
 //! - `rail_icon` / `bar_icon` / `hover_icon` 三份逐字相同的实现分居三个文件,
@@ -32,14 +32,12 @@ pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
 #[derive(Clone, Copy)]
 pub enum SurfaceLevel {
     MiddlePaper,
-    InputCard,
 }
 
 impl SurfaceLevel {
     fn shadows(self) -> Vec<BoxShadow> {
         let (near_color, far_color) = match self {
             Self::MiddlePaper => (theme::SURFACE_SHADOW_NEAR, theme::SURFACE_SHADOW_FAR),
-            Self::InputCard => (theme::INPUT_SHADOW_NEAR, theme::INPUT_SHADOW_FAR),
         };
         vec![
             BoxShadow {
@@ -82,7 +80,8 @@ pub const ICON_INSET: f32 = (BAR_SIZE - ICON_SIZE) / 2.;
 
 /// 选中底块四周各留 4px,21px 的奇数尺寸让 13px 图标继续落在整像素上。
 pub const NAV_ITEM_INSET: f32 = 4.;
-const NAV_ITEM_SIZE: f32 = ICON_SIZE + NAV_ITEM_INSET * 2.;
+/// 左柱导航格的边长;同列的「更多」格也取这个尺寸,槽高与中心间距才一致。
+pub const NAV_ITEM_SIZE: f32 = ICON_SIZE + NAV_ITEM_INSET * 2.;
 
 /// 底栏相邻图标各自的衬距。
 pub const ICON_GAP_HALF: f32 = 8.;
@@ -94,16 +93,16 @@ pub const DIVIDER_W: f32 = 1.;
 /// 只靠一句注释相连。现在左柱用这个派生值,改衬距时两边一起动。
 pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
 
-/// 与 13px 图标并排的界面文字字号(入口行、分组、托盘),悬停提示
-/// 也跟这一档。取 12 而不是 13:13px 盒里 Lucide 的图形只有约 11–12px,13px 中文撑满整格,
+/// 与 13px 图标并排的界面文字字号(入口行、分组、托盘)。
+/// 取 12 而不是 13:13px 盒里 Lucide 的图形只有约 11–12px,13px 中文撑满整格,
 /// 并排时文字压过图标;也不把图标放大到 15 去配 13px 字。输入卡正文(14)与模式切换器(13)
 /// 各是自己的一档,不跟这里。
 pub const TEXT_SIZE: f32 = 12.;
-/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘 31),
+/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘目录区 39),
 /// 行盒居中才落整像素;偶数行盒坐在半像素上,文字发虚、与图标错半格。
 pub const TEXT_LINE_H: f32 = 17.;
 
-/// 悬停提示保留宽幅软阴影;输入卡改用 [`SurfaceLevel::InputCard`] 的贴边纸面阴影。
+/// 悬停提示保留宽幅软阴影;输入卡的轻影由卡面独立设置。
 fn card_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow {
@@ -135,20 +134,25 @@ pub fn install_tooltip_defaults(cx: &mut App) {
         .install(cx);
 }
 
-/// 精致 tooltip:白底浮层、12px 蓝灰字、圆角 6px、发丝边框、两层软阴影
-/// 比默认 tooltip 更轻、更贴合 Zeno 的视觉体系。
+/// 悬停提示的字号。独立成档,不跟 [`TEXT_SIZE`]:两者现在数值相同,但提示是浮层文字,
+/// 改界面字号时不该顺带改它。
+pub const TOOLTIP_TEXT_SIZE: f32 = 12.;
+
+/// 悬停提示统一使用黑底、白字、6px 圆角和两层软阴影。
+///
+/// 不加描边(组件库默认带一圈主题边框,这里显式清掉):黑底上任何深色发丝边都与底色
+/// 无差别,只白占 1px;浮层与纸面的分界由黑底本身的反差和阴影给出。
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         gpui_component::tooltip::Tooltip::new(text)
             .bg(rgb(theme::TOOLTIP_BG))
             .text_color(rgb(theme::TOOLTIP_TEXT))
-            .text_size(px(TEXT_SIZE))
+            .text_size(px(TOOLTIP_TEXT_SIZE))
             .m(px(4.))
-            .py_1()
+            .py(px(2.))
             .px_2()
             .rounded(px(6.))
-            .border_1()
-            .border_color(rgba(theme::CARD_BORDER))
+            .border_0()
             .shadow(card_shadow())
             .build(window, cx)
     }
@@ -182,31 +186,33 @@ impl IconEmphasis {
     /// 悬停时的前景色。**只加深、不回浅**——`ICON_CURRENT` 比加深终点还深,
     /// 一律 hover 到 `ICON_STRONG` 的话,悬停当前页那枚会变浅,读成「离开了这一页」。
     /// 「不回浅」这条由 `theme.rs` 的令牌关系与本模块的测试一起守。
-    fn hovered(self) -> u32 {
+    fn hovered(self, surface: IconSurface) -> u32 {
         match self {
-            Self::Idle | Self::Active => theme::ICON_STRONG,
+            Self::Idle => surface.hovered(),
+            Self::Active => theme::ICON_STRONG,
             Self::Current => theme::ICON_CURRENT,
         }
     }
 }
 
-/// 图标所在的表面,决定静置色那一档——**只决定静置色**;悬停与 active 的加深终点
-/// 凡走 [`IconEmphasis`] 的着色点共用一个,不随表面变(见 [`icon_shell`])。
+/// 图标所在的表面,统一决定静置与悬停色。
 ///
-/// **是枚举而不是直接传 `u32`**:静置色只有两个合法值,裸 u32 让调用方能传进
+/// **是枚举而不是直接传 `u32`**:前景色只开放登记的档位,裸 u32 让调用方能传进
 /// `theme::BORDER_STRONG` 之类,编译照过、测试照绿,只有肉眼能发现——同
 /// `docs/architecture/layers.md` 里 `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型
 /// 参数调换编译照过)。
 ///
-/// 也是**「卡上用哪一档」这个决定的唯一编码处**:输入卡底那一行有三个着色点
-/// (附件图标走 [`card_icon`]、模型选择器与卡底托盘自己设色),各写一份
-/// `theme::TEXT_MUTED` 的话,改这一档要记得改三处而没有任何东西会提醒。
+/// 卡面与托盘共用实墨色,栏图标与窗控钮各自使用独立前景档位。
 #[derive(Clone, Copy)]
 pub enum IconSurface {
-    /// 图层1 三条栏(`theme::CHROME_BG` 中性灰底)。
+    /// 图层1 左柱与底栏(`theme::CHROME_BG` 中性灰底)。
     Bar,
-    /// 图层2 输入卡(纯白 `CONTENT_BG`)与卡底托盘(`PANEL_SIDE_BG`)。静置色浅一档,理由见 [`card_icon`]。
+    /// 顶栏窗控钮,常态实墨色,非关闭按钮悬停继续加深。
+    WindowControl,
+    /// 图层2 输入卡与卡底托盘,静置与悬停分别使用卡面令牌。
     Card,
+    /// 工作区标题旁的图标与标题同色,悬停时也保持一致。
+    PanelLabel,
 }
 
 impl IconSurface {
@@ -214,14 +220,26 @@ impl IconSurface {
     pub fn idle(self) -> u32 {
         match self {
             Self::Bar => theme::ICON,
-            Self::Card => theme::TEXT_MUTED,
+            Self::WindowControl => theme::WINDOW_CTRL_INK,
+            Self::Card => theme::CARD_INK,
+            Self::PanelLabel => theme::PANEL_LABEL,
+        }
+    }
+
+    /// 该表面上的悬停前景色;工作区标题保持同色,其余表面加深。
+    pub fn hovered(self) -> u32 {
+        match self {
+            Self::Bar => theme::ICON_STRONG,
+            Self::WindowControl => theme::WINDOW_CTRL_INK_HOVER,
+            Self::Card => theme::CARD_INK_HOVER,
+            Self::PanelLabel => theme::PANEL_LABEL,
         }
     }
 }
 
 /// 图层1 chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
-/// 底栏搜索使用此入口。**图层2 输入卡上那一枚走 [`card_icon`]**
-/// (静置色浅一档,理由见那里)。
+/// 左柱更多入口使用此入口。**图层2 输入卡上那一枚走 [`card_icon`]**
+/// (独立使用卡面前景色)。
 ///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
 /// **前提是路径稳定**——会随状态翻转的图标要走 [`chrome_toggle`],别用这个。
@@ -236,16 +254,30 @@ pub fn chrome_icon(path: &'static str, tooltip: &'static str, placement: Placeme
         tooltip,
         placement,
         motion: None,
+        surface: IconSurface::Bar,
     }
 }
 
-/// 可选悬停动效的栏图标:播放状态留在元素内部,底栏不必为此持有新状态。
+/// 工作区标题旁的图标与标题同色,共用栏图标的提示和悬停动效。
+pub fn panel_label_icon(
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+) -> ChromeIcon {
+    ChromeIcon {
+        surface: IconSurface::PanelLabel,
+        ..chrome_icon(path, tooltip, placement)
+    }
+}
+
+/// 可选悬停动效的图标:播放状态留在元素内部,宿主不必为此持有新状态。
 #[derive(IntoElement)]
 pub struct ChromeIcon {
     path: &'static str,
     tooltip: &'static str,
     placement: Placement,
     motion: Option<RowIcon>,
+    surface: IconSurface,
 }
 
 impl ChromeIcon {
@@ -263,36 +295,51 @@ impl RenderOnce for ChromeIcon {
                 self.path,
                 self.tooltip,
                 self.placement,
-                IconSurface::Bar,
+                self.surface,
                 IconEmphasis::Idle,
             );
         };
-        let state = window.use_keyed_state(self.path, cx, |_, _| RowMotion::default());
-        let snapshot = *state.read(cx);
-        // 托管 tooltip 已占用外壳的 on_hover;动画用独立、同尺寸的内层命中盒,
-        // 避免覆盖 tooltip 回调或触发 GPUI「重复注册 on_hover」的断言。
-        let animated = div()
-            .id("motion-trigger")
-            .w(px(icons::box_px(self.path)))
-            .h(px(icons::box_px(self.path)))
-            .child(row_icon(self.path, icon, snapshot))
-            .on_hover(move |hovered, _, cx| {
-                if !*hovered {
-                    return;
-                }
-                state.update(cx, |state, cx| {
-                    play_once(state, icon, |state| state, cx);
-                });
-            });
         icon_shell_with_content(
             self.path,
-            animated,
+            motion_content(self.path, icon, icons::box_px(self.path), window, cx),
             self.tooltip,
             self.placement,
-            IconSurface::Bar,
+            self.surface,
             IconEmphasis::Idle,
         )
     }
+}
+
+/// 栏图标的悬停动效内容:播放状态留在元素内部(按路径取 keyed state),宿主不必为此持有新状态。
+///
+/// `hit` 是触发盒边长,必须等于外壳的命中尺寸:外壳的变色、提示与点击按外壳算,触发盒
+/// 比它小的话,指针落在外圈时图标加深了却不起播。图形在触发盒里居中。
+fn motion_content(
+    path: &'static str,
+    icon: RowIcon,
+    hit: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let state = window.use_keyed_state(path, cx, |_, _| RowMotion::default());
+    let snapshot = *state.read(cx);
+    // 托管 tooltip 已占用外壳的 on_hover;动画用独立、同尺寸的内层命中盒,
+    // 避免覆盖 tooltip 回调或触发 GPUI「重复注册 on_hover」的断言。
+    div()
+        .id("motion-trigger")
+        // 测试要量它与外壳是否同大(见 `app/tests/edge_bars.rs`)。
+        .debug_selector(move || format!("{path}-motion"))
+        .size(px(hit))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(row_icon(path, icon, snapshot))
+        .on_hover(move |hovered, _, cx| {
+            if !*hovered {
+                return;
+            }
+            play_once(&state, icon, cx);
+        })
 }
 
 /// 左柱导航图标:当前页保留深色前景,并显示圆角矩形底块。
@@ -308,19 +355,70 @@ impl RenderOnce for ChromeIcon {
 /// 开着」,导航的 `current` 是「人在这一页」,取的深色也是两档。合成一个入口就得
 /// 靠调用方传对 [`IconEmphasis`],而两个变体调换编译照过(同本模块 `IconSurface`
 /// 那条注释里的坑)。
+///
+/// 悬停动效可选,走与 [`ChromeIcon::with_motion`] 相同的内容构件;没挂动效就是整枚静止图标。
 pub fn chrome_nav(
     path: &'static str,
     tooltip: &'static str,
     placement: Placement,
     current: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let emphasis = if current {
-        IconEmphasis::Current
-    } else {
-        IconEmphasis::Idle
-    };
-    icon_shell(path, path, tooltip, placement, IconSurface::Bar, emphasis)
+) -> ChromeNav {
+    ChromeNav {
+        path,
+        tooltip,
+        placement,
+        current,
+        on_click: Box::new(on_click),
+        motion: None,
+    }
+}
+
+/// 导航项的点击回调(换页)。
+type NavClick = Box<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct ChromeNav {
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    current: bool,
+    on_click: NavClick,
+    motion: Option<RowIcon>,
+}
+
+impl ChromeNav {
+    pub fn with_motion(mut self, motion: RowIcon) -> Self {
+        self.motion = Some(motion);
+        self
+    }
+}
+
+impl RenderOnce for ChromeNav {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let emphasis = if self.current {
+            IconEmphasis::Current
+        } else {
+            IconEmphasis::Idle
+        };
+        let content = match self.motion {
+            Some(icon) => {
+                motion_content(self.path, icon, NAV_ITEM_SIZE, window, cx).into_any_element()
+            }
+            None => Icon::empty()
+                .path(self.path)
+                .size(px(icons::box_px(self.path)))
+                .into_any_element(),
+        };
+        let on_click = self.on_click;
+        icon_shell_with_content(
+            self.path,
+            content,
+            self.tooltip,
+            self.placement,
+            IconSurface::Bar,
+            emphasis,
+        )
         .w(px(NAV_ITEM_SIZE))
         .h(px(NAV_ITEM_SIZE))
         .flex_none()
@@ -328,26 +426,17 @@ pub fn chrome_nav(
         .items_center()
         .justify_center()
         .rounded(px(5.))
-        .bg(if current {
+        .bg(if self.current {
             rgb(theme::NAV_CURRENT_BG).into()
         } else {
             transparent_black()
         })
         .on_click(move |_, window, cx| on_click(window, cx))
+    }
 }
 
-/// 输入卡上的可点图标:除静置色外与 [`chrome_icon`] 逐项相同。
-///
-/// **静置色取会话面板未选中行那一档([`IconSurface::Card`] → `theme::TEXT_MUTED`),
-/// 比栏上那档浅。** 同一个 `theme::ICON` #666666 与底的 G 通道差在栏底 `CHROME_BG`(#ECECEC)
-/// 上是 134、在纯白卡上是 153,卡上的静置图标因此读起来像常亮/选中态
-/// (2026-08-30 用户反馈「看起来就好像我选中他了」;反馈时栏底还是暖灰 #F2F1ED、当时记的差是 137,
-/// 后来换成中性灰,按令牌复算结论不变)。
-///
-/// **刻意复用面板那个令牌而不是另起一个等值常量**:「卡上静置图标 = 面板未选中行图标」
-/// 这条关系要由编译期保证,两个常量会各自漂移(同 `theme.rs` 里 TEXT_PLACEHOLDER
-/// 「语义一致就该同色」那条纪律)。悬停仍加深到 `ICON_STRONG`——卡上没有底色反馈,
-/// 图标加深是这一行唯一的可点提示。
+/// 输入卡上的可点图标:与 [`chrome_icon`] 共用命中与提示,配色使用卡面令牌。
+/// 附件、模型选择器与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
 pub fn card_icon(
     path: &'static str,
     tooltip: &'static str,
@@ -390,29 +479,10 @@ pub fn chrome_toggle(
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-/// 图标悬停的**加深终点**,给**不走 [`icon_shell`] 的着色点**用。
-///
-/// 与 [`icon_shell`] 里 Idle 档的 hovered 是同一个值。骨架外自己设悬停色的着色点有两组:
-/// 图层2 卡底那一行(模型选择器与卡底托盘;附件图标走 [`card_icon`]),以及图层1 顶栏的
-/// 窗控钮(命中交给系统窗口控制区、悬停还带底色,塞不进骨架)。各写一份 `theme::ICON_STRONG`
-/// 就是同一个决定多处编码:改悬停终点时会漏掉几处,而 `hovering_never_lightens_an_icon`
-/// 只走枚举、看不见那些拷贝。悬停**终点不随表面变**,所以这里只出一个值、不给选择;
-/// 静置色仍由调用方按表面从 [`IconSurface::idle`] 取。
-///
-/// **静置与悬停分两个具名入口拿,不打包成元组**:曾有 `bar_icon_ink() -> (u32, u32)` 给窗控钮
-/// 一次取两色,同型元组两个元素调换编译照过、测试照绿(窗控钮没有任何测试盯颜色),而它
-/// 自称被 `hovering_never_lightens_an_icon` 覆盖——那条测试根本不调用它(2026-09-21 撤,
-/// 同 [`IconSurface`] 那条注释里的坑)。终点比两档静置色都深由
-/// `the_hover_ink_deepens_past_both_idle_greys` 守,`IconSurface::Bar` 那一轮就是窗控钮。
-pub(crate) fn hover_ink() -> u32 {
-    IconEmphasis::Idle.hovered()
-}
-
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
 /// 对外保持不透明元素。
 ///
-/// 静置色由调用方按表面选([`IconSurface`]);**悬停与 active 那两档不给**——
-/// 那两档是「同一个加深终点」,所有入口一致才谈得上统一手感,交出去就会有人各调一份。
+/// 静置与悬停由表面统一取色,active 与 current 由强调档取色。
 ///
 /// 颜色设在包装层而非 Icon 上——Icon 不设色时继承 window 文字色,hover 才能生效。
 /// 尺寸从登记表取([`icons::box_px`]):装载时按同一个数吸附,两边不能各写一份。
@@ -448,7 +518,7 @@ fn icon_shell_with_content(
         .debug_selector(move || id.into())
         .cursor_pointer()
         .text_color(rgb(emphasis.base(surface)))
-        .hover(|s| s.text_color(rgb(emphasis.hovered())))
+        .hover(move |s| s.text_color(rgb(emphasis.hovered(surface))))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(content)
 }
@@ -458,8 +528,8 @@ mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 `sidebar_panel/entry.rs`)。
     use super::{
-        elevated_surface, hover_ink, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W,
-        ICON_GAP, ICON_GAP_HALF, ICON_INSET, ICON_SIZE, TEXT_LINE_H,
+        elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W, ICON_GAP,
+        ICON_GAP_HALF, ICON_INSET, ICON_SIZE, TEXT_LINE_H,
     };
     use crate::icon_asset::ICON_STROKE_PX;
 
@@ -494,39 +564,20 @@ mod tests {
     }
 
     #[test]
-    fn input_card_shadow_is_lighter_with_the_same_geometry() {
-        let card = SurfaceLevel::InputCard.shadows();
-        let paper = SurfaceLevel::MiddlePaper.shadows();
-        assert_eq!(card.len(), paper.len());
-        for (card, paper) in card.iter().zip(&paper) {
-            assert_eq!(card.offset, paper.offset);
-            assert_eq!(card.blur_radius, paper.blur_radius);
-            assert_eq!(card.spread_radius, paper.spread_radius);
-            assert_eq!(card.inset, paper.inset);
-            assert_eq!(card.color.h, paper.color.h);
-            assert_eq!(card.color.s, paper.color.s);
-            assert_eq!(card.color.l, paper.color.l);
-            assert!(card.color.a > 0. && card.color.a < paper.color.a);
-        }
-    }
-
-    #[test]
     fn elevation_does_not_add_gaps_or_rounded_corners() {
-        for level in [SurfaceLevel::MiddlePaper, SurfaceLevel::InputCard] {
-            let style = elevated_surface(gpui::StyleRefinement::default(), level);
-            assert!(style.corner_radii.top_left.is_none());
-            assert!(style.corner_radii.top_right.is_none());
-            assert!(style.corner_radii.bottom_left.is_none());
-            assert!(style.corner_radii.bottom_right.is_none());
-            assert!(style.padding.top.is_none());
-            assert!(style.padding.right.is_none());
-            assert!(style.padding.bottom.is_none());
-            assert!(style.padding.left.is_none());
-            assert!(style.margin.top.is_none());
-            assert!(style.margin.right.is_none());
-            assert!(style.margin.bottom.is_none());
-            assert!(style.margin.left.is_none());
-        }
+        let style = elevated_surface(gpui::StyleRefinement::default(), SurfaceLevel::MiddlePaper);
+        assert!(style.corner_radii.top_left.is_none());
+        assert!(style.corner_radii.top_right.is_none());
+        assert!(style.corner_radii.bottom_left.is_none());
+        assert!(style.corner_radii.bottom_right.is_none());
+        assert!(style.padding.top.is_none());
+        assert!(style.padding.right.is_none());
+        assert!(style.padding.bottom.is_none());
+        assert!(style.padding.left.is_none());
+        assert!(style.margin.top.is_none());
+        assert!(style.margin.right.is_none());
+        assert!(style.margin.bottom.is_none());
+        assert!(style.margin.left.is_none());
     }
 
     /// 悬停只许加深,不许回浅。`ICON_CURRENT` 比加深终点 `ICON_STRONG` 还深,
@@ -536,37 +587,41 @@ mod tests {
     #[test]
     fn hovering_never_lightens_an_icon() {
         let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
-        for surface in [IconSurface::Bar, IconSurface::Card] {
+        for surface in [
+            IconSurface::Bar,
+            IconSurface::WindowControl,
+            IconSurface::Card,
+            IconSurface::PanelLabel,
+        ] {
             for emphasis in [
                 IconEmphasis::Idle,
                 IconEmphasis::Active,
                 IconEmphasis::Current,
             ] {
                 assert!(
-                    g(emphasis.hovered()) <= g(emphasis.base(surface)),
+                    g(emphasis.hovered(surface)) <= g(emphasis.base(surface)),
                     "悬停变浅了:静置 G={} → 悬停 G={}",
                     g(emphasis.base(surface)),
-                    g(emphasis.hovered()),
+                    g(emphasis.hovered(surface)),
                 );
             }
         }
     }
 
-    /// **骨架外的悬停终点必须比两档静置色都深。**
-    ///
-    /// 卡底那一行(模型选择器、卡底托盘)与顶栏窗控钮走 [`hover_ink`] 自己设悬停色,
-    /// `hovering_never_lightens_an_icon` 走枚举、看不见它们——这条盯的就是那个值本身:
-    /// 它一浅,那些地方的悬停就变成「悬停变浅」。`IconSurface::Bar` 那一轮对应窗控钮
-    /// (静置取 `IconSurface::Bar.idle()`),`Card` 那一轮对应卡底。
+    /// 使用悬停加深的表面,悬停终点必须比各自静置色深。
     #[test]
     fn the_hover_ink_deepens_past_both_idle_greys() {
         let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
-        for surface in [IconSurface::Bar, IconSurface::Card] {
+        for surface in [
+            IconSurface::Bar,
+            IconSurface::WindowControl,
+            IconSurface::Card,
+        ] {
             assert!(
-                g(hover_ink()) < g(surface.idle()),
+                g(surface.hovered()) < g(surface.idle()),
                 "悬停终点没有比静置更深:静置 G={} → 悬停 G={}",
                 g(surface.idle()),
-                g(hover_ink()),
+                g(surface.hovered()),
             );
         }
     }
@@ -584,9 +639,8 @@ mod tests {
         const { assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去") };
     }
 
-    /// 与图标同行的文字行高必须是奇数:装它的行(入口行 27、托盘 31)
-    /// 全是奇数高,偶数行盒居中会落在半像素上。托盘直接是栏高,所以第二条用 `BAR_SIZE`
-    /// 把这层关系写实。改行高时这条会先红。
+    /// 与图标同行的文字行高必须是奇数,且在装它的奇数高行里居中落整像素。逐行量:
+    /// 入口行(`PANEL_ROW_H`)与托盘目录区(`TRAY_BOTTOM_H`)。改行高或任一行高时这条先红。
     #[test]
     fn a_text_line_centred_beside_icons_lands_on_whole_pixels() {
         assert_eq!(
@@ -594,7 +648,16 @@ mod tests {
             1.,
             "行高 {TEXT_LINE_H} 不是奇数,在奇数高的行里居中会落半像素"
         );
-        assert_eq!(((BAR_SIZE - TEXT_LINE_H) / 2.).fract(), 0.);
+        for (row, height) in [
+            ("入口行", crate::sidebar_panel::PANEL_ROW_H),
+            ("托盘目录区", crate::ai_input::TRAY_BOTTOM_H),
+        ] {
+            assert_eq!(
+                ((height - TEXT_LINE_H) / 2.).fract(),
+                0.,
+                "{row}高 {height} 里居中 {TEXT_LINE_H} 的行盒落在半像素上"
+            );
+        }
     }
 
     /// 左柱与底栏的相邻图标目视距同源。写死 17 的话,改底栏衬距时左柱不会跟着动,

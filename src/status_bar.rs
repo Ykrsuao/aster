@@ -2,16 +2,10 @@ use gpui::*;
 use gpui_component::{h_flex, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{chrome_icon, chrome_toggle, BAR_SIZE, DIVIDER_W, ICON_GAP_HALF, ICON_INSET};
+use crate::chrome::{chrome_toggle, BAR_SIZE, ICON_INSET};
 // `as _`:只为把 `RevealHost` 的默认方法(目标态那几个读口)带进作用域。
 use crate::reveal::RevealHost as _;
-use crate::row_icon::RowIcon;
 use crate::sidebar_panel::SidebarPanel;
-
-/// 透明线槽与两侧间距合为 17px,保持底栏相邻图标的既有节奏。
-fn slot() -> impl IntoElement {
-    div().w(px(DIVIDER_W)).h(px(14.))
-}
 
 /// 面板开关的一枚:图标、提示、active 基色三样都由同一个 `open` 派生。
 ///
@@ -43,8 +37,7 @@ fn panel_switch(
 }
 
 /// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
-/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左组两枚,右端留空。
-/// 图标统一 Lucide;相邻图标目视距一律 17px(gap8+槽1+gap8)。
+/// 无背景无边框——背景/边线都在图层1 整底上,左侧只放面板开关。
 pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
     // 开关反映目标态:点击后立即更新,不等待收回动画释放占用。
     let panel_open = panel.read(cx).is_target_open();
@@ -55,26 +48,11 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
         .flex_none()
         .items_center()
         .px(px(ICON_INSET))
-        // 左组:侧栏开关 (空槽) 搜索。
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(ICON_GAP_HALF))
-                .child(panel_switch(
-                    "status-panel-toggle",
-                    panel_open,
-                    icons::PANEL_LEFT_FILLED,
-                    icons::PANEL_LEFT,
-                    move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
-                ))
-                .child(slot())
-                .child(
-                    chrome_icon(icons::SEARCH, "搜索", Placement::Top).with_motion(
-                        RowIcon::HandleFlip {
-                            handle: icons::SEARCH_HANDLE,
-                            lens: icons::SEARCH_LENS,
-                        },
-                    ),
-                ),
-        )
+        .child(panel_switch(
+            "status-panel-toggle",
+            panel_open,
+            icons::PANEL_LEFT_FILLED,
+            icons::PANEL_LEFT,
+            move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
+        ))
 }

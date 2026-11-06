@@ -14,7 +14,7 @@
 //! 前两项是正式验收与覆盖率网格;RAW 按登记尺寸查看原文件。显式给出尺寸与描边
 //! 则进入实验模式,保留旧参数形式与策略开关:DOTS(三点实心圆盘)、CROSS(关闭叉)、
 //! CLOCK_RING(时钟外圈收边)、PRESERVE_GEOMETRY(只统一描边)。实验直接处理所选
-//! SVG,不派生图层。扩展入口的 shapes / shapes-tri 是按图标盒手绘的像素画,只看默认模式。
+//! SVG,不派生图层。
 //! GRID/RAW/DOTS 等环境变量按是否存在判断;Windows PowerShell 用 $env:GRID='1' 设置。
 
 #[path = "../src/icon_asset.rs"]

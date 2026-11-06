@@ -1,69 +1,25 @@
-//! 列表区:工作区与最近两个分组共用一个滚动区,标题、空态与行尾操作同一套样式。
-//! 会话历史尚未接入,分组与文件夹下只有空态。
+//! 工作区列表:标题、文件夹行与独立操作区共用一个滚动区。
+//! 会话历史尚未接入,只绘制已登记目录,不增加空态与占位行。
 
 use std::{collections::HashSet, path::PathBuf};
 
-use gpui::{prelude::FluentBuilder, *};
-use gpui_component::{h_flex, scroll::Scrollbar, v_flex, Icon};
+use gpui::*;
+use gpui_component::{h_flex, scroll::Scrollbar, v_flex, Placement};
 
 use super::{
-    PanelEntry, PanelView, SidebarPanel, PANEL_CONTENT_INSET, PANEL_GUTTER, PANEL_ROW_H,
-    PANEL_ROW_PADDING, WORKSPACE_FOLDER_GAP,
+    PanelView, SidebarPanel, PANEL_CONTENT_INSET, PANEL_GUTTER, PANEL_ROW_H, PANEL_ROW_PADDING,
+    WORKSPACE_FOLDER_GAP,
 };
 use crate::assets::icons;
-use crate::chrome::{hover_ink, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{panel_label_icon, TEXT_LINE_H, TEXT_SIZE};
+use crate::row_icon::RowIcon;
 use crate::{scrollbar, theme};
 
 const PANEL_SECTION_GAP: f32 = 24.;
-/// 分组标题与空态文字的行高。它们不在定高行里居中,不受 `TEXT_LINE_H` 取奇数的约束;
-/// 分组标题的点击条与它同高,正好一行字。
+/// 工作区标题的点击条与文字同高,不受定高目录行的奇数行高约束。
 const LIST_LINE_H: f32 = 18.;
 
-/// 文件夹下的空态与文件夹名同列。
-fn session_label_inset() -> f32 {
-    PANEL_ROW_PADDING + icons::box_px(icons::FOLDER) + WORKSPACE_FOLDER_GAP
-}
-
-/// 两个列表分组共用折叠交互,各自保留展开状态。
-#[derive(Clone, Copy)]
-pub(super) enum ListSection {
-    Workspace,
-    Recent,
-}
-
-impl ListSection {
-    /// [`SidebarPanel::sections_expanded`] 的下标。
-    pub(super) fn idx(self) -> usize {
-        match self {
-            Self::Workspace => 0,
-            Self::Recent => 1,
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Workspace => "workspace-section",
-            Self::Recent => "recent-section",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Workspace => "工作区",
-            Self::Recent => "最近",
-        }
-    }
-
-    fn empty(self) -> &'static str {
-        match self {
-            Self::Workspace => "暂无工作区",
-            Self::Recent => "暂无聊天",
-        }
-    }
-}
-
 /// 工作区文件夹的值快照,用于组装本帧元素与点击闭包。
-/// 会话历史尚未接入,每个文件夹下只显示空态。
 pub(super) struct HistoryView {
     workspaces: Vec<WorkspaceView>,
 }
@@ -96,61 +52,38 @@ impl HistoryView {
     }
 }
 
-/// 列表区的一个分组:小号实字标题 + 可读的次级空态。
-///
-/// 分组标题左缘与入口行图标同列；会话名与文件夹名、入口文字同列。
-/// 外层留白与入口行一致，文字缩进放在行内，让整行反馈保持相同宽度。
-/// 标题文字与箭头共用连续点击区域,右侧操作按钮独立;不需要底色矩形。
-/// 灰纸上的空态与白色输入卡占位符分档,避免状态文字在灰底上过淡。
-/// 分组之间不画分隔线(与「面板和纸靠色差分界」同规矩)。
-fn list_section(
-    section: ListSection,
+/// 工作区标题左缘与模式切换器槽对齐；文件夹名与入口文字同列。
+/// 外层留白与入口行一致,目录行的文字缩进放在行内。
+/// 标题文字与搜索前的空白共用折叠点击区,搜索在右侧独立命中。
+fn workspace_section(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
     history: &HistoryView,
 ) -> impl IntoElement {
-    let expanded = v.sections_expanded[section.idx()];
     let root = v_flex()
+        .debug_selector(|| "workspace-section".into())
         .w_full()
         .flex_none()
         // 工作区前的间距平分在线的两侧，上半留在固定区，列表初始位置不变。
-        .mt(px(match section {
-            ListSection::Workspace => PANEL_SECTION_GAP / 2.,
-            ListSection::Recent => PANEL_SECTION_GAP,
-        }))
+        .mt(px(PANEL_SECTION_GAP / 2.))
         .px(px(PANEL_GUTTER))
         .gap(px(12.))
         .child(
             div()
-                .px(px(PANEL_ROW_PADDING))
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(LIST_LINE_H))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(theme::PANEL_LABEL))
-                .child(section_header(section, expanded, entity)),
+                .child(workspace_header(entity)),
         );
-    // 空态卸载后 gap 也随之消失,后面的分组自然上移。
-    if expanded {
-        if let ListSection::Workspace = section {
-            if !history.workspaces.is_empty() {
-                return root.child(
-                    v_flex().w_full().min_w_0().gap(px(12.)).children(
-                        history
-                            .workspaces
-                            .iter()
-                            .map(|workspace| workspace_folder(workspace, entity)),
-                    ),
-                );
-            }
-        }
+    if v.workspace_expanded && !history.workspaces.is_empty() {
         root.child(
-            div()
-                .debug_selector(move || format!("{}-empty", section.key()))
-                .px(px(PANEL_ROW_PADDING))
-                .text_size(px(TEXT_SIZE))
-                .line_height(px(LIST_LINE_H))
-                .text_color(rgb(theme::PANEL_EMPTY_TEXT))
-                .child(section.empty()),
+            v_flex().w_full().min_w_0().gap(px(12.)).children(
+                history
+                    .workspaces
+                    .iter()
+                    .map(|workspace| workspace_folder(workspace, entity)),
+            ),
         )
     } else {
         root
@@ -164,14 +97,18 @@ fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) ->
     let key = SharedString::from(format!("workspace-folder:{}", workspace.path.display()));
     let toggle_debug_key = workspace.debug_key.clone();
     let name_debug_key = workspace.debug_key.clone();
-    let empty_debug_key = workspace.debug_key.clone();
-    let icon = if workspace.expanded {
-        icons::FOLDER_OPEN
+    let icon_debug_key = workspace.debug_key.clone();
+    let (icon, icon_state) = if workspace.expanded {
+        (icons::FOLDER_OPEN, "open")
     } else {
-        icons::FOLDER
+        (icons::FOLDER, "closed")
     };
+    // 文件夹图标只跟折叠区加深:挂在整行 group 上的话,悬停右侧操作也会让它变深,
+    // 读成「点这里会折叠」。
+    let toggle_group = SharedString::from(format!("{key}-toggle"));
     let toggle = h_flex()
-        .id(SharedString::from(format!("{key}-toggle")))
+        .id(toggle_group.clone())
+        .group(toggle_group.clone())
         .debug_selector(move || format!("{toggle_debug_key}-toggle"))
         .flex_1()
         .min_w_0()
@@ -180,30 +117,32 @@ fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) ->
         .gap(px(WORKSPACE_FOLDER_GAP))
         .text_size(px(TEXT_SIZE))
         .line_height(px(TEXT_LINE_H))
-        .text_color(rgb(theme::TEXT_MUTED))
         .cursor_pointer()
-        .hover(|row| row.text_color(rgb(theme::ICON_STRONG)))
         .on_click(move |_, _, cx| {
             toggle_entity.update(cx, |panel, cx| {
                 panel.toggle_workspace_folder(folder_path.clone(), cx);
             });
         })
         .child(
-            Icon::empty()
+            svg()
+                .debug_selector(move || format!("{icon_debug_key}-icon-{icon_state}"))
                 .path(icon)
                 .size(px(icons::box_px(icon)))
-                .flex_none(),
+                .flex_none()
+                .text_color(rgb(theme::PANEL_ICON))
+                .group_hover(toggle_group, |s| s.text_color(rgb(theme::PANEL_ICON_HOVER))),
         )
         .child(
             div()
                 .debug_selector(move || format!("{name_debug_key}-name"))
                 .min_w_0()
+                .text_color(rgb(theme::PANEL_TEXT))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis_middle()
                 .child(workspace.label.clone()),
         );
-    let row = h_flex()
+    h_flex()
         .id(key.clone())
         .group(key.clone())
         .w_full()
@@ -217,66 +156,43 @@ fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) ->
         .child(section_actions(
             key,
             workspace.debug_key.clone(),
-            new_chat_action(
-                workspace.debug_key.clone(),
-                Some(workspace.path.clone()),
-                entity,
-            ),
-        ));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(6.))
-        .child(row)
-        // 尚未接入会话历史,展开的文件夹下只有空态;文字与文件夹名同列。
-        .when(workspace.expanded, |folder| {
-            folder.child(
-                div()
-                    .debug_selector(move || format!("{empty_debug_key}-empty"))
-                    .ml(px(session_label_inset()))
-                    .mr(px(PANEL_ROW_PADDING))
-                    .text_size(px(TEXT_SIZE))
-                    .line_height(px(LIST_LINE_H))
-                    .text_color(rgb(theme::PANEL_EMPTY_TEXT))
-                    .child(ListSection::Recent.empty()),
-            )
-        })
+            new_chat_action(workspace.debug_key.clone(), workspace.path.clone(), entity),
+        ))
 }
 
 /// 列表右侧操作共用的命中盒边长。
 fn action_hit_px() -> f32 {
-    icons::box_px(icons::PLUS)
+    icons::box_px(icons::ELLIPSIS)
 }
 
-/// 列表右侧共用裸图标,悬停加深只作用于鼠标下的这一枚。
+/// 目录行的操作共用图标盒,悬停加深只作用于鼠标下的这一枚。
 fn section_action_icon(path: &'static str) -> Stateful<Div> {
     div()
         .id(path)
         .group(path)
-        // 分组操作共用 17px 命中盒,换图标时保持中心和间距一致。
+        // 目录操作共用 17px 命中盒,换图标时保持中心和间距一致。
         .size(px(action_hit_px()))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        // 常态保留加号的分量校正;悬停恢复不透明,达到左栏相同的加深色。
-        .opacity(if path == icons::PLUS { 0.85 } else { 1. })
-        .hover(|s| s.text_color(rgb(hover_ink())).opacity(1.))
+        .text_color(rgb(theme::PANEL_ICON))
+        .hover(|s| s.text_color(rgb(theme::PANEL_ICON_HOVER)))
         // 直接在绘制时取悬停色,避免刚从隐藏转显示时 Icon 提前捕获了常态色。
         .child(
             svg()
                 .path(path)
                 .size(px(icons::box_px(path)))
-                .text_color(rgb(theme::PANEL_EMPTY_TEXT))
-                .group_hover(path, |s| s.text_color(rgb(hover_ink()))),
+                .text_color(rgb(theme::PANEL_ICON))
+                .group_hover(path, |s| s.text_color(rgb(theme::PANEL_ICON_HOVER))),
         )
 }
 
-/// 文件夹与最近共用新建入口:文件夹行的新建先把该目录选为工作文件夹。
+/// 文件夹行的新建先把该目录选为工作文件夹,不改变目录折叠。
 fn new_chat_action(
     key: String,
-    workspace: Option<PathBuf>,
+    workspace: PathBuf,
     entity: &Entity<SidebarPanel>,
 ) -> Stateful<Div> {
     let entity = entity.clone();
@@ -284,16 +200,12 @@ fn new_chat_action(
         .debug_selector(move || format!("{key}-create"))
         .on_click(move |_, _, cx| {
             entity.update(cx, |panel, cx| {
-                if let Some(workspace) = &workspace {
-                    panel.new_workspace_chat(workspace, cx);
-                } else {
-                    panel.select_entry(PanelEntry::NewChat, cx);
-                }
+                panel.new_workspace_chat(&workspace, cx);
             });
         })
 }
 
-/// 保留同一套尺寸、间距和悬停显隐，文件夹与分组的操作区始终右对齐。
+/// 文件夹操作保持同一套尺寸、间距与悬停显隐,始终右对齐。
 fn section_actions(group: SharedString, key: String, create: Stateful<Div>) -> Div {
     let actions_key = key.clone();
     div()
@@ -302,10 +214,10 @@ fn section_actions(group: SharedString, key: String, create: Stateful<Div>) -> D
         .items_center()
         .flex_none()
         .gap(px(10.))
-        // 沿用分组操作图标的视觉中心补偿。
+        // 操作图标与中文字形的视觉中心保持对齐。
         .relative()
         .top(px(1.))
-        .text_color(rgb(theme::PANEL_EMPTY_TEXT))
+        .text_color(rgb(theme::PANEL_ICON))
         // 隐藏时仍占位，悬停不挤动名称与下方内容。
         .invisible()
         .group_hover(group, |s| s.visible())
@@ -313,78 +225,52 @@ fn section_actions(group: SharedString, key: String, create: Stateful<Div>) -> D
         .child(create)
 }
 
-fn section_header(
-    section: ListSection,
-    expanded: bool,
-    entity: &Entity<SidebarPanel>,
-) -> impl IntoElement {
-    let create = match section {
-        ListSection::Workspace => {
-            let entity = entity.clone();
-            section_action_icon(icons::PLUS)
-                .debug_selector(move || format!("{}-create", section.key()))
-                .on_click(move |_, window, cx| {
-                    let project = entity.read(cx).project.clone();
-                    project.update(cx, |project, cx| project.pick(window, cx));
-                })
-        }
-        ListSection::Recent => new_chat_action(section.key().into(), None, entity),
-    };
+fn workspace_header(entity: &Entity<SidebarPanel>) -> impl IntoElement {
     let e = entity.clone();
     let toggle = h_flex()
-        .id(section.key())
-        .debug_selector(move || format!("{}-toggle", section.key()))
-        // 填满标题右侧空白,操作按钮仍在独立的兄弟元素内。
+        .id("workspace-section")
+        .debug_selector(|| "workspace-section-toggle".into())
+        // 填满搜索前的空白,搜索的点击不会触发折叠。
         .flex_1()
+        .min_w_0()
         .h(px(LIST_LINE_H))
         .items_center()
-        .gap(px(4.))
         .cursor_pointer()
-        .on_click(move |_, _, cx| e.update(cx, |panel, cx| panel.toggle_section(section, cx)))
+        .on_click(move |_, _, cx| e.update(cx, |panel, cx| panel.toggle_workspace(cx)))
         .child(
             div()
-                .debug_selector(move || format!("{}-label", section.key()))
-                .child(section.label()),
-        )
-        .child(
-            div()
-                .debug_selector(move || format!("{}-chevron", section.key()))
-                .size(px(icons::box_px(icons::CHEVRON_DOWN)))
-                .flex_none()
-                // 展开时只在标题行悬停显示;收起时常显,隐藏仍保留占位。
-                .when(expanded, |el| {
-                    el.invisible().group_hover(section.key(), |s| s.visible())
-                })
-                .child(
-                    Icon::empty()
-                        .path(icons::CHEVRON_DOWN)
-                        .size(px(icons::box_px(icons::CHEVRON_DOWN)))
-                        // 中文字形中心略低于行盒中心,只下移绘制层,保持命中盒居中。
-                        .relative()
-                        .top(px(1.))
-                        // 展开向下,收起向右;仅翻转方向,不增加开合动画。
-                        .transform(Transformation::rotate(percentage(if expanded {
-                            0.
-                        } else {
-                            0.75
-                        }))),
-                ),
+                .debug_selector(|| "workspace-section-label".into())
+                .text_color(rgb(theme::PANEL_LABEL))
+                .child("工作区"),
         );
     h_flex()
-        .id((section.key(), 0_usize))
-        .group(section.key())
+        // 测试按它量标题行只由折叠区与搜索两段拼成(见 `app/tests/session_lists.rs`)。
+        .debug_selector(|| "workspace-section-header".into())
         .w_full()
+        .h(px(LIST_LINE_H))
         .items_center()
-        .justify_between()
         .child(toggle)
-        .child(section_actions(
-            section.key().into(),
-            section.key().into(),
-            create,
-        ))
+        .child(
+            div()
+                .debug_selector(|| "workspace-section-search".into())
+                .w(px(action_hit_px()))
+                .h(px(LIST_LINE_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    panel_label_icon(icons::SEARCH, "搜索", Placement::Top).with_motion(
+                        RowIcon::HandleFlip {
+                            handle: icons::SEARCH_HANDLE,
+                            lens: icons::SEARCH_LENS,
+                        },
+                    ),
+                ),
+        )
 }
 
-/// 两组包在同一个滚动视口里;视口本帧露出的范围同时交给边缘手势(见
+/// 工作区包在滚动视口里;视口本帧露出的范围同时交给边缘手势(见
 /// `SidebarPanel::pointer_region`)。
 pub(super) fn session_lists(
     v: &PanelView,
@@ -399,14 +285,13 @@ pub(super) fn session_lists(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&v.session_scroll)
-        // GPUI 按直接子项边界量滚动范围；包住两组，把首组的外边距也计入，
+        // GPUI 按直接子项边界量滚动范围；包住工作区，把标题的外边距也计入，
         // 否则拖到底仍会差这段间距，最后一行会留在视口外。
         .child(
             v_flex()
                 .w_full()
                 .flex_none()
-                .child(list_section(ListSection::Workspace, v, entity, history))
-                .child(list_section(ListSection::Recent, v, entity, history)),
+                .child(workspace_section(v, entity, history)),
         );
     div()
         .relative()

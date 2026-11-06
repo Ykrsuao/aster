@@ -48,7 +48,7 @@ fn automatically_closing_the_left_panel_remembers_width_and_stops_its_drag(
 fn returning_to_the_agent_page_applies_the_small_window_policy(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
     settle(&mut cx);
-    for page in [Page::Workbench, Page::Library, Page::Agent] {
+    for page in [Page::Workbench, Page::Library, Page::Schedule, Page::Agent] {
         cx.update(|_, cx| {
             app.read(cx)
                 .router
@@ -161,7 +161,7 @@ fn the_sidebar_grip_rides_the_panel_edge(cx: &mut TestAppContext) {
 /// 只测 ModeSwitch 的快照抓不到元素自己的动画时钟被重新创建。
 #[gpui::test]
 fn mode_slider_does_not_replay_after_returning_to_the_agent_page(cx: &mut TestAppContext) {
-    for page in [Page::Workbench, Page::Library] {
+    for page in [Page::Workbench, Page::Library, Page::Schedule] {
         for elapsed in [50, 200] {
             let (app, mut cx) = open_app(cx);
             cx.update(|_, cx| cx.set_reduce_motion(false));
@@ -186,10 +186,6 @@ fn mode_slider_does_not_replay_after_returning_to_the_agent_page(cx: &mut TestAp
                 bounds(&mut cx, "panel-mode-slider").origin.x,
                 code.origin.x,
                 "从 {page:?} 返回 Agent 时旧转场不能重新起播，离开前已过 {elapsed}ms",
-            );
-            assert!(
-                cx.debug_bounds("panel-entry-schedule").is_none(),
-                "模式仍应是 Code"
             );
             wait(&mut cx, 50);
             assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, code.origin.x);
@@ -294,7 +290,7 @@ fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| ZenoApp::new(window, cx));
+        let view = cx.new(|cx| AtlasApp::new(window, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

@@ -1,8 +1,9 @@
 use gpui::*;
 
 use crate::assets::icons;
+use crate::row_icon::{Motion, RowIcon};
 
-/// 左柱导航的三页。
+/// 左柱导航的四页。
 ///
 /// **一个变体自带它在左柱上的全部外观**(图标、悬停文案、排列位置),渲染侧只遍历
 /// [`Self::ALL`]——同 `sidebar_panel::entry::PanelEntry` 的抽法,「哪几页出现、什么顺序、
@@ -12,37 +13,53 @@ use crate::assets::icons;
 /// **每一页的内容不在这里编码**,而是各渲染点自己 `match`(图层2 白纸在 `app.rs`、
 /// 面板内容在 `sidebar_panel.rs`)。不抽成 `has_content()` 之类的谓词:那样加页时
 /// 谓词给出的 `false` 是个静默默认,而 `match` 会让编译器逼你回答「这一页放什么」。
-/// 两处当前答案相同(只有 Agent 有内容)是巧合,不是共用的一个决定——工作台与知识库
-/// 各自的纸与面板都还没设计。
+/// 两处当前答案相同(只有 Agent 有内容)是巧合,不是共用的一个决定——工作台、知识库
+/// 与定时任务各自的纸与面板都还没设计。
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Page {
     /// 输入卡那一页。
     Agent,
     Workbench,
     Library,
+    Schedule,
 }
 
 impl Page {
     /// 页数。加变体时这里跟着加,下面两个 match 漏改编译器会点出来。
-    const COUNT: usize = 3;
+    const COUNT: usize = 4;
 
     /// 全部页,**按左柱上从上到下的排列顺序**。
     ///
     /// 加变体时这个数组**不会**被编译器点出来(数组字面量不做穷尽检查),
     /// 由 [`tests::all_lists_every_page_once`] 与 `dead_code` 一起兜底——本数组是
     /// 唯一的构造点,漏登记的变体没人构造,`cargo check` 会报 never constructed。
-    pub const ALL: [Self; Self::COUNT] = [Self::Agent, Self::Workbench, Self::Library];
+    pub const ALL: [Self; Self::COUNT] =
+        [Self::Agent, Self::Workbench, Self::Library, Self::Schedule];
 
     /// 启动落在哪一页。**必须是有内容的那一页**,否则开机第一眼是一张白纸。
     pub const DEFAULT: Self = Self::Agent;
 
     /// 左柱上那一枚图标,**兼作元素 id**(路径是编译期常量、不随选中态翻转,
-    /// 所以不必像 `chrome_toggle` 那样把 id 与 path 分开传)。
+    /// 所以不必像 `chrome_toggle` 那样把 id 与 path 分开传)。拆层图标取静止层。
     pub fn icon(self) -> &'static str {
         match self {
             Self::Agent => icons::SPARKLE,
             Self::Workbench => icons::LAYOUT_DASHBOARD,
             Self::Library => icons::LIBRARY,
+            Self::Schedule => icons::CLOCK_DIAL,
+        }
+    }
+
+    /// 左柱图标的悬停动效。定时任务是表盘 + 指针两层:表盘静止保住外圈像素实度,
+    /// 悬停时指针顺时针转一圈;其余页的图标静止。
+    pub fn motion(self) -> Option<RowIcon> {
+        match self {
+            Self::Agent | Self::Workbench | Self::Library => None,
+            Self::Schedule => Some(RowIcon::Layered {
+                still: icons::CLOCK_DIAL,
+                moving: icons::CLOCK_HANDS,
+                motion: Motion::Spin,
+            }),
         }
     }
 
@@ -52,6 +69,7 @@ impl Page {
             Self::Agent => "Agent",
             Self::Workbench => "工作台",
             Self::Library => "知识库",
+            Self::Schedule => "定时任务",
         }
     }
 }
@@ -104,7 +122,7 @@ mod tests {
     use super::{Page, Router};
 
     /// `ALL` 是数组字面量,加变体时编译器**不会**点它;漏一页的后果是它永远不出现
-    /// 在左柱上、也永远到不了。同时钉住三页互不相同——重复一页会在左柱上排出两枚
+    /// 在左柱上、也永远到不了。同时钉住四页互不相同——重复一页会在左柱上排出两枚
     /// 同 id 的图标,悬停态与托管 tooltip 串台。
     #[test]
     fn all_lists_every_page_once() {
