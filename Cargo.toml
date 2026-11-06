@@ -17,7 +17,10 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features =
 # 包名用连字符,代码里 `use gpui_component` / `use gpui_kit_assets` 下划线。
 gpui-component = { path = "vendor/gpui-component/crates/component" }
 gpui-kit-assets = { path = "vendor/gpui-component/crates/assets" }
-rust-embed = "8"
+# debug-embed:debug 构建也把资源编进产物。不开时 rust-embed 只记下资源目录的绝对路径、
+# 运行时现读,仓库目录一搬,cargo 不会重编 path 依赖,旧产物指着不存在的目录,
+# 组件库图标整包加载为空。feature 会统一,gpui-kit-assets 的 rust-embed 一并生效。
+rust-embed = { version = "8", features = ["debug-embed"] }
 anyhow = "1"
 # 目录选择器的缝要跨平台(两个 adapter 归一到同一个结局类型),通道类型因此不能
 # 再是 Windows 专属。gpui 自己也依赖同一版本,不引入新的下载。
