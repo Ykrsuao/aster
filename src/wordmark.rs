@@ -23,7 +23,9 @@ pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
             .items_center()
             .gap(px(GAP))
             .text_color(rgb(colors.wordmark_ink))
-            .child(logo::mark(LOGO_H, colors).debug_selector(|| "ruohe-wordmark-logo".into()))
+            .child(
+                logo::growing_mark(LOGO_H, colors).debug_selector(|| "ruohe-wordmark-logo".into()),
+            )
             .child(
                 div()
                     .whitespace_nowrap()
@@ -40,19 +42,29 @@ pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::LOGO_H;
-    use crate::assets::{Embedded, LOGO, LOGO_ACCENT};
+    use crate::assets::{
+        Embedded, LOGO, LOGO_ACCENT, LOGO_GROUND, LOGO_LEAVES_FAR, LOGO_LEAVES_NEAR, LOGO_STEM,
+    };
     use crate::logo;
 
-    /// 两个图层共用画布,在字标处缩小后保持比例,不裁切也不互相错位。
+    /// 静态与生长图层共用画布,在字标处缩小后保持比例,不裁切也不互相错位。
     #[test]
     fn the_logo_layers_share_a_proportional_canvas() {
-        let sizes = [LOGO, LOGO_ACCENT].map(|path| {
+        let sizes = [
+            LOGO,
+            LOGO_ACCENT,
+            LOGO_GROUND,
+            LOGO_STEM,
+            LOGO_LEAVES_NEAR,
+            LOGO_LEAVES_FAR,
+        ]
+        .map(|path| {
             let file = Embedded::get(path).expect("Logo 资源必须存在");
             resvg::usvg::Tree::from_data(&file.data, &resvg::usvg::Options::default())
                 .expect("Logo SVG 应可栅格化")
                 .size()
         });
-        assert_eq!(sizes[0], sizes[1]);
+        assert!(sizes.iter().all(|size| *size == sizes[0]));
         let width = logo::width(LOGO_H);
         assert_eq!(sizes[0].width() * LOGO_H, sizes[0].height() * width);
         assert!(width.fract() == 0. && LOGO_H.fract() == 0.);

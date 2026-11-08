@@ -74,7 +74,10 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     // 托盘包住整个卡面,目录选择入口直接占用底部留出的空间。
     let tray = bounds(&mut cx, "project-tray");
     let surface = bounds(&mut cx, "input-card-surface");
-    let picker = bounds(&mut cx, "project-tray-hit");
+    let picker = bounds(&mut cx, "project-picker");
+    let hit = bounds(&mut cx, "project-tray-hit");
+    let folder = bounds(&mut cx, "project-tray-icon");
+    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
     assert_eq!(tray, card);
     assert_eq!(surface.origin, tray.origin);
     assert_eq!(surface.size.width, tray.size.width);
@@ -84,6 +87,14 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     assert_eq!(picker.bottom(), tray.bottom());
     assert_eq!(picker.size.height, px(TRAY_BOTTOM_H));
     assert_eq!(tray.size.height, surface.size.height + picker.size.height);
+    assert_eq!(hit.center().y, picker.center().y);
+    assert!(hit.top() > picker.top());
+    assert!(hit.bottom() < picker.bottom());
+    assert_eq!(
+        folder.center().x,
+        attachment.center().x,
+        "文件夹与附件图标应当上下共用同一条中心线"
+    );
 }
 
 /// 卡高必须等于**用户点名的那个总高**(`CARD_TOTAL_H`),而不是「各段加起来是它自己」。
@@ -131,17 +142,26 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
     settle(&mut cx);
     let tray = bounds(&mut cx, "project-tray");
     let hit = bounds(&mut cx, "project-tray-hit");
+    let icon = bounds(&mut cx, "project-tray-icon");
     let text = bounds(&mut cx, "project-tray-text");
+    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
     std::fs::remove_dir(&folder).ok();
-    let pad = px(crate::ai_input::CARD_HORIZONTAL_PAD);
-    assert_eq!(hit.left(), tray.left() + pad);
+    let pad = hit.left() - tray.left();
+    let inset = px(crate::ai_input::TRAY_HIT_HORIZONTAL_PAD);
+    assert!(pad > px(0.));
+    assert_eq!(
+        icon.center().x,
+        attachment.center().x,
+        "长名称不应挤偏文件夹与附件图标的共同中心线"
+    );
+    assert_eq!(icon.left(), hit.left() + inset);
     assert!(
         hit.right() <= tray.right() - pad,
         "点击组越过托盘右侧内衬:组右缘 {:?},托盘右缘 {:?}",
         hit.right(),
         tray.right()
     );
-    assert!(text.right() <= hit.right());
+    assert!(text.right() <= hit.right() - inset);
 }
 
 /// 字标与输入卡保持 60px 净距、两者中线对齐;标志按共同画布比例绘制。

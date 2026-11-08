@@ -106,24 +106,47 @@ pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError>
 /// 转成实心圆盘:外径取整像素、外沿落在像素边界,避免 2px 点散到 3×3 灰边。
 /// 各圆心相对图标中心取整,保留等距与同一像素相位;普通小圆环仍由 `hint` 保形。
 pub fn hint_dots(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    prepare_dots(svg, spec, DotAlignment::PixelEdges)
+}
+
+/// 导航圆点保留盒子中心,避免奇数盒中的偶数直径把整组向左上挪半像素。
+/// 直径与点距仍取整,中心相位通过对称抗锯齿保留。
+pub fn hint_centered_dots(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    prepare_dots(svg, spec, DotAlignment::Centered)
+}
+
+enum DotAlignment {
+    PixelEdges,
+    Centered,
+}
+
+fn prepare_dots(svg: &str, spec: HintSpec, alignment: DotAlignment) -> Result<String, HintError> {
     let grid = viewbox_size(svg)?;
     let k = spec.box_px / grid;
     let center = spec.box_px / 2.;
     let mut result = with_stroke_width(svg, spec)?;
+    let format_number = |value| match alignment {
+        DotAlignment::PixelEdges => fmt_num(value),
+        // 小圆中心换回源网格时保留精度,避免舍入误差跨过栅格采样阈值造成左右墨量不等。
+        DotAlignment::Centered => format!("{value:.6}"),
+    };
     for tag in tags(svg)?
         .into_iter()
         .filter(|tag| is_element(tag, "circle"))
     {
         let diameter = (2. * attr(tag, "r")? * k + spec.stroke_px).round().max(1.);
         let radius = diameter / 2.;
-        // 奇数盒容纳偶数直径时,整组向左上让半像素,不把三个圆心各自舍入成不等距。
-        let anchor = (center - radius).floor() + radius;
+        let anchor = match alignment {
+            // 目录行圆点保持外沿落在像素边界,整组共用相位以维持等距。
+            DotAlignment::PixelEdges => (center - radius).floor() + radius,
+            DotAlignment::Centered => center,
+        };
         let coordinate = |value: f32| (anchor + ((value - grid / 2.) * k).round()) / k;
         let circle = format!(
             r#"<circle cx="{}" cy="{}" r="{}" fill="currentColor" stroke="none" />"#,
-            fmt_num(coordinate(attr(tag, "cx")?)),
-            fmt_num(coordinate(attr(tag, "cy")?)),
-            fmt_num(radius / k),
+            format_number(coordinate(attr(tag, "cx")?)),
+            format_number(coordinate(attr(tag, "cy")?)),
+            format_number(radius / k),
         );
         result = result.replacen(tag, &circle, 1);
     }

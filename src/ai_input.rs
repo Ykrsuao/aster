@@ -7,7 +7,7 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 use crate::assets::icons;
 use crate::chrome::{
     card_icon, refined_tooltip, IconSurface, CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH,
-    TEXT_LINE_H, TEXT_SIZE,
+    NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE,
 };
 use crate::project::Project;
 use crate::theme;
@@ -70,8 +70,10 @@ const _: () = assert!(
     MIN_WINDOW_W - DEFAULT_PANEL_WIDTH - CARD_MARGIN * 2. >= CARD_COMFORT_W,
     "窗口下限装不下「默认面板 + 两侧边距 + 舒适宽度的卡」,缩到最小时卡会被挤扁"
 );
-/// 卡面与项目托盘共用横向内衬。
+/// 卡面内容的横向内衬。
 pub(crate) const CARD_HORIZONTAL_PAD: f32 = 14.;
+/// 命中区内衬独立于托盘外侧留白,图标对齐时仍保留宽松的悬停框。
+pub(crate) const TRAY_HIT_HORIZONTAL_PAD: f32 = 12.;
 const CARD_BORDER_W: f32 = 1.;
 const CARD_RADIUS: f32 = 12.;
 const TRAY_RADIUS: f32 = 10.;
@@ -337,7 +339,7 @@ fn send_button(
         .bg(rgb(if has_text {
             colors.send_bg
         } else {
-            colors.border_strong
+            colors.send_disabled_bg
         }))
         .managed_tooltip_at(
             Placement::Top,
@@ -361,7 +363,7 @@ fn send_button(
         .when(has_text, |btn| {
             btn.cursor_pointer()
                 .hover(|s| s.bg(rgb(colors.send_bg_hover)))
-                .active(|s| s.bg(rgb(colors.send_bg)))
+                .active(|s| s.bg(rgb(colors.send_bg_active)))
                 .on_click(move |_, window, cx| {
                     submit_draft(&input, window, cx);
                 })
@@ -381,7 +383,7 @@ fn project_tray(
         .debug_selector(|| "project-tray".into())
         .w_full()
         .items_start()
-        .bg(rgb(colors.panel_side_bg))
+        .bg(rgb(colors.tray_bg))
         .rounded_t(px(CARD_RADIUS))
         .rounded_b(px(TRAY_RADIUS))
         .relative()
@@ -480,18 +482,24 @@ fn project_picker(
     // 未选 → 静态文件夹与默认引导语;点击(除 ×)都弹文件夹选择框。
     let has_project = project_label.is_some();
     let label = project_label.unwrap_or_else(|| "选择工作文件夹".into());
+    // 两枚图标宽度不同,按中心线对齐;附件热区的横向内衬与负边距已相抵。
+    let horizontal_pad = CARD_BORDER_W
+        + CARD_HORIZONTAL_PAD
+        + (icons::box_px(icons::PLUS_ATTACHMENT) - icons::box_px(icons::FOLDER_TRAY)) / 2.
+        - TRAY_HIT_HORIZONTAL_PAD;
     // 外层撑满托盘、用内边距让出两侧衬距,点击组在其中按内容收缩。不在点击组上直接
     // 写外边距:`max_w_full` 的 100% 不扣外边距,长名字会把组推出托盘右缘一个衬距。
     h_flex()
+        .debug_selector(|| "project-picker".into())
         .w_full()
         .h(px(TRAY_BOTTOM_H))
         .flex_none()
-        .px(px(CARD_HORIZONTAL_PAD))
+        .px(px(horizontal_pad))
         .items_center()
         .child(project_picker_hit(project, has_project, label, colors))
 }
 
-/// 目录选择入口的点击组:文件夹图标与名称,宽度随内容、放不下时收窄并在中段打点。
+/// 目录选择入口的点击组:图标与名称共用悬停底框,长名称收窄并在中段打点。
 fn project_picker_hit(
     project: Entity<Project>,
     has_project: bool,
@@ -503,13 +511,16 @@ fn project_picker_hit(
         .id("project-tray-hit")
         .debug_selector(|| "project-tray-hit".into())
         .group("project-tray-hit")
-        .h(px(TRAY_BOTTOM_H))
+        .h(px(TEXT_LINE_H + NAV_ITEM_INSET * 2.))
+        .px(px(TRAY_HIT_HORIZONTAL_PAD))
         // 允许整组收窄到托盘内容宽:flex 子项默认 min-width=内容宽,
         // 不放开的话长路径会把组撑出托盘右缘,后面的截断无从生效
         .min_w_0()
         .items_center()
         .gap(px(8.))
+        .rounded(px(5.))
         .cursor_pointer()
+        .hover(|style| style.bg(rgb(colors.tray_bg_hover)))
         .on_click({
             let project = project.clone();
             move |_, window, cx| {

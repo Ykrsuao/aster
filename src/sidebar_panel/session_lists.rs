@@ -11,12 +11,12 @@ use super::{
     WORKSPACE_FOLDER_GAP,
 };
 use crate::assets::icons;
-use crate::chrome::{panel_label_icon, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{panel_label_icon, NAV_ITEM_SIZE, TEXT_LINE_H, TEXT_SIZE};
 use crate::row_icon::RowIcon;
 use crate::{scrollbar, theme};
 
 const PANEL_SECTION_GAP: f32 = 24.;
-/// 工作区标题的点击条与文字同高,不受定高目录行的奇数行高约束。
+/// 工作区标题的文字行高独立于操作命中盒,保持文字原有的排版节奏。
 const LIST_LINE_H: f32 = 18.;
 
 /// 工作区文件夹的值快照,用于组装本帧元素与点击闭包。
@@ -54,7 +54,7 @@ impl HistoryView {
 
 /// 工作区标题左缘与模式切换器槽对齐；文件夹名与入口文字同列。
 /// 外层留白与入口行一致,目录行的文字缩进放在行内。
-/// 标题文字与搜索前的空白共用折叠点击区,搜索在右侧独立命中。
+/// 标题文字与搜索前的空白共用折叠点击区,搜索与排序在右侧独立命中。
 fn workspace_section(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
@@ -253,10 +253,10 @@ fn workspace_header(
     let toggle = h_flex()
         .id("workspace-section")
         .debug_selector(|| "workspace-section-toggle".into())
-        // 填满搜索前的空白,搜索的点击不会触发折叠。
+        // 填满右侧操作前的空白,点击搜索与排序不会触发折叠。
         .flex_1()
         .min_w_0()
-        .h(px(LIST_LINE_H))
+        .h(px(NAV_ITEM_SIZE))
         .items_center()
         .cursor_pointer()
         .on_click(move |_, _, cx| e.update(cx, |panel, cx| panel.toggle_workspace(cx)))
@@ -267,30 +267,54 @@ fn workspace_header(
                 .child("工作区"),
         );
     h_flex()
-        // 测试按它量标题行只由折叠区与搜索两段拼成(见 `app/tests/session_lists.rs`)。
+        // 折叠区与右侧操作组并列,避免操作点击传到标题折叠。
         .debug_selector(|| "workspace-section-header".into())
         .w_full()
-        .h(px(LIST_LINE_H))
+        .h(px(NAV_ITEM_SIZE))
         .items_center()
         .child(toggle)
         .child(
-            div()
-                .debug_selector(|| "workspace-section-search".into())
-                .w(px(action_hit_px()))
-                .h(px(LIST_LINE_H))
+            h_flex()
+                .debug_selector(|| "workspace-section-actions".into())
                 .flex_none()
-                .flex()
                 .items_center()
-                .justify_center()
-                .child(
+                .gap(px(10.))
+                .child(header_action(
+                    "workspace-section-search",
                     panel_label_icon(icons::SEARCH, "搜索", Placement::Top).with_motion(
                         RowIcon::HandleFlip {
                             handle: icons::SEARCH_HANDLE,
                             lens: icons::SEARCH_LENS,
                         },
                     ),
-                ),
+                    colors,
+                ))
+                .child(header_action(
+                    "workspace-section-sort",
+                    panel_label_icon(icons::LIST_SORT_DESCENDING, "排序", Placement::Top),
+                    colors,
+                )),
         )
+}
+
+/// 标题操作与左栏共用命中尺寸,图标在悬停底框内居中。
+fn header_action(
+    key: &'static str,
+    icon: impl IntoElement,
+    colors: &'static theme::Palette,
+) -> Stateful<Div> {
+    div()
+        .id(key)
+        .debug_selector(move || key.into())
+        .size(px(NAV_ITEM_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(colors.row_bg_hover)))
+        .child(icon)
 }
 
 /// 工作区包在滚动视口里;视口本帧露出的范围同时交给边缘手势(见

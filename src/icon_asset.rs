@@ -8,7 +8,8 @@
 use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
-    hint, hint_close_cross, hint_dots, hint_ring_edges, with_stroke_width, HintSpec,
+    hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges, with_stroke_width,
+    HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -51,8 +52,8 @@ macro_rules! catalog {
             // 定时任务页:表盘静止,悬停时指针转一圈(拆层理由见 row_icon.rs)。
             CLOCK_DIAL = "clock-dial" => RingEdges;
             CLOCK_HANDS = "clock-hands";
-            // 左栏三点使用导航的默认盒宽,点距随盒宽吸附,不缩放列表里的 17px 版本。
-            ELLIPSIS_RAIL = "ellipsis-rail" => Dots;
+            // 左栏三点保留导航盒的中轴,点距取整;目录行的 17px 版本独立对齐像素边缘。
+            ELLIPSIS_RAIL = "ellipsis-rail" => CenteredDots;
 
             // ── 底栏(status_bar.rs);面板开关图标随开合翻转 ──
             PANEL_LEFT = "panel-left";
@@ -62,6 +63,7 @@ macro_rules! catalog {
             SEARCH = "search";
             SEARCH_HANDLE = "search-handle" => SearchHandle;
             SEARCH_LENS = "search-lens" => SearchLens;
+            LIST_SORT_DESCENDING = "list-sort-descending" @ 13., 1.2;
 
             // ── 顶栏窗控钮(title_bar.rs;自绘,24 网格、描边 2 与 Lucide 同规格,画 11px) ──
             WINDOW_MINIMIZE = "window-minimize" @ 11.;
@@ -72,8 +74,8 @@ macro_rules! catalog {
             MOON = "moon";
 
             // ── 输入卡(ai_input.rs) ──
-            // 发送圆钮里的箭头比 chrome 图标大一号
-            ARROW_UP = "arrow-up" @ 14. => PreserveGeometry;
+            // 主操作箭头用14px盒与1.2px描边,保持几何中心,不挤大26px工具行。
+            ARROW_UP = "arrow-up" @ 14., 1.2 => PreserveGeometry;
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
@@ -109,6 +111,7 @@ pub(crate) use catalog;
 enum Recipe {
     Hint,
     Dots,
+    CenteredDots,
     CloseCross,
     RingEdges,
     PreserveGeometry,
@@ -192,10 +195,11 @@ pub fn load<B: AsRef<[u8]>>(
     } else {
         let svg =
             std::str::from_utf8(bytes.as_ref()).with_context(|| format!("{path} 不是 UTF-8"))?;
-        // 14px 发送箭头的中轴在像素缝上;只统一描边,保住原版几何的左右对称。
+        // 偶数像素盒的发送箭头中轴在像素缝上;只统一描边,保住原版几何的左右对称。
         // 截图自绘图标仍按普通吸附处理,避免轴向直线摊成相邻两列灰像素。
         let result = match definition.recipe {
             Recipe::Dots => hint_dots(svg, prepared.spec),
+            Recipe::CenteredDots => hint_centered_dots(svg, prepared.spec),
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),

@@ -35,9 +35,7 @@ fn control_button(
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
     // 关闭钮沿用 Windows 惯例:悬停红底白叉;其余悬停浅灰底 + 图标加深。
-    // 这份悬停底色是「chrome 上禁止带底色/描边的浮起小控件」那条硬规矩**登记在案的唯一例外**
-    // (CLAUDE.md 与 docs/architecture/layers.md 规矩旁边都写了):静置仍裸、与底同平面,
-    // 只在悬停时按系统窗控惯例给反馈。别拿它当先例给别的 chrome 控件加底色。
+    // 普通窗控底色与导航、面板开关一致,关闭按钮保留危险操作反馈。
     let (hover_bg, hover_fg) = if danger {
         (
             rgb(colors.window_close_hover_bg),

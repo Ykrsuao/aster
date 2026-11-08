@@ -13,7 +13,6 @@ pub struct Palette {
     pub chrome_bg: u32,
     pub content_bg: u32,
     pub panel_side_bg: u32,
-    pub border_strong: u32,
     pub sidebar_scroll_divider: u32,
     pub scrollbar_thumb: u32,
     pub scrollbar_thumb_hover: u32,
@@ -31,7 +30,10 @@ pub struct Palette {
     pub surface_shadow_far: u32,
     pub send_bg: u32,
     pub send_bg_hover: u32,
+    pub send_bg_active: u32,
     pub send_fg: u32,
+    pub send_disabled_bg: u32,
+    pub send_disabled_fg: u32,
     pub icon: u32,
     pub icon_strong: u32,
     pub logo_ink: u32,
@@ -39,9 +41,17 @@ pub struct Palette {
     pub logo_accent_ink: u32,
     pub wordmark_ink: u32,
     pub icon_current: u32,
+    /// 栏、面板与普通窗控共用悬停实色,保证底框本身的颜色一致。
+    pub bar_bg_hover: u32,
+    /// 两套主题的选中底框都比对应悬停更深,入口行遵守同一顺序。
     pub nav_current_bg: u32,
     pub card_ink: u32,
     pub card_ink_hover: u32,
+    /// 卡面按钮与托盘按各自底色补偿,两处保持相同的悬停反差。
+    pub card_bg_hover: u32,
+    /// 托盘比侧面板更浅,目录悬停按这张独立底色补偿。
+    pub tray_bg: u32,
+    pub tray_bg_hover: u32,
     pub text_placeholder: u32,
     pub input_bg: u32,
     pub caret: u32,
@@ -64,9 +74,12 @@ pub struct Palette {
     pub window_close_hover_fg: u32,
     pub tooltip_bg: u32,
     pub tooltip_text: u32,
-    pub send_disabled_fg: u32,
     pub selection: u32,
 }
+
+// 同一主题的栏与面板悬停取同一来源,避免独立调色再次产生两种底框。
+const LIGHT_ITEM_HOVER_BG: u32 = 0xDADADA;
+const DARK_ITEM_HOVER_BG: u32 = 0x262626;
 
 /// 浅色保留纯白主内容与输入卡,三层背景的明度台阶为 9 / 10。
 pub const LIGHT: Palette = Palette {
@@ -74,7 +87,6 @@ pub const LIGHT: Palette = Palette {
     chrome_bg: 0xECECEC,
     content_bg: 0xFFFFFF,
     panel_side_bg: 0xF6F6F6,
-    border_strong: 0xD0D5DD,
     sidebar_scroll_divider: 0xE2E2E2,
     scrollbar_thumb: 0xE0E0E0,
     scrollbar_thumb_hover: 0xC4C4C4,
@@ -88,41 +100,48 @@ pub const LIGHT: Palette = Palette {
     card_shadow_far: 0x1018280F,
     surface_shadow_near: 0x10182818,
     surface_shadow_far: 0x10182810,
-    send_bg: 0x111827,
-    send_bg_hover: 0x1F2937,
+    send_bg: 0x262626,
+    send_bg_hover: 0x111111,
+    send_bg_active: 0x000000,
     send_fg: 0xFFFFFF,
+    send_disabled_bg: 0xECEDEB,
+    send_disabled_fg: 0x969993,
     icon: 0x666666,
     icon_strong: 0x344054,
     logo_ink: 0x000000,
     logo_accent_ink: 0x82916F,
     wordmark_ink: 0x000000,
     icon_current: 0x101828,
-    nav_current_bg: 0xDCDCDC,
+    bar_bg_hover: LIGHT_ITEM_HOVER_BG,
+    nav_current_bg: 0xC2C2C2,
     card_ink: 0x303030,
     card_ink_hover: 0x101010,
+    card_bg_hover: 0xE3E3E3,
+    tray_bg: 0xFAFAFA,
+    tray_bg_hover: 0xDEDEDE,
     text_placeholder: 0xB4BCC8,
     input_bg: 0xFFFFFF,
     caret: 0x475467,
     panel_text: 0x202020,
-    entry_inactive_ink: 0x666666,
+    // 统一加深的悬停底色上仍满足正文对比度。
+    entry_inactive_ink: 0x5F5F5F,
     panel_label: 0x707070,
     panel_icon: 0x303030,
     panel_icon_hover: 0x101010,
     new_chat_icon: 0x101010,
     new_chat_icon_hover: 0x000000,
-    row_bg_hover: 0xEAEAEA,
-    row_bg_selected: 0xE5E5E5,
+    row_bg_hover: LIGHT_ITEM_HOVER_BG,
+    row_bg_selected: 0xCCCCCC,
     switch_track_bg: 0xE8E8E8,
     switch_inactive_ink: 0x666666,
     switch_slider_bg: 0xFFFFFF,
     window_ctrl_ink: 0x303030,
     window_ctrl_ink_hover: 0x101010,
-    window_ctrl_hover_bg: 0xD8D8D8,
+    window_ctrl_hover_bg: LIGHT_ITEM_HOVER_BG,
     window_close_hover_bg: 0xC42B1C,
     window_close_hover_fg: 0xFFFFFF,
     tooltip_bg: 0x000000,
     tooltip_text: 0xFFFFFF,
-    send_disabled_fg: 0xFFFFFF,
     selection: 0xD7E0D0,
 };
 
@@ -132,7 +151,6 @@ pub const DARK: Palette = Palette {
     chrome_bg: 0x181818,
     content_bg: 0x252525,
     panel_side_bg: 0x202020,
-    border_strong: 0x444444,
     sidebar_scroll_divider: 0x3C3C3C,
     scrollbar_thumb: 0x494949,
     scrollbar_thumb_hover: 0x686868,
@@ -148,16 +166,23 @@ pub const DARK: Palette = Palette {
     surface_shadow_far: 0x00000030,
     send_bg: 0xE1E2DD,
     send_bg_hover: 0xF2F3EE,
+    send_bg_active: 0xC4C6BE,
     send_fg: 0x202020,
+    send_disabled_bg: 0x383838,
+    send_disabled_fg: 0x858881,
     icon: 0xA8A8A8,
     icon_strong: 0xDEDEDE,
     logo_ink: 0xE8E6DF,
     logo_accent_ink: 0xA9B99B,
     wordmark_ink: 0xE8E6DF,
     icon_current: 0xF4F4F4,
-    nav_current_bg: 0x383838,
+    bar_bg_hover: DARK_ITEM_HOVER_BG,
+    nav_current_bg: 0x000000,
     card_ink: 0xDDDDDD,
     card_ink_hover: 0xF4F4F4,
+    card_bg_hover: 0x3B3B3B,
+    tray_bg: 0x292929,
+    tray_bg_hover: 0x373737,
     text_placeholder: 0x989898,
     input_bg: 0x2D2D2D,
     caret: 0xD5DACF,
@@ -168,19 +193,18 @@ pub const DARK: Palette = Palette {
     panel_icon_hover: 0xF2F2F2,
     new_chat_icon: 0xEAEAEA,
     new_chat_icon_hover: 0xFFFFFF,
-    row_bg_hover: 0x2E2E2E,
-    row_bg_selected: 0x383838,
+    row_bg_hover: DARK_ITEM_HOVER_BG,
+    row_bg_selected: 0x080808,
     switch_track_bg: 0x181818,
     switch_inactive_ink: 0xA8A8A8,
     switch_slider_bg: 0x3D3D3D,
     window_ctrl_ink: 0xD4D4D4,
     window_ctrl_ink_hover: 0xF4F4F4,
-    window_ctrl_hover_bg: 0x343434,
+    window_ctrl_hover_bg: DARK_ITEM_HOVER_BG,
     window_close_hover_bg: 0xC42B1C,
     window_close_hover_fg: 0xFFFFFF,
     tooltip_bg: 0xE8E6DF,
     tooltip_text: 0x202020,
-    send_disabled_fg: 0x929292,
     selection: 0x485543,
 };
 
@@ -309,29 +333,68 @@ mod tests {
     }
 
     #[test]
-    fn panel_row_feedback_deltas_track_panel_side_bg() {
-        // 悬停与选中底色以 LIGHT.panel_side_bg 的绿通道为基准记差。
-        for (color, delta) in [(LIGHT.row_bg_hover, 12), (LIGHT.row_bg_selected, 17)] {
-            assert_eq!(g(LIGHT.panel_side_bg) - g(color), delta);
+    fn hover_colors_match_and_selection_stays_darker() {
+        // 左栏与面板的悬停实色相同;选中仍保持更深且更强的对比。
+        for (colors, card_hover_delta, selected_delta) in [(&LIGHT, 28, 42), (&DARK, -14, 24)] {
+            assert_eq!(
+                colors.bar_bg_hover, colors.row_bg_hover,
+                "左栏与搜索、排序、入口行的悬停底框必须同色"
+            );
+            for (name, background, hovered, selected) in [
+                (
+                    "左栏",
+                    colors.chrome_bg,
+                    colors.bar_bg_hover,
+                    colors.nav_current_bg,
+                ),
+                (
+                    "入口行",
+                    colors.panel_side_bg,
+                    colors.row_bg_hover,
+                    colors.row_bg_selected,
+                ),
+            ] {
+                assert_eq!(
+                    g(background) - g(selected),
+                    selected_delta,
+                    "{name}: 选中反差"
+                );
+                assert!(
+                    luminance(selected) < luminance(hovered),
+                    "{name}: 选中底框必须比悬停更深"
+                );
+                assert!(
+                    contrast(selected, background) > contrast(hovered, background),
+                    "{name}: 选中信号必须比悬停更明确"
+                );
+            }
+            for (name, background, hovered) in [
+                ("附件", colors.input_bg, colors.card_bg_hover),
+                ("目录", colors.tray_bg, colors.tray_bg_hover),
+            ] {
+                assert_eq!(
+                    g(background) - g(hovered),
+                    card_hover_delta,
+                    "{name}: 卡面与托盘的悬停反差应保持一致"
+                );
+            }
         }
     }
 
-    /// 窗控钮悬停底按栏底记差,钉死 Δ20、保持中性灰。补的是 2026-09-13 那个洞:
-    /// 栏底从暖灰换成中性灰时这一档没跟着重算,Δ 从 8 缩到 3、悬停在屏上消失,
-    /// 而当时没有任何东西会响。
-    /// 变异验证:改回 0xE9E9E9 第一条红;换成带冷调的 0xD8D8DC 第二条红。
+    /// 普通窗控与栏、面板共用中性灰悬停底框。
     #[test]
-    fn window_control_hover_tracks_the_chrome_bg() {
-        let delta = g(LIGHT.chrome_bg) - g(LIGHT.window_ctrl_hover_bg);
-        assert_eq!(
-            delta, 20,
-            "窗控钮悬停底相对栏底的 Δ 应为 20,实为 {delta}。改栏底时这一档要跟着重算",
-        );
-        assert!(
-            r(LIGHT.window_ctrl_hover_bg) == g(LIGHT.window_ctrl_hover_bg)
-                && g(LIGHT.window_ctrl_hover_bg) == b(LIGHT.window_ctrl_hover_bg),
-            "窗控钮悬停底应为中性灰,不带冷暖色偏",
-        );
+    fn window_controls_share_the_navigation_hover() {
+        for colors in [&LIGHT, &DARK] {
+            assert_eq!(colors.window_ctrl_hover_bg, colors.bar_bg_hover);
+            assert_eq!(
+                r(colors.window_ctrl_hover_bg),
+                g(colors.window_ctrl_hover_bg)
+            );
+            assert_eq!(
+                g(colors.window_ctrl_hover_bg),
+                b(colors.window_ctrl_hover_bg)
+            );
+        }
     }
 
     #[test]
@@ -340,6 +403,8 @@ mod tests {
             LIGHT.row_bg_hover,
             LIGHT.row_bg_selected,
             LIGHT.switch_track_bg,
+            LIGHT.tray_bg,
+            LIGHT.tray_bg_hover,
         ] {
             assert_eq!(r(color), g(color), "行反馈底色与切换槽应保持中性灰");
             assert_eq!(g(color), b(color), "行反馈底色与切换槽不应偏黄或偏蓝");
@@ -371,11 +436,13 @@ mod tests {
                 ("悬停入口", colors.panel_text, colors.row_bg_hover),
                 ("选中入口", colors.panel_text, colors.row_bg_selected),
                 ("输入文字与图标", colors.card_ink, colors.input_bg),
-                ("托盘文字与图标", colors.card_ink, colors.panel_side_bg),
+                ("托盘文字与图标", colors.card_ink, colors.tray_bg),
+                ("托盘悬停", colors.card_ink_hover, colors.tray_bg_hover),
                 ("标语", colors.wordmark_ink, colors.content_bg),
                 ("提示", colors.tooltip_text, colors.tooltip_bg),
                 ("发送", colors.send_fg, colors.send_bg),
                 ("发送悬停", colors.send_fg, colors.send_bg_hover),
+                ("发送按下", colors.send_fg, colors.send_bg_active),
             ] {
                 let ratio = contrast(foreground, background);
                 assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");
@@ -389,6 +456,7 @@ mod tests {
             DARK.chrome_bg,
             DARK.panel_side_bg,
             DARK.content_bg,
+            DARK.tray_bg,
             DARK.input_bg,
         ];
         for color in surfaces {
@@ -399,9 +467,9 @@ mod tests {
             assert!(g(pair[1]) > g(pair[0]), "浮起表面须比下层更亮");
         }
         assert!(g(DARK.row_bg_hover) > g(DARK.panel_side_bg));
-        assert!(g(DARK.row_bg_selected) > g(DARK.row_bg_hover));
+        assert!(g(DARK.row_bg_selected) < g(DARK.row_bg_hover));
         assert!(g(DARK.icon_current) > g(DARK.icon_strong));
-        assert!(g(DARK.window_ctrl_hover_bg) - g(DARK.chrome_bg) >= 20);
+        assert!(g(DARK.window_ctrl_hover_bg) - g(DARK.chrome_bg) >= 14);
         assert!(g(DARK.resize_grip_active) > g(DARK.resize_grip));
         assert!(g(DARK.scrollbar_thumb_hover) > g(DARK.scrollbar_thumb));
         assert_ne!(DARK.resize_grip, DARK.scrollbar_thumb);

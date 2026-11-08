@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{chrome_toggle, BAR_SIZE, ICON_INSET};
+use crate::chrome::{chrome_toggle, BAR_SIZE, ICON_INSET, NAV_ITEM_INSET};
 // `as _`:只为把 `RevealHost` 的默认方法(目标态那几个读口)带进作用域。
 use crate::reveal::RevealHost as _;
 use crate::sidebar_panel::SidebarPanel;
@@ -38,7 +38,7 @@ fn panel_switch(
     )
 }
 
-/// 底条(图层1 的一段):高度 31、左右内边距 9,钉在图层1 的下缘,纸伸缩时不动。
+/// 底条(图层1 的一段):高度 31,图标距边 9px,钉在图层1 的下缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,左侧只放面板开关。
 pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
     // 开关反映目标态:点击后立即更新,不等待收回动画释放占用。
@@ -49,7 +49,8 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
         .h(px(BAR_SIZE))
         .flex_none()
         .items_center()
-        .px(px(ICON_INSET))
+        // 悬停框向图标四周扩展,扣掉内衬后图标仍与左栏居中对齐。
+        .px(px(ICON_INSET - NAV_ITEM_INSET))
         .child(panel_switch(
             "status-panel-toggle",
             panel_open,

@@ -52,6 +52,12 @@ pub const LOGO: &str = "logo.svg";
 /// 小圆果的点缀层,画布与 [`LOGO`] 完全一致,由 `logo::mark` 叠放。
 pub const LOGO_ACCENT: &str = "logo-accent.svg";
 
+/// 生长动效使用同一原图拆出的图层,成熟时恢复完整轮廓。
+pub const LOGO_GROUND: &str = "logo-ground.svg";
+pub const LOGO_STEM: &str = "logo-stem.svg";
+pub const LOGO_LEAVES_NEAR: &str = "logo-leaves-near.svg";
+pub const LOGO_LEAVES_FAR: &str = "logo-leaves-far.svg";
+
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
 /// 路径原先是散在六个文件里的内联字面量,两个后果:
@@ -129,7 +135,10 @@ pub mod icons {
 
 #[cfg(test)]
 mod tests {
-    use super::{icons, Embedded, LOGO, LOGO_ACCENT};
+    use super::{
+        icons, Embedded, LOGO, LOGO_ACCENT, LOGO_GROUND, LOGO_LEAVES_FAR, LOGO_LEAVES_NEAR,
+        LOGO_STEM,
+    };
 
     /// 对全部真实资源走 CLI 的文件读取入口,与应用最终交给 GPUI 的字节比较。
     /// 两侧共用 `icon_asset::load`,所以这里抓的是读取者分叉:CLI 读错目录、搜索拆层
@@ -160,7 +169,14 @@ mod tests {
     fn images_and_component_assets_keep_their_original_loading_behavior() {
         use gpui::AssetSource as _;
 
-        for path in [LOGO, LOGO_ACCENT] {
+        for path in [
+            LOGO,
+            LOGO_ACCENT,
+            LOGO_GROUND,
+            LOGO_STEM,
+            LOGO_LEAVES_NEAR,
+            LOGO_LEAVES_FAR,
+        ] {
             assert_eq!(
                 super::Assets.load(path).unwrap().unwrap(),
                 Embedded::get(path).unwrap().data
@@ -258,7 +274,14 @@ mod tests {
     /// 图标那一段来自 [`icons::ALL`](宏展开出来的),不再是手抄的第二份清单——
     /// 以前这里 34 行路径与六个渲染点各写一遍,两边漂了没人知道。
     fn registered() -> Vec<&'static str> {
-        let mut all = vec![LOGO, LOGO_ACCENT];
+        let mut all = vec![
+            LOGO,
+            LOGO_ACCENT,
+            LOGO_GROUND,
+            LOGO_STEM,
+            LOGO_LEAVES_NEAR,
+            LOGO_LEAVES_FAR,
+        ];
         all.extend_from_slice(icons::ALL);
         all.extend_from_slice(RESERVED);
         all
@@ -591,7 +614,7 @@ mod tests {
     }
 
     /// 从实际资源入口取图,复现 GPUI 的 2 倍栅格化与降采样,守住圆钮内箭头的左右对称。
-    /// 只量布局盒抓不到这个问题:14px 盒中原先只有箭杆被吸到右半边。
+    /// 只量布局盒抓不到这个问题:偶数像素盒的箭杆被吸到右半边会破坏墨量对称。
     #[test]
     fn the_send_arrow_has_equal_ink_on_both_sides() {
         use gpui::AssetSource as _;
@@ -633,6 +656,37 @@ mod tests {
         }
         assert!(total_ink > 1., "箭头不能通过空白图满足对称");
         assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
+    }
+
+    /// 导航格居中不能保证里面的圆点居中;从真实资源入口量三点墨迹的镜像与重心。
+    #[test]
+    fn the_rail_more_dots_are_centered_in_their_icon_box() {
+        use gpui::AssetSource as _;
+
+        let data = super::Assets.load(icons::ELLIPSIS_RAIL).unwrap().unwrap();
+        let size = icons::box_px(icons::ELLIPSIS_RAIL) as u32;
+        let coverage = raster_coverage(&data, size);
+        let mut total_ink = 0.;
+        let mut weighted_x = 0.;
+        let mut weighted_y = 0.;
+        for y in 0..size {
+            for x in 0..size {
+                let ink = coverage[(y * size + x) as usize];
+                for mirror in [y * size + size - 1 - x, (size - 1 - y) * size + x] {
+                    assert!(
+                        (ink - coverage[mirror as usize]).abs() < 0.02,
+                        "左栏更多的圆点应关于盒子中轴对称:({x},{y}) 的覆盖率为 {ink}"
+                    );
+                }
+                total_ink += ink;
+                weighted_x += ink * (x as f32 + 0.5);
+                weighted_y += ink * (y as f32 + 0.5);
+            }
+        }
+        assert!(total_ink > 1., "圆点不能通过空白图满足居中");
+        for weighted in [weighted_x, weighted_y] {
+            assert!((weighted / total_ink - size as f32 / 2.).abs() < 0.02);
+        }
     }
 
     fn raster_coverage(data: &[u8], size: u32) -> Vec<f32> {

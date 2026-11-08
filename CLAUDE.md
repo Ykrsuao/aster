@@ -66,7 +66,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 **三条硬规矩(全局,每一页都适用):**
 
-- **chrome 默认使用与底同平面的裸图标**。例外:顶栏窗控钮的悬停底色(`title_bar.rs`),以及左柱当前页图标的圆角底块(`chrome_nav`,用户于 2026-10-07 确认;浅中性灰实心底色、无描边和阴影)。
+- **chrome 默认使用与底同平面的裸图标**。允许顶栏窗控钮的悬停底色、左柱导航与底栏面板开关的圆角悬停底框,以及左柱当前页的选中底块;悬停与选中规则见 `docs/architecture/chrome-and-gesture.md`,底框均无描边和阴影。**导航与入口行的选中底框始终比对应悬停底色深,浅色与深色主题均适用;悬停选中项时保留选中底色。** 调整配色时按 `docs/architecture/state-and-assets.md` 的主题约定检查各自背景上的反差。
 - **布局一律 flex,不做像素坐标绝对定位**。`absolute()` 只用在四种形状上:吸满父盒的 `inset_0` 覆盖层(测量 canvas、图标换层、滚动条层,缩放安全);偏移全为 0 的贴边盒(`app.rs` 图层1 的三条栏与 Logo 格);贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽);唯一要算坐标的模式切换器滑块(`sidebar_panel/mode_switch.rs::mode_switcher`,`left` 随 `slider_position` 插值)。新增的绝对定位不属于这四种就改回 flex。
 - **派生尺寸一律从源头算、不抄字面量**:栏体 31、居中内缩 9、相邻目视距 17 由 `chrome.rs` 派生,图标盒 13 与描边来自 `icon_asset.rs`;改一处要跟着重算的地方(令牌阶梯、反馈底色 Δ、对比度)由 `chrome.rs` 与 `theme.rs` 的测试守。
 

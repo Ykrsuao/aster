@@ -8,7 +8,7 @@
 //! - 两层软阴影在 tooltip 与输入卡各抄了一遍,逐字段相同。
 //! - 栏宽 31 在五个文件里有十份字面量副本。
 
-use gpui::*;
+use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{tooltip::ManagedTooltipExt as _, Icon, Placement};
 
 use crate::assets::icons;
@@ -78,9 +78,9 @@ pub use crate::icon_asset::ICON_SIZE;
 /// 时三处副本都不会跟着动。整像素这条由本模块测试守。
 pub const ICON_INSET: f32 = (BAR_SIZE - ICON_SIZE) / 2.;
 
-/// 选中底块四周各留 4px,21px 的奇数尺寸让 13px 图标继续落在整像素上。
+/// 图标底框四周各留 4px,21px 的奇数尺寸让 13px 图标继续落在整像素上。
 pub const NAV_ITEM_INSET: f32 = 4.;
-/// 左柱导航格的边长;同列的「更多」格也取这个尺寸,槽高与中心间距才一致。
+/// 左柱导航、底栏开关与工作区标题操作共用的命中边长,留白也参与悬停反馈。
 pub const NAV_ITEM_SIZE: f32 = ICON_SIZE + NAV_ITEM_INSET * 2.;
 
 /// 底栏相邻图标各自的衬距。
@@ -198,7 +198,7 @@ impl IconEmphasis {
 /// 图标所在的表面,统一决定静置与悬停色。
 ///
 /// **是枚举而不是直接传 `u32`**:前景色只开放登记的档位,裸 u32 让调用方能传进
-/// `theme::LIGHT.border_strong` 之类,编译照过、测试照绿,只有肉眼能发现——同
+/// `theme::LIGHT.panel_side_bg` 之类,编译照过、测试照绿,只有肉眼能发现——同
 /// `docs/architecture/layers.md` 里 `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型
 /// 参数调换编译照过)。
 ///
@@ -345,9 +345,7 @@ fn motion_content(
         })
 }
 
-/// 左柱导航图标:选中的页面或更多入口保留深色前景，并显示圆角矩形底块。
-///
-/// 2026-10-07 用户明确使用无描边的圆角底色,是 chrome 裸图标规则的例外。
+/// 左柱导航图标:未选中项悬停显示底框,选中项保留强调前景与常驻底框。
 /// 所有页面保留相同尺寸,切页只改变底色,不移动图标。
 ///
 /// 路径当 id 与 [`chrome_icon`] 同理:导航图标的路径不随状态翻转,
@@ -440,7 +438,7 @@ impl RenderOnce for ChromeNav {
     }
 }
 
-/// 输入卡上的可点图标:与 [`chrome_icon`] 共用命中与提示,配色使用卡面令牌。
+/// 输入卡上的可点图标:与 [`chrome_icon`] 共用提示,带按卡面取色的圆角悬停底框。
 /// 附件、模型选择器与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
 pub fn card_icon(
     path: &'static str,
@@ -486,6 +484,12 @@ pub fn chrome_toggle(
         emphasis,
         colors,
     )
+    .size(px(NAV_ITEM_SIZE))
+    .flex_none()
+    .flex()
+    .items_center()
+    .justify_center()
+    .rounded(px(5.))
     .on_click(move |_, window, cx| on_click(window, cx))
 }
 
@@ -531,7 +535,28 @@ fn icon_shell_with_content(
         .debug_selector(move || id.into())
         .cursor_pointer()
         .text_color(rgb(emphasis.base(surface, colors)))
-        .hover(move |s| s.text_color(rgb(emphasis.hovered(surface, colors))))
+        .hover(move |s| {
+            let s = s.text_color(rgb(emphasis.hovered(surface, colors)));
+            // 按所在表面取悬停底色,当前导航始终保留更深的选中底色。
+            match surface {
+                IconSurface::Bar if !matches!(emphasis, IconEmphasis::Current) => {
+                    s.bg(rgb(colors.bar_bg_hover))
+                }
+                IconSurface::Card => s.bg(rgb(colors.card_bg_hover)),
+                _ => s,
+            }
+        })
+        .when(matches!(surface, IconSurface::Card), |shell| {
+            // 扩大底框与命中范围,等量抵消横向占位以保留图标原有位置。
+            shell
+                .p(px(NAV_ITEM_INSET))
+                .mx(px(-NAV_ITEM_INSET))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+        })
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(content)
 }

@@ -12,6 +12,59 @@ fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
             .read(cx)
             .is_target_open());
     });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let toggle = bounds(&mut cx, "status-panel-toggle");
+    let window_bottom = cx.update(|window, _| window.viewport_size().height);
+    assert_eq!(
+        toggle.size,
+        size(
+            px(crate::chrome::NAV_ITEM_SIZE),
+            px(crate::chrome::NAV_ITEM_SIZE)
+        ),
+        "底栏开关与左栏共用整格悬停、点击区域"
+    );
+    assert_eq!(
+        toggle.center(),
+        point(px(BAR_SIZE / 2.), window_bottom - px(BAR_SIZE / 2.)),
+        "扩大开关命中区不能移动原有图标中心"
+    );
+    let padding = point(toggle.left() + px(1.), toggle.center().y);
+    // 从窗口外接近,避免横穿底栏时顺带触发左缘展开手势。
+    cx.simulate_mouse_move(
+        point(padding.x, padding.y + px(60.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(padding, None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        let background = gpui::rgb(crate::theme::LIGHT.bar_bg_hover).into();
+        let scale = window.scale_factor();
+        assert!(
+            window.painted_quads().into_iter().any(|quad| {
+                quad.background == background
+                    && quad
+                        .bounds
+                        .intersect(&quad.content_mask.bounds)
+                        .map(|value| px(value.0 / scale))
+                        == toggle
+            }),
+            "指针位于开关外圈留白时也应绘制完整悬停底框"
+        );
+    });
+    for expected_open in [false, true] {
+        cx.simulate_click(padding, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.read(|cx| {
+            assert_eq!(
+                app.read(cx).sidebar_panel.read(cx).is_target_open(),
+                expected_open,
+                "整格开关在关闭与打开状态都能通过外圈留白点击"
+            );
+        });
+        assert_eq!(bounds(&mut cx, "status-panel-toggle"), toggle);
+    }
 }
 
 #[gpui::test]

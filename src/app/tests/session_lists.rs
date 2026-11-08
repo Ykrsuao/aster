@@ -1,4 +1,4 @@
-//! 面板工作区:标题折叠与搜索的独立命中,以及长列表的滚动视口、滚动条与分界线。
+//! 面板工作区:标题折叠与搜索、排序的独立命中,以及长列表的滚动视口、滚动条与分界线。
 
 use super::*;
 
@@ -42,27 +42,31 @@ fn approach_and_click_header(cx: &mut VisualTestContext, click: Point<Pixels>, c
         label,
         "{context}: 点击前标题不应因边栏手势移动"
     );
-    // 标题行只由折叠区与搜索首尾相接拼成:旁边再挂操作区(哪怕悬停前隐藏,隐藏时
-    // 仍占位)就会在两段之间或末端多出一截,这三条等式随之断开。
+    // 折叠区与右侧操作组拼满标题行;搜索与排序之间留空,不让图标挤在一起。
     let header = bounds(cx, "workspace-section-header");
     let toggle = bounds(cx, "workspace-section-toggle");
     let search = bounds(cx, "workspace-section-search");
+    let sort = bounds(cx, "workspace-section-sort");
     assert_eq!(
         toggle.left(),
         header.left(),
         "{context}: 折叠区从标题行左缘起"
     );
     assert_eq!(toggle.right(), search.left(), "{context}: 搜索紧接折叠区");
+    assert!(
+        search.right() < sort.left(),
+        "{context}: 搜索与右侧排序之间保留间距"
+    );
     assert_eq!(
-        search.right(),
+        sort.right(),
         header.right(),
-        "{context}: 搜索之后不该再有别的操作"
+        "{context}: 排序命中区贴齐标题行右缘"
     );
     cx.simulate_click(click, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 标题文字与搜索前的空白都能折叠工作区;搜索始终独立命中。
+/// 标题文字与搜索前的空白都能折叠工作区;搜索和排序始终独立命中。
 #[gpui::test]
 fn every_part_of_the_workspace_header_folds_its_folder_rows(cx: &mut TestAppContext) {
     let mut cx = open_workspace(cx);
@@ -71,12 +75,25 @@ fn every_part_of_the_workspace_header_folds_its_folder_rows(cx: &mut TestAppCont
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let label = bounds(&mut cx, WORKSPACE_LABEL);
         let search = bounds(&mut cx, "workspace-section-search");
+        let sort = bounds(&mut cx, "workspace-section-sort");
         let toggle = bounds(&mut cx, "workspace-section-toggle");
         assert_eq!(toggle.right(), search.left(), "搜索位于折叠区右侧");
+        assert!(search.right() < sort.left(), "排序位于搜索右侧且保留间距");
+        assert_eq!(sort.size, search.size, "搜索和排序沿用相同命中区尺寸");
         assert!(search.left() > label.right());
         assert_eq!(search.center().y, toggle.center().y);
-        click_control(&mut cx, "workspace-section-search");
-        assert!(cx.debug_bounds("workspace-folder-0-toggle").is_some());
+        assert_eq!(sort.center().y, toggle.center().y);
+        let actions = [
+            ("搜索", "workspace-section-search", search),
+            ("排序", "workspace-section-sort", sort),
+        ];
+        for (label, selector, _) in actions {
+            click_control(&mut cx, selector);
+            assert!(
+                cx.debug_bounds("workspace-folder-0-toggle").is_some(),
+                "{mode}: 点击{label}不能收起工作区"
+            );
+        }
         for part in HEADER_PARTS {
             let context = format!("{mode}/{WORKSPACE_LABEL}/{part}");
             let click = header_click(&mut cx, part);
@@ -86,13 +103,15 @@ fn every_part_of_the_workspace_header_folds_its_folder_rows(cx: &mut TestAppCont
                 cx.debug_bounds("workspace-folder-0-toggle").is_none(),
                 "{context}: 点击 {click:?} 后分组应收起"
             );
-            assert_eq!(bounds(&mut cx, "workspace-section-search"), search);
-            cx.simulate_click(search.center(), Modifiers::none());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            assert!(
-                cx.debug_bounds("workspace-folder-0-toggle").is_none(),
-                "{context}: 点击搜索不能展开工作区"
-            );
+            for (label, selector, before) in actions {
+                assert_eq!(bounds(&mut cx, selector), before);
+                cx.simulate_click(before.center(), Modifiers::none());
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert!(
+                    cx.debug_bounds("workspace-folder-0-toggle").is_none(),
+                    "{context}: 点击{label}不能展开工作区"
+                );
+            }
 
             cx.simulate_click(click, Modifiers::none());
             cx.update(|window, cx| window.draw(cx).clear(cx));

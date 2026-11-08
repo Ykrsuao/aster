@@ -27,6 +27,7 @@ fn assert_palette_is_painted(cx: &mut VisualTestContext, colors: &theme::Palette
             colors.panel_side_bg,
             colors.content_bg,
             colors.input_bg,
+            colors.tray_bg,
         ] {
             assert!(
                 quads
