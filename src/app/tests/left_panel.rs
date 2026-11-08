@@ -108,9 +108,9 @@ fn the_sidebar_grip_rides_the_panel_edge(cx: &mut TestAppContext) {
     let panel = bounds(&mut cx, "sidepanel");
     let handle = bounds(&mut cx, "sidepanel-resize-handle");
     assert_eq!(handle.center().x, panel.right(), "柄的中线应落在面板右缘");
-    assert!(sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    assert!(sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip).is_none());
     assert!(
-        sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active).is_none(),
         "启动时不该显示成按住"
     );
 
@@ -122,37 +122,38 @@ fn the_sidebar_grip_rides_the_panel_edge(cx: &mut TestAppContext) {
     );
     cx.simulate_mouse_move(handle.center(), None, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let idle = sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP).expect("悬停柄时应显示浅色把手条");
+    let idle =
+        sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip).expect("悬停柄时应显示浅色把手条");
     assert_grip_rides(idle, panel.right());
     assert_eq!(idle.center().y, panel.center().y, "把手条应上下居中");
-    assert!(sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none());
+    assert!(sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active).is_none());
 
     // 按下不动:拖拽还没开始,把手条也要立即加深。
     cx.simulate_mouse_down(handle.center(), MouseButton::Left, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let pressed =
-        sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).expect("按住柄时应显示深色把手条");
+    let pressed = sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active)
+        .expect("按住柄时应显示深色把手条");
     assert_grip_rides(pressed, panel.right());
-    assert!(sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    assert!(sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip).is_none());
     // 原地松手:回到悬停的浅色。
     cx.simulate_mouse_up(handle.center(), MouseButton::Left, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
-        sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active).is_none(),
         "原地松手后不该还是深色"
     );
-    assert!(sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP).is_some());
+    assert!(sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip).is_some());
 
     let start = begin_sidebar_drag(&mut cx);
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let dragging =
-        sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).expect("拖动时应显示深色把手条");
+    let dragging = sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active)
+        .expect("拖动时应显示深色把手条");
     assert_grip_rides(dragging, bounds(&mut cx, "sidepanel").right());
-    assert!(sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP).is_none());
+    assert!(sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip).is_none());
     cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
-        sidebar_grip(&mut cx, crate::theme::RESIZE_GRIP_ACTIVE).is_none(),
+        sidebar_grip(&mut cx, crate::theme::LIGHT.resize_grip_active).is_none(),
         "拖完松手后不该还是深色"
     );
 }
@@ -290,7 +291,7 @@ fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| AtlasApp::new(window, cx));
+        let view = cx.new(|cx| RuoheApp::new(window, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

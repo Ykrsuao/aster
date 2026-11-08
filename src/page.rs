@@ -82,14 +82,18 @@ impl Page {
 ///
 /// 没有任何 `cx.observe`,重绘靠 gpui 的按窗口失效:窗口渲染时 `read` 过的 entity
 /// 会被登记,[`Self::go_to`] 的 `notify` 据此让整个窗口失效(同 `Project`)。
+/// 更多入口的选中态也在这里持有，页面导航会清掉它；选择更多不改变 current。
 pub struct Router {
     current: Page,
+    /// 更多只选择入口，页面内容继续保留；点击任一页面后把选中框交回页面。
+    more_selected: bool,
 }
 
 impl Router {
     pub fn new() -> Self {
         Self {
             current: Page::DEFAULT,
+            more_selected: false,
         }
     }
 
@@ -97,7 +101,18 @@ impl Router {
         self.current
     }
 
-    /// 切到某一页。已在该页则什么都不做,**不重绘**。
+    pub fn more_selected(&self) -> bool {
+        self.more_selected
+    }
+
+    pub fn select_more(&mut self, cx: &mut Context<Self>) {
+        if !self.more_selected {
+            self.more_selected = true;
+            cx.notify();
+        }
+    }
+
+    /// 切到某一页并选中该入口。内容与选中项都没变时不重绘。
     pub fn go_to(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.switch_to(page) {
             cx.notify();
@@ -107,10 +122,11 @@ impl Router {
     /// 落状态,返回**是否需要重绘**。抽出来是为了能测——`go_to` 要 `Context`,
     /// 连着写这条规则就一行测试也落不了地(同 `Project::apply_outcome` 的抽法)。
     fn switch_to(&mut self, page: Page) -> bool {
-        if self.current == page {
+        if self.current == page && !self.more_selected {
             return false;
         }
         self.current = page;
+        self.more_selected = false;
         true
     }
 }

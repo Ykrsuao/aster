@@ -428,7 +428,7 @@ fn app_with_same_named_folders(
 ) {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let temporary = std::env::temp_dir().join(format!(
-        "atlas-app-workspaces-{}-{}",
+        "ruohe-app-workspaces-{}-{}",
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));

@@ -45,13 +45,12 @@ impl AssetSource for Assets {
 #[path = "../examples/svgsim/input.rs"]
 mod svgsim_input;
 
-/// 顶栏 Logo:图层1 左上角唯一一枚(见 `title_bar::logo_img`)。不在 `icons/` 下,
-/// 不走图标准备,原字节交给 GPUI。
-pub const LOGO: &str = "titlebar-logo.svg";
+/// 枝叶与小丘 Logo 的墨色主体,顶栏与输入卡上方共用(见 `logo::mark`)。
+/// 不在 `icons/` 下,不走图标准备,原字节交给 GPUI。
+pub const LOGO: &str = "logo.svg";
 
-/// 输入卡上方品牌组合里的羚羊(见 `wordmark::wordmark`)。路径与 [`LOGO`] 是同一条,
-/// 两份由 `wordmark.rs` 的测试对齐;同样不走图标准备。
-pub const WORDMARK_ANTELOPE: &str = "wordmark-antelope.svg";
+/// 小圆果的点缀层,画布与 [`LOGO`] 完全一致,由 `logo::mark` 叠放。
+pub const LOGO_ACCENT: &str = "logo-accent.svg";
 
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
@@ -130,7 +129,7 @@ pub mod icons {
 
 #[cfg(test)]
 mod tests {
-    use super::{icons, Embedded, LOGO, WORDMARK_ANTELOPE};
+    use super::{icons, Embedded, LOGO, LOGO_ACCENT};
 
     /// 对全部真实资源走 CLI 的文件读取入口,与应用最终交给 GPUI 的字节比较。
     /// 两侧共用 `icon_asset::load`,所以这里抓的是读取者分叉:CLI 读错目录、搜索拆层
@@ -161,7 +160,7 @@ mod tests {
     fn images_and_component_assets_keep_their_original_loading_behavior() {
         use gpui::AssetSource as _;
 
-        for path in [LOGO, WORDMARK_ANTELOPE] {
+        for path in [LOGO, LOGO_ACCENT] {
             assert_eq!(
                 super::Assets.load(path).unwrap().unwrap(),
                 Embedded::get(path).unwrap().data
@@ -175,7 +174,7 @@ mod tests {
             .expect("组件库应有本地未覆盖的图标");
         let expected = gpui_kit_assets::Assets.load(&path).unwrap().unwrap();
         assert_eq!(super::Assets.load(&path).unwrap().unwrap(), expected);
-        let missing = "icons/atlas-missing-test.svg";
+        let missing = "icons/ruohe-missing-test.svg";
         assert_eq!(
             super::Assets.load(missing).unwrap_err().to_string(),
             gpui_kit_assets::Assets
@@ -259,7 +258,7 @@ mod tests {
     /// 图标那一段来自 [`icons::ALL`](宏展开出来的),不再是手抄的第二份清单——
     /// 以前这里 34 行路径与六个渲染点各写一遍,两边漂了没人知道。
     fn registered() -> Vec<&'static str> {
-        let mut all = vec![LOGO, WORDMARK_ANTELOPE];
+        let mut all = vec![LOGO, LOGO_ACCENT];
         all.extend_from_slice(icons::ALL);
         all.extend_from_slice(RESERVED);
         all

@@ -1,6 +1,6 @@
 //! 根视图的整窗测试,按区域分文件;这里只放各区域共用的夹具与操作。
 
-use super::{AtlasApp, Edge};
+use super::{Edge, RuoheApp};
 use crate::ai_input::CARD_MIN_W;
 use crate::chrome::BAR_SIZE;
 use crate::edge_gesture::PointerRegion;
@@ -20,7 +20,9 @@ mod edge_bars;
 mod input_card;
 mod left_panel;
 mod panel_drag;
+mod rail;
 mod session_lists;
+mod theme_switch;
 mod workspace;
 
 /// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。
@@ -33,14 +35,15 @@ fn panel_close_ms() -> u64 {
 }
 
 /// 1600×900 的默认窗口,减少动效,画好第一帧。
-fn open_app(cx: &mut TestAppContext) -> (Entity<AtlasApp>, VisualTestContext) {
+fn open_app(cx: &mut TestAppContext) -> (Entity<RuoheApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::theme::apply(gpui_component::ThemeMode::Light, cx);
         cx.set_reduce_motion(true);
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| AtlasApp::new(window, cx));
+        let view = cx.new(|cx| RuoheApp::new(window, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -53,14 +56,15 @@ fn open_app(cx: &mut TestAppContext) -> (Entity<AtlasApp>, VisualTestContext) {
 fn app_with_project(
     cx: &mut TestAppContext,
     project: Entity<Project>,
-) -> (Entity<AtlasApp>, VisualTestContext) {
+) -> (Entity<RuoheApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::theme::apply(gpui_component::ThemeMode::Light, cx);
         cx.set_reduce_motion(true);
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| AtlasApp::with_project(window, project, cx));
+        let view = cx.new(|cx| RuoheApp::with_project(window, project, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

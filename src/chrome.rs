@@ -35,9 +35,9 @@ pub enum SurfaceLevel {
 }
 
 impl SurfaceLevel {
-    fn shadows(self) -> Vec<BoxShadow> {
+    fn shadows(self, colors: &theme::Palette) -> Vec<BoxShadow> {
         let (near_color, far_color) = match self {
-            Self::MiddlePaper => (theme::SURFACE_SHADOW_NEAR, theme::SURFACE_SHADOW_FAR),
+            Self::MiddlePaper => (colors.surface_shadow_near, colors.surface_shadow_far),
         };
         vec![
             BoxShadow {
@@ -58,8 +58,8 @@ impl SurfaceLevel {
     }
 }
 
-pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel) -> E {
-    element.shadow(level.shadows())
+pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel, colors: &theme::Palette) -> E {
+    element.shadow(level.shadows(colors))
 }
 
 /// 主内容里 deferred 浮层(输入卡的卡面与托盘)的绘制档;左面板骑线的调宽柄再高一档
@@ -103,17 +103,17 @@ pub const TEXT_SIZE: f32 = 12.;
 pub const TEXT_LINE_H: f32 = 17.;
 
 /// 悬停提示保留宽幅软阴影;输入卡的轻影由卡面独立设置。
-fn card_shadow() -> Vec<BoxShadow> {
+fn card_shadow(colors: &theme::Palette) -> Vec<BoxShadow> {
     vec![
         BoxShadow {
-            color: rgba(theme::CARD_SHADOW_NEAR).into(),
+            color: rgba(colors.card_shadow_near).into(),
             offset: point(px(0.), px(2.)),
             blur_radius: px(6.),
             spread_radius: px(0.),
             inset: false,
         },
         BoxShadow {
-            color: rgba(theme::CARD_SHADOW_FAR).into(),
+            color: rgba(colors.card_shadow_far).into(),
             offset: point(px(0.), px(12.)),
             blur_radius: px(28.),
             spread_radius: px(0.),
@@ -144,16 +144,17 @@ pub const TOOLTIP_TEXT_SIZE: f32 = 12.;
 /// 无差别,只白占 1px;浮层与纸面的分界由黑底本身的反差和阴影给出。
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
+        let colors = theme::colors(cx);
         gpui_component::tooltip::Tooltip::new(text)
-            .bg(rgb(theme::TOOLTIP_BG))
-            .text_color(rgb(theme::TOOLTIP_TEXT))
+            .bg(rgb(colors.tooltip_bg))
+            .text_color(rgb(colors.tooltip_text))
             .text_size(px(TOOLTIP_TEXT_SIZE))
             .m(px(4.))
             .py(px(2.))
             .px_2()
             .rounded(px(6.))
             .border_0()
-            .shadow(card_shadow())
+            .shadow(card_shadow(colors))
             .build(window, cx)
     }
 }
@@ -165,32 +166,31 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
 /// 三个变体的取色也只在这里编码一次。
 #[derive(Clone, Copy)]
 enum IconEmphasis {
-    /// 普通可点图标:静置取表面那一档,悬停加深。
+    /// 普通可点图标:静置取表面那一档,悬停加强前景对比度。
     Idle,
     /// 开关处于打开态([`chrome_toggle`])。
     Active,
-    /// 左柱导航的当前所在页([`chrome_nav`])。
+    /// 左柱选中的页面或更多入口([`chrome_nav`])。
     Current,
 }
 
 impl IconEmphasis {
     /// 静置(未悬停)时的前景色。
-    fn base(self, surface: IconSurface) -> u32 {
+    fn base(self, surface: IconSurface, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Idle => surface.idle(),
-            Self::Active => theme::ICON_STRONG,
-            Self::Current => theme::ICON_CURRENT,
+            Self::Idle => surface.idle(colors),
+            Self::Active => colors.icon_strong,
+            Self::Current => colors.icon_current,
         }
     }
 
-    /// 悬停时的前景色。**只加深、不回浅**——`ICON_CURRENT` 比加深终点还深,
-    /// 一律 hover 到 `ICON_STRONG` 的话,悬停当前页那枚会变浅,读成「离开了这一页」。
-    /// 「不回浅」这条由 `theme.rs` 的令牌关系与本模块的测试一起守。
-    fn hovered(self, surface: IconSurface) -> u32 {
+    /// 当前页与已打开的开关保持强调档;普通项浅色下加深、深色下提亮。
+    /// 若当前页回到普通悬停档,会削弱选中信号,读成「离开了这一页」。
+    fn hovered(self, surface: IconSurface, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Idle => surface.hovered(),
-            Self::Active => theme::ICON_STRONG,
-            Self::Current => theme::ICON_CURRENT,
+            Self::Idle => surface.hovered(colors),
+            Self::Active => colors.icon_strong,
+            Self::Current => colors.icon_current,
         }
     }
 }
@@ -198,16 +198,16 @@ impl IconEmphasis {
 /// 图标所在的表面,统一决定静置与悬停色。
 ///
 /// **是枚举而不是直接传 `u32`**:前景色只开放登记的档位,裸 u32 让调用方能传进
-/// `theme::BORDER_STRONG` 之类,编译照过、测试照绿,只有肉眼能发现——同
+/// `theme::LIGHT.border_strong` 之类,编译照过、测试照绿,只有肉眼能发现——同
 /// `docs/architecture/layers.md` 里 `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型
 /// 参数调换编译照过)。
 ///
 /// 卡面与托盘共用实墨色,栏图标与窗控钮各自使用独立前景档位。
 #[derive(Clone, Copy)]
 pub enum IconSurface {
-    /// 图层1 左柱与底栏(`theme::CHROME_BG` 中性灰底)。
+    /// 图层1 左柱与底栏的中性背景。
     Bar,
-    /// 顶栏窗控钮,常态实墨色,非关闭按钮悬停继续加深。
+    /// 顶栏窗控钮,非关闭按钮悬停加强前景对比度。
     WindowControl,
     /// 图层2 输入卡与卡底托盘,静置与悬停分别使用卡面令牌。
     Card,
@@ -217,28 +217,28 @@ pub enum IconSurface {
 
 impl IconSurface {
     /// 该表面上的静置前景色。
-    pub fn idle(self) -> u32 {
+    pub fn idle(self, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Bar => theme::ICON,
-            Self::WindowControl => theme::WINDOW_CTRL_INK,
-            Self::Card => theme::CARD_INK,
-            Self::PanelLabel => theme::PANEL_LABEL,
+            Self::Bar => colors.icon,
+            Self::WindowControl => colors.window_ctrl_ink,
+            Self::Card => colors.card_ink,
+            Self::PanelLabel => colors.panel_label,
         }
     }
 
-    /// 该表面上的悬停前景色;工作区标题保持同色,其余表面加深。
-    pub fn hovered(self) -> u32 {
+    /// 该表面上的悬停前景色;工作区标题保持同色,其余表面提高对比度。
+    pub fn hovered(self, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Bar => theme::ICON_STRONG,
-            Self::WindowControl => theme::WINDOW_CTRL_INK_HOVER,
-            Self::Card => theme::CARD_INK_HOVER,
-            Self::PanelLabel => theme::PANEL_LABEL,
+            Self::Bar => colors.icon_strong,
+            Self::WindowControl => colors.window_ctrl_ink_hover,
+            Self::Card => colors.card_ink_hover,
+            Self::PanelLabel => colors.panel_label,
         }
     }
 }
 
 /// 图层1 chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
-/// 左柱更多入口使用此入口。**图层2 输入卡上那一枚走 [`card_icon`]**
+/// 需要选中底框的左柱入口走 [`chrome_nav`]。**图层2 输入卡上那一枚走 [`card_icon`]**
 /// (独立使用卡面前景色)。
 ///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
@@ -289,6 +289,7 @@ impl ChromeIcon {
 
 impl RenderOnce for ChromeIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = theme::colors(cx);
         let Some(icon) = self.motion else {
             return icon_shell(
                 self.path,
@@ -297,6 +298,7 @@ impl RenderOnce for ChromeIcon {
                 self.placement,
                 self.surface,
                 IconEmphasis::Idle,
+                colors,
             );
         };
         icon_shell_with_content(
@@ -306,6 +308,7 @@ impl RenderOnce for ChromeIcon {
             self.placement,
             self.surface,
             IconEmphasis::Idle,
+            colors,
         )
     }
 }
@@ -342,7 +345,7 @@ fn motion_content(
         })
 }
 
-/// 左柱导航图标:当前页保留深色前景,并显示圆角矩形底块。
+/// 左柱导航图标:选中的页面或更多入口保留深色前景，并显示圆角矩形底块。
 ///
 /// 2026-10-07 用户明确使用无描边的圆角底色,是 chrome 裸图标规则的例外。
 /// 所有页面保留相同尺寸,切页只改变底色,不移动图标。
@@ -352,7 +355,7 @@ fn motion_content(
 ///
 /// **与 [`chrome_toggle`] 刻意保持两个入口**,虽然形状已经一样(都是 id + 一个
 /// 常亮判据 + 一个回调):那两个 bool 的语义不同——开关的 `active` 是「这个面板
-/// 开着」,导航的 `current` 是「人在这一页」,取的深色也是两档。合成一个入口就得
+/// 开着」,导航的 `current` 是「这个入口被选中」,取的深色也是两档。合成一个入口就得
 /// 靠调用方传对 [`IconEmphasis`],而两个变体调换编译照过(同本模块 `IconSurface`
 /// 那条注释里的坑)。
 ///
@@ -374,7 +377,7 @@ pub fn chrome_nav(
     }
 }
 
-/// 导航项的点击回调(换页)。
+/// 导航项的点击回调(换页或选择更多入口)。
 type NavClick = Box<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -396,6 +399,7 @@ impl ChromeNav {
 
 impl RenderOnce for ChromeNav {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = theme::colors(cx);
         let emphasis = if self.current {
             IconEmphasis::Current
         } else {
@@ -418,6 +422,7 @@ impl RenderOnce for ChromeNav {
             self.placement,
             IconSurface::Bar,
             emphasis,
+            colors,
         )
         .w(px(NAV_ITEM_SIZE))
         .h(px(NAV_ITEM_SIZE))
@@ -427,7 +432,7 @@ impl RenderOnce for ChromeNav {
         .justify_center()
         .rounded(px(5.))
         .bg(if self.current {
-            rgb(theme::NAV_CURRENT_BG).into()
+            rgb(colors.nav_current_bg).into()
         } else {
             transparent_black()
         })
@@ -442,14 +447,10 @@ pub fn card_icon(
     tooltip: &'static str,
     placement: Placement,
 ) -> impl IntoElement {
-    icon_shell(
-        path,
-        path,
-        tooltip,
-        placement,
-        IconSurface::Card,
-        IconEmphasis::Idle,
-    )
+    ChromeIcon {
+        surface: IconSurface::Card,
+        ..chrome_icon(path, tooltip, placement)
+    }
 }
 
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
@@ -461,7 +462,7 @@ pub fn card_icon(
 ///
 /// active 与静置的三档前景色由 [`icon_shell`] 一处给出。原先这个开关住在
 /// `status_bar.rs`,靠「后设的 `text_color` 覆盖先设的」这条 GPUI 层叠假设成立,
-/// 还把 `theme::ICON` 又抄了一遍——改 chrome 的静置灰,开关会静默留在旧色。
+/// 还把 `theme::LIGHT.icon` 又抄了一遍——改 chrome 的静置灰,开关会静默留在旧色。
 pub fn chrome_toggle(
     id: &'static str,
     path: &'static str,
@@ -469,14 +470,23 @@ pub fn chrome_toggle(
     placement: Placement,
     active: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let emphasis = if active {
         IconEmphasis::Active
     } else {
         IconEmphasis::Idle
     };
-    icon_shell(id, path, tooltip, placement, IconSurface::Bar, emphasis)
-        .on_click(move |_, window, cx| on_click(window, cx))
+    icon_shell(
+        id,
+        path,
+        tooltip,
+        placement,
+        IconSurface::Bar,
+        emphasis,
+        colors,
+    )
+    .on_click(move |_, window, cx| on_click(window, cx))
 }
 
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,
@@ -493,6 +503,7 @@ fn icon_shell(
     placement: Placement,
     surface: IconSurface,
     emphasis: IconEmphasis,
+    colors: &'static theme::Palette,
 ) -> Stateful<Div> {
     icon_shell_with_content(
         id,
@@ -501,6 +512,7 @@ fn icon_shell(
         placement,
         surface,
         emphasis,
+        colors,
     )
 }
 
@@ -512,13 +524,14 @@ fn icon_shell_with_content(
     placement: Placement,
     surface: IconSurface,
     emphasis: IconEmphasis,
+    colors: &'static theme::Palette,
 ) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
         .cursor_pointer()
-        .text_color(rgb(emphasis.base(surface)))
-        .hover(move |s| s.text_color(rgb(emphasis.hovered(surface))))
+        .text_color(rgb(emphasis.base(surface, colors)))
+        .hover(move |s| s.text_color(rgb(emphasis.hovered(surface, colors))))
         .managed_tooltip_at(placement, refined_tooltip(tooltip))
         .child(content)
 }
@@ -532,6 +545,7 @@ mod tests {
         ICON_GAP_HALF, ICON_INSET, ICON_SIZE, TEXT_LINE_H,
     };
     use crate::icon_asset::ICON_STROKE_PX;
+    use crate::theme::{DARK, LIGHT};
 
     /// 悬停延迟曾由 vendor 补丁守着;改成配置后由这里守:装载后全局读到的是 200ms,
     /// 而不是上游默认的 500ms。
@@ -555,7 +569,10 @@ mod tests {
 
     #[test]
     fn paper_shadow_stays_close_to_the_edge() {
-        for shadow in SurfaceLevel::MiddlePaper.shadows() {
+        for shadow in [&LIGHT, &DARK]
+            .into_iter()
+            .flat_map(|colors| SurfaceLevel::MiddlePaper.shadows(colors))
+        {
             assert!(shadow.blur_radius <= gpui::px(8.));
             assert!(shadow.offset.y <= gpui::px(2.));
             assert_eq!(shadow.spread_radius, gpui::px(0.));
@@ -565,7 +582,11 @@ mod tests {
 
     #[test]
     fn elevation_does_not_add_gaps_or_rounded_corners() {
-        let style = elevated_surface(gpui::StyleRefinement::default(), SurfaceLevel::MiddlePaper);
+        let style = elevated_surface(
+            gpui::StyleRefinement::default(),
+            SurfaceLevel::MiddlePaper,
+            &LIGHT,
+        );
         assert!(style.corner_radii.top_left.is_none());
         assert!(style.corner_radii.top_right.is_none());
         assert!(style.corner_radii.bottom_left.is_none());
@@ -580,49 +601,49 @@ mod tests {
         assert!(style.margin.left.is_none());
     }
 
-    /// 悬停只许加深,不许回浅。`ICON_CURRENT` 比加深终点 `ICON_STRONG` 还深,
-    /// 若 hover 档一律给 `ICON_STRONG`,悬停「当前所在页」那枚会变浅,读成
-    /// 「离开了这一页」。这条守的是 [`IconEmphasis`] 两个取色档之间的方向;
-    /// 令牌本身谁深谁浅由 `theme.rs` 末尾那几条守。
+    /// 悬停加强前景对比度,当前页的强调档始终高于普通悬停。
     #[test]
-    fn hovering_never_lightens_an_icon() {
+    fn hovering_never_weakens_an_icon() {
         let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
-        for surface in [
-            IconSurface::Bar,
-            IconSurface::WindowControl,
-            IconSurface::Card,
-            IconSurface::PanelLabel,
-        ] {
-            for emphasis in [
-                IconEmphasis::Idle,
-                IconEmphasis::Active,
-                IconEmphasis::Current,
+        for (colors, direction) in [(&LIGHT, -1), (&DARK, 1)] {
+            for surface in [
+                IconSurface::Bar,
+                IconSurface::WindowControl,
+                IconSurface::Card,
+                IconSurface::PanelLabel,
             ] {
-                assert!(
-                    g(emphasis.hovered(surface)) <= g(emphasis.base(surface)),
-                    "悬停变浅了:静置 G={} → 悬停 G={}",
-                    g(emphasis.base(surface)),
-                    g(emphasis.hovered(surface)),
-                );
+                for emphasis in [
+                    IconEmphasis::Idle,
+                    IconEmphasis::Active,
+                    IconEmphasis::Current,
+                ] {
+                    assert!(
+                        direction
+                            * (g(emphasis.hovered(surface, colors))
+                                - g(emphasis.base(surface, colors)))
+                            >= 0,
+                        "悬停不能削弱当前强调档",
+                    );
+                }
             }
         }
     }
 
-    /// 使用悬停加深的表面,悬停终点必须比各自静置色深。
+    /// 普通可点图标在浅色下加深、深色下提亮,避免悬停看不出变化。
     #[test]
-    fn the_hover_ink_deepens_past_both_idle_greys() {
+    fn the_hover_ink_strengthens_in_both_themes() {
         let g = |hex: u32| ((hex >> 8) & 0xFF) as i32;
-        for surface in [
-            IconSurface::Bar,
-            IconSurface::WindowControl,
-            IconSurface::Card,
-        ] {
-            assert!(
-                g(surface.hovered()) < g(surface.idle()),
-                "悬停终点没有比静置更深:静置 G={} → 悬停 G={}",
-                g(surface.idle()),
-                g(surface.hovered()),
-            );
+        for (colors, direction) in [(&LIGHT, -1), (&DARK, 1)] {
+            for surface in [
+                IconSurface::Bar,
+                IconSurface::WindowControl,
+                IconSurface::Card,
+            ] {
+                assert!(
+                    direction * (g(surface.hovered(colors)) - g(surface.idle(colors))) > 0,
+                    "悬停应当加强静置前景的对比度",
+                );
+            }
         }
     }
 

@@ -244,6 +244,7 @@ pub(crate) fn resize_handle<H>(
     grip: Grip,
     entity: &Entity<H>,
     begin: impl Fn(&mut H, &mut Context<H>) + 'static,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement
 where
     H: ResizeHost,
@@ -252,10 +253,10 @@ where
     let bar = div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
     let bar = match grip {
         Grip::Idle => bar
-            .bg(rgb(theme::RESIZE_GRIP))
+            .bg(rgb(colors.resize_grip))
             .invisible()
             .group_hover(id, |s| s.visible()),
-        Grip::Dragging => bar.bg(rgb(theme::RESIZE_GRIP_ACTIVE)),
+        Grip::Dragging => bar.bg(rgb(colors.resize_grip_active)),
     };
     let handle = div()
         .id(id)

@@ -159,8 +159,8 @@ const _: () = assert!(
 /// 状态由根视图持有并下传」那条约定,因为文本编辑的状态与接线本来整摊在根视图上:
 /// - `TextareaState` 的创建、auto_grow / submit_on_enter / placeholder 三项配置、
 ///   内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in`——约 20 行,
-///   全在 `AtlasApp::new` 里。根视图因此得知道「什么是文本编辑」。
-/// - 三个渲染输入(聚焦态、有无内容、项目路径)在 `AtlasApp::render` 里算好再下传,
+///   全在 `RuoheApp::new` 里。根视图因此得知道「什么是文本编辑」。
+/// - 三个渲染输入(聚焦态、有无内容、项目路径)在 `RuoheApp::render` 里算好再下传,
 ///   而且要穿过 `content.rs`——那一层收 5 个参数、把其中 4 个原样转发,自己只涂了
 ///   一层纸底。它已随本次改动删掉:纸底搬进 `app.rs` 的图层2 布局(那里本来就在
 ///   排图层2),卡自己的响应式几何搬进 [`Self::render`]。
@@ -189,7 +189,7 @@ impl AiInput {
                 .submit_on_enter(true)
                 .placeholder("此刻在想什么？")
         });
-        // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `AtlasApp` 上,
+        // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `RuoheApp` 上,
         // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&state, window, |_, state, ev: &InputEvent, window, cx| {
@@ -209,6 +209,7 @@ impl Render for AiInput {
     /// 「有内容」在本模块计算,不再由根视图算好下传,与发送动作用
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx);
         let has_text = is_sendable(&self.state.read(cx).value());
         let project_label = self.project.read(cx).label();
         let card = v_flex()
@@ -235,6 +236,7 @@ impl Render for AiInput {
                     has_text,
                     &self.project,
                     project_label,
+                    colors,
                 ))
                 .with_priority(CONTENT_FLOAT_PRIORITY),
             );
@@ -251,7 +253,7 @@ impl Render for AiInput {
                     .w_full()
                     .mt(px(-WORDMARK_RAISE))
                     .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
-                    .child(crate::wordmark::wordmark()),
+                    .child(crate::wordmark::wordmark(colors)),
             )
             .child(card)
     }
@@ -260,7 +262,7 @@ impl Render for AiInput {
 /// 模型选择器目前只是陈列入口,尚未接入任何模型配置。
 ///
 /// 与附件、托盘共用卡面前景令牌,文字与下拉图标一起加深。
-fn model_selector() -> impl IntoElement {
+fn model_selector(colors: &'static theme::Palette) -> impl IntoElement {
     h_flex()
         .id("model-selector")
         .debug_selector(|| "model-selector".into())
@@ -268,8 +270,8 @@ fn model_selector() -> impl IntoElement {
         .items_center()
         .gap(px(4.))
         .cursor_pointer()
-        .text_color(rgb(IconSurface::Card.idle()))
-        .hover(|s| s.text_color(rgb(IconSurface::Card.hovered())))
+        .text_color(rgb(IconSurface::Card.idle(colors)))
+        .hover(move |s| s.text_color(rgb(IconSurface::Card.hovered(colors))))
         .child(
             // 常规字重保持小号文字的分量,不与旁边图标抢视线。
             div()
@@ -315,8 +317,12 @@ fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App
     })
 }
 
-/// 发送钮:箭头保持白色,空草稿灰底不可点,有内容深底可点。
-fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
+/// 空草稿使用弱化前景且不可点,有内容时按主题显示高对比度前景。
+fn send_button(
+    input: &Entity<TextareaState>,
+    has_text: bool,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     let input = input.clone();
     div()
         .id("send-button")
@@ -329,9 +335,9 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
         .items_center()
         .justify_center()
         .bg(rgb(if has_text {
-            theme::SEND_BG
+            colors.send_bg
         } else {
-            theme::BORDER_STRONG
+            colors.border_strong
         }))
         .managed_tooltip_at(
             Placement::Top,
@@ -346,12 +352,16 @@ fn send_button(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElemen
             Icon::empty()
                 .path(icons::ARROW_UP)
                 .size(px(icons::box_px(icons::ARROW_UP)))
-                .text_color(rgb(theme::SEND_FG)),
+                .text_color(rgb(if has_text {
+                    colors.send_fg
+                } else {
+                    colors.send_disabled_fg
+                })),
         )
         .when(has_text, |btn| {
             btn.cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::SEND_BG_HOVER)))
-                .active(|s| s.bg(rgb(theme::SEND_BG)))
+                .hover(|s| s.bg(rgb(colors.send_bg_hover)))
+                .active(|s| s.bg(rgb(colors.send_bg)))
                 .on_click(move |_, window, cx| {
                     submit_draft(&input, window, cx);
                 })
@@ -365,26 +375,27 @@ fn project_tray(
     has_text: bool,
     project: &Entity<Project>,
     project_label: Option<SharedString>,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     v_flex()
         .debug_selector(|| "project-tray".into())
         .w_full()
         .items_start()
-        .bg(rgb(theme::PANEL_SIDE_BG))
+        .bg(rgb(colors.panel_side_bg))
         .rounded_t(px(CARD_RADIUS))
         .rounded_b(px(TRAY_RADIUS))
         .relative()
-        .child(input_card(input, has_text))
-        .child(project_picker(project, project_label))
-        .child(tray_outline())
+        .child(input_card(input, has_text, colors))
+        .child(project_picker(project, project_label, colors))
+        .child(tray_outline(colors))
 }
 
 /// 共边按所在区域使用卡面或托盘的描边;卡面的底弧在外框内侧补齐,不叠加。
 /// 绘制层不占布局,卡面的透明边继续保留原有尺寸与内容位置。
-fn tray_outline() -> impl IntoElement {
+fn tray_outline(colors: &'static theme::Palette) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |bounds, _, window, _| {
+        move |bounds, _, window, _| {
             let scale = window.scale_factor();
             // 对齐 GPUI 的设备像素边界:正坐标恰好半格时向零取整。
             let snap = |value: Pixels| px((f32::from(value) * scale - 0.5).ceil() / scale);
@@ -406,8 +417,8 @@ fn tray_outline() -> impl IntoElement {
                 point(tray.right(), tray.bottom()),
             );
             for (region, color) in [
-                (upper, theme::INPUT_CARD_BORDER),
-                (lower, theme::CARD_BORDER),
+                (upper, colors.input_card_border),
+                (lower, colors.card_border),
             ] {
                 window.with_content_mask(Some(ContentMask { bounds: region }), |window| {
                     window.paint_quad(quad(
@@ -425,6 +436,7 @@ fn tray_outline() -> impl IntoElement {
                     ));
                 });
             }
+            // 底边紧邻卡面阴影，独立加深保持轮廓清楚；裁切仍避免与外框重复叠色。
             // 裁切边界与外框占用的设备像素分开;微量内缩避免缩放浮点误差
             // 被 ContentMask 的向外取整扩回共边。
             let stroke = px((CARD_BORDER_W * scale - 0.5).ceil().max(1.) / scale);
@@ -445,7 +457,7 @@ fn tray_outline() -> impl IntoElement {
                         px(CARD_RADIUS),
                         rgba(0),
                         border,
-                        rgba(theme::INPUT_CARD_BORDER),
+                        rgba(colors.input_card_bottom_border),
                         BorderStyle::default(),
                     ));
                 },
@@ -461,6 +473,7 @@ fn tray_outline() -> impl IntoElement {
 fn project_picker(
     project: &Entity<Project>,
     project_label: Option<SharedString>,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let project = project.clone();
     // 已选文件夹 → 只显示文件夹名称,悬停图标变 × 可清掉;
@@ -475,7 +488,7 @@ fn project_picker(
         .flex_none()
         .px(px(CARD_HORIZONTAL_PAD))
         .items_center()
-        .child(project_picker_hit(project, has_project, label))
+        .child(project_picker_hit(project, has_project, label, colors))
 }
 
 /// 目录选择入口的点击组:文件夹图标与名称,宽度随内容、放不下时收窄并在中段打点。
@@ -483,6 +496,7 @@ fn project_picker_hit(
     project: Entity<Project>,
     has_project: bool,
     label: SharedString,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let ink = IconSurface::Card;
     h_flex()
@@ -514,9 +528,9 @@ fn project_picker_hit(
                 .relative()
                 .top(px(1.))
                 // 图标与文字共用卡面前景,悬停只加深,不改变文件夹几何。
-                .text_color(rgb(ink.idle()))
+                .text_color(rgb(ink.idle(colors)))
                 .group_hover("project-tray-hit", move |s| {
-                    s.text_color(rgb(ink.hovered()))
+                    s.text_color(rgb(ink.hovered(colors)))
                 })
                 .when(has_project, |icon| {
                     icon.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -573,9 +587,9 @@ fn project_picker_hit(
                 // 快捷入口同一轮改);行高钉 17,与奇数高的目录区配合居中落整像素。
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(TEXT_LINE_H))
-                .text_color(rgb(ink.idle()))
+                .text_color(rgb(ink.idle(colors)))
                 .group_hover("project-tray-hit", move |s| {
-                    s.text_color(rgb(ink.hovered()))
+                    s.text_color(rgb(ink.hovered(colors)))
                 })
                 .child(label),
         )
@@ -583,23 +597,27 @@ fn project_picker_hit(
 
 /// 输入卡本体(卡面、描边、轻影、文本区与底部图标行)。宽度由外层约束。
 /// 描边由共享绘制层补齐,轻影只属于卡面,不让整个托盘浮起。
-fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement {
+fn input_card(
+    input: &Entity<TextareaState>,
+    has_text: bool,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     v_flex()
         .debug_selector(|| "input-card-surface".into())
         .w_full()
         .rounded(px(CARD_RADIUS))
-        .bg(rgb(theme::INPUT_BG))
+        .bg(rgb(colors.input_bg))
         // 贴边与远影分开衰减,保留高度感,避免下缘形成一整条灰带。
         .shadow(vec![
             BoxShadow {
-                color: rgba(theme::INPUT_CARD_SHADOW).into(),
+                color: rgba(colors.input_card_shadow).into(),
                 offset: point(px(0.), px(1.)),
                 blur_radius: px(3.),
                 spread_radius: px(0.),
                 inset: false,
             },
             BoxShadow {
-                color: rgba(theme::INPUT_CARD_SHADOW).into(),
+                color: rgba(colors.input_card_shadow).into(),
                 offset: point(px(0.), px(4.)),
                 blur_radius: px(12.),
                 spread_radius: px(0.),
@@ -631,7 +649,7 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
                         .appearance(false)
                         .p_0()
                         .text_size(px(14.))
-                        .text_color(rgb(theme::CARD_INK))
+                        .text_color(rgb(colors.card_ink))
                         .line_height(px(CARD_LINE_H)),
                 )
                 .on_mouse_down(MouseButton::Left, {
@@ -660,8 +678,8 @@ fn input_card(input: &Entity<TextareaState>, has_text: bool) -> impl IntoElement
                     Placement::Top,
                 ))
                 .child(div().flex_1())
-                .child(model_selector())
-                .child(send_button(input, has_text)),
+                .child(model_selector(colors))
+                .child(send_button(input, has_text, colors)),
         )
 }
 
@@ -709,6 +727,26 @@ mod tests {
         visual.read(|cx| assert_eq!(input.read(cx).state.read(cx).value(), "  \u{3000} "));
         press_enter_with("你好\n第二行", &input, &mut visual);
         visual.read(|cx| assert_eq!(input.read(cx).state.read(cx).value(), ""));
+    }
+
+    #[gpui::test]
+    fn changing_theme_preserves_the_existing_draft(cx: &mut TestAppContext) {
+        let (input, mut visual) = input_card(cx);
+        let state = visual.update(|window, cx| {
+            let state = input.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.set_value("若禾\n保留这段草稿", window, cx)
+            });
+            state
+        });
+        for _ in 0..3 {
+            visual.update(|_, cx| crate::theme::toggle(cx));
+            visual.run_until_parked();
+            visual.read(|cx| {
+                assert_eq!(input.read(cx).state, state);
+                assert_eq!(state.read(cx).value(), "若禾\n保留这段草稿");
+            });
+        }
     }
 
     /// 空白草稿不可发送。这条同时决定发送钮的灰态与 Enter 的不动作——

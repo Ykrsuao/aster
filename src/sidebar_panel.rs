@@ -245,21 +245,23 @@ fn panel_body(
     v: PanelView,
     entity: &Entity<SidebarPanel>,
     history: &HistoryView,
+    colors: &'static crate::theme::Palette,
 ) -> impl IntoElement {
     let body = v_flex().w(px(v.width)).h_full().flex_none();
     match v.page {
         Page::Agent => body
-            .child(mode_switcher(&v, entity))
-            .child(entry_rows(&v, entity))
+            .child(mode_switcher(&v, entity, colors))
+            .child(entry_rows(&v, entity, colors))
             // 工作区在 Work/Code 模式下共用目录与折叠状态。
             // 目录共用滚动区,条目多时不挤掉上方模式与新建入口。
-            .child(session_lists(&v, entity, history)),
+            .child(session_lists(&v, entity, history, colors)),
         Page::Workbench | Page::Library | Page::Schedule => body,
     }
 }
 
 impl Render for SidebarPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = crate::theme::colors(cx);
         let entity = cx.entity();
         // 先把当前页读出来:下面的闭包只拿得到 `&Self`,读 router 要 `&App`。
         // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
@@ -296,9 +298,15 @@ impl Render for SidebarPanel {
                             },
                             &entity,
                             |panel, _| panel.resize.begin(),
+                            colors,
                         ))
                     })
-                    .child(panel_body(panel.view(page, mode), &entity, &history))
+                    .child(panel_body(
+                        panel.view(page, mode),
+                        &entity,
+                        &history,
+                        colors,
+                    ))
             })
         })
     }

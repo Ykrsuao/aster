@@ -20,7 +20,7 @@ use crate::title_bar::{logo_img, title_bar};
 #[cfg(test)]
 mod tests;
 
-pub struct AtlasApp {
+pub struct RuoheApp {
     /// 三条边的透明让位块,下标 = [`Edge::index`]。
     ///
     /// 名字带 `spacer` 后缀是必要的:图层1 那三条栏的纯函数叫 `title_bar` /
@@ -46,7 +46,7 @@ pub struct AtlasApp {
     gesture: EdgeGesture,
 }
 
-impl AtlasApp {
+impl RuoheApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = cx.new(|_| Project::new());
         Self::with_project(window, project, cx)
@@ -133,10 +133,11 @@ impl AtlasApp {
     /// 左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、左柱导航、底条左组。纸(图层2)
     /// 盖在上面,三缘垫片推开纸时,露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
     fn chrome_layer(&self, window: &Window, cx: &App) -> impl IntoElement {
+        let colors = theme::colors(cx);
         div()
             .absolute()
             .inset_0()
-            .bg(rgb(theme::CHROME_BG))
+            .bg(rgb(colors.chrome_bg))
             // 左上角:唯一一枚 Logo(31×31 格,两向居中,与左柱图标同一条中轴)
             .child(
                 div()
@@ -148,7 +149,7 @@ impl AtlasApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(logo_img()),
+                    .child(logo_img(colors)),
             )
             // 顶条:上缘 31px(拖拽区 + 窗控钮)
             .child(
@@ -158,7 +159,7 @@ impl AtlasApp {
                     .left_0()
                     .right_0()
                     .h(px(BAR_SIZE))
-                    .child(title_bar(window)),
+                    .child(title_bar(window, cx)),
             )
             // 左柱:左缘 31px(导航图标,点击换页、当前页常亮)
             .child(
@@ -183,8 +184,8 @@ impl AtlasApp {
     }
 
     /// 图层2:三缘垫片围着中间纸;左侧面板与主内容共用这张纸,输入卡排在主内容内部。
-    fn paper_layer(&self, page: Page) -> impl IntoElement {
-        let main_content = deferred(self.main_content(page));
+    fn paper_layer(&self, page: Page, colors: &'static theme::Palette) -> impl IntoElement {
+        let main_content = deferred(self.main_content(page, colors));
         v_flex()
             .size_full()
             .child(self.spacers[Edge::Top.index()].clone())
@@ -205,11 +206,12 @@ impl AtlasApp {
                                 elevated_surface(
                                     h_flex().id("middle-paper"),
                                     SurfaceLevel::MiddlePaper,
+                                    colors,
                                 )
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .bg(rgb(theme::PANEL_SIDE_BG))
+                                .bg(rgb(colors.panel_side_bg))
                                 .child(self.sidebar_panel.clone())
                                 .child(main_content),
                             ),
@@ -219,7 +221,7 @@ impl AtlasApp {
     }
 
     /// 主内容白纸:量宽度的 canvas,以及这一页纸上的内容。
-    fn main_content(&self, page: Page) -> Stateful<Div> {
+    fn main_content(&self, page: Page, colors: &theme::Palette) -> Stateful<Div> {
         // 纸上放什么:Agent 页放输入卡;工作台、知识库与定时任务当前是纯空白纸——这几页的内容
         // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
         //
@@ -239,7 +241,7 @@ impl AtlasApp {
             .flex_1()
             .min_w_0()
             .h_full()
-            .bg(rgb(theme::CONTENT_BG))
+            .bg(rgb(colors.content_bg))
             .flex()
             .child(self.content_bounds(page))
             .child(
@@ -275,16 +277,17 @@ impl AtlasApp {
     }
 }
 
-impl Render for AtlasApp {
+impl Render for RuoheApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
+        let colors = theme::colors(cx);
         let surface = div()
             .size_full()
             .relative()
-            .bg(rgb(theme::APP_BG))
+            .bg(rgb(colors.app_bg))
             .child(self.edge_mouse_events(cx))
             .child(self.chrome_layer(window, cx))
-            .child(self.paper_layer(page));
+            .child(self.paper_layer(page, colors));
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
         // `drag_session`(见该模块头注释)。
         drag_session::track_resize(&self.sidebar_panel, surface)

@@ -21,7 +21,7 @@ fn dimension_of(edge: Edge) -> RevealDimension {
 /// 本边垫片的表面元素 key。
 ///
 /// 三条边必须互不相同,使 gpui 的元素状态有各自稳定的身份。以前这三个串是
-/// `AtlasApp::new` 里手写的参数,写重了没有任何提示;现在由 [`Edge`] 派生,
+/// `RuoheApp::new` 里手写的参数,写重了没有任何提示;现在由 [`Edge`] 派生,
 /// 唯一性由本模块的测试守。
 fn surface_key(edge: Edge) -> &'static str {
     match edge {
@@ -64,7 +64,7 @@ impl EdgeSpacer {
     ///
     /// **只收一个 `Edge`**:推哪一维与表面 key 都是它的函数,由本模块派生。以前是
     /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
-    /// 而 `AtlasApp::new` 里三行中有两行类型完全相同、调换编译照过。
+    /// 而 `RuoheApp::new` 里三行中有两行类型完全相同、调换编译照过。
     pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
         // 让位块只有 31px,走快那一档。
         let spec = RevealSpec::new(surface_key(edge), dimension_of(edge), Timing::Spacer);

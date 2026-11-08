@@ -65,7 +65,11 @@ impl PanelEntry {
 }
 
 /// 选中行保留圆角底框;普通行悬停才显示反馈底色。
-fn panel_row_style(row: Stateful<Div>, selected: bool) -> Stateful<Div> {
+fn panel_row_style(
+    row: Stateful<Div>,
+    selected: bool,
+    colors: &'static theme::Palette,
+) -> Stateful<Div> {
     row.min_w_0()
         .h(px(PANEL_ROW_H))
         .flex_none()
@@ -75,12 +79,12 @@ fn panel_row_style(row: Stateful<Div>, selected: bool) -> Stateful<Div> {
         .line_height(px(TEXT_LINE_H))
         .font_weight(FontWeight::NORMAL)
         .cursor_pointer()
-        .when(selected, |row| row.bg(rgb(theme::ROW_BG_SELECTED)))
+        .when(selected, |row| row.bg(rgb(colors.row_bg_selected)))
         .hover(|style| {
             if selected {
                 style
             } else {
-                style.bg(rgb(theme::ROW_BG_HOVER))
+                style.bg(rgb(colors.row_bg_hover))
             }
         })
 }
@@ -94,15 +98,16 @@ fn panel_entry_row(
     mt: f32,
     entry: PanelEntry,
     entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let selected = v.mode.selected == Some(entry);
     let path = entry.icon();
     let (ink, hover_ink) = if !selected {
-        (theme::ENTRY_INACTIVE_INK, theme::ENTRY_INACTIVE_INK)
+        (colors.entry_inactive_ink, colors.entry_inactive_ink)
     } else if entry == PanelEntry::NewChat {
-        (theme::NEW_CHAT_ICON, theme::NEW_CHAT_ICON_HOVER)
+        (colors.new_chat_icon, colors.new_chat_icon_hover)
     } else {
-        (theme::PANEL_ICON, theme::PANEL_ICON_HOVER)
+        (colors.panel_icon, colors.panel_icon_hover)
     };
     // 直接给 SVG 着色,悬停首帧就使用深色,不提前捕获整行的常态前景。
     let icon_view = svg()
@@ -124,6 +129,7 @@ fn panel_entry_row(
             .px(px(PANEL_ROW_PADDING))
             .gap(px(WORKSPACE_FOLDER_GAP)),
         selected,
+        colors,
     );
     row.on_click(move |_, _, cx| e.update(cx, |p, cx| p.select_entry(entry, cx)))
         // 图标盒与文字行盒直接居中,不另加会让墨迹错开的竖向补偿。
@@ -133,9 +139,9 @@ fn panel_entry_row(
         .child(
             div()
                 .text_color(rgb(if selected {
-                    theme::PANEL_TEXT
+                    colors.panel_text
                 } else {
-                    theme::ENTRY_INACTIVE_INK
+                    colors.entry_inactive_ink
                 }))
                 .child(entry.label()),
         )
@@ -143,13 +149,17 @@ fn panel_entry_row(
 
 /// 入口行组:遍历 [`PanelEntry::ALL`],Work 与 Code 都是两行(新聊天 / 项目)。
 /// 图标规格与文案都向 entry 自己要(`icon()` / `label()`),这里不再复述一遍。
-pub(super) fn entry_rows(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
+pub(super) fn entry_rows(
+    v: &PanelView,
+    entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     let mut rows = v_flex().w_full().flex_none();
     for entry in PanelEntry::ALL {
         // 首行 mt12,与切换器拉开一档;
         // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
         let mt = if entry.idx() == 0 { 12. } else { 3. };
-        rows = rows.child(panel_entry_row(v, mt, entry, entity));
+        rows = rows.child(panel_entry_row(v, mt, entry, entity, colors));
     }
     rows
 }

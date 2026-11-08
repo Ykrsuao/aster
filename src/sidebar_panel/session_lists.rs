@@ -59,6 +59,7 @@ fn workspace_section(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
     history: &HistoryView,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let root = v_flex()
         .debug_selector(|| "workspace-section".into())
@@ -73,8 +74,8 @@ fn workspace_section(
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(LIST_LINE_H))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::PANEL_LABEL))
-                .child(workspace_header(entity)),
+                .text_color(rgb(colors.panel_label))
+                .child(workspace_header(entity, colors)),
         );
     if v.workspace_expanded && !history.workspaces.is_empty() {
         root.child(
@@ -82,7 +83,7 @@ fn workspace_section(
                 history
                     .workspaces
                     .iter()
-                    .map(|workspace| workspace_folder(workspace, entity)),
+                    .map(|workspace| workspace_folder(workspace, entity, colors)),
             ),
         )
     } else {
@@ -90,7 +91,11 @@ fn workspace_section(
     }
 }
 
-fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
+fn workspace_folder(
+    workspace: &WorkspaceView,
+    entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     let toggle_entity = entity.clone();
     let folder_path = workspace.path.clone();
     // 元素身份使用完整路径；调试选择器的序号只用于定位，不参与保留交互状态。
@@ -129,14 +134,14 @@ fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) ->
                 .path(icon)
                 .size(px(icons::box_px(icon)))
                 .flex_none()
-                .text_color(rgb(theme::PANEL_ICON))
-                .group_hover(toggle_group, |s| s.text_color(rgb(theme::PANEL_ICON_HOVER))),
+                .text_color(rgb(colors.panel_icon))
+                .group_hover(toggle_group, |s| s.text_color(rgb(colors.panel_icon_hover))),
         )
         .child(
             div()
                 .debug_selector(move || format!("{name_debug_key}-name"))
                 .min_w_0()
-                .text_color(rgb(theme::PANEL_TEXT))
+                .text_color(rgb(colors.panel_text))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis_middle()
@@ -150,13 +155,19 @@ fn workspace_folder(workspace: &WorkspaceView, entity: &Entity<SidebarPanel>) ->
         .px(px(PANEL_ROW_PADDING))
         .items_center()
         .rounded_md()
-        .hover(|row| row.bg(rgb(theme::ROW_BG_HOVER)))
+        .hover(|row| row.bg(rgb(colors.row_bg_hover)))
         .child(toggle)
         // 操作区与折叠区并列，点击三点或新建不会顺带收起文件夹。
         .child(section_actions(
             key,
             workspace.debug_key.clone(),
-            new_chat_action(workspace.debug_key.clone(), workspace.path.clone(), entity),
+            new_chat_action(
+                workspace.debug_key.clone(),
+                workspace.path.clone(),
+                entity,
+                colors,
+            ),
+            colors,
         ))
 }
 
@@ -166,7 +177,7 @@ fn action_hit_px() -> f32 {
 }
 
 /// 目录行的操作共用图标盒,悬停加深只作用于鼠标下的这一枚。
-fn section_action_icon(path: &'static str) -> Stateful<Div> {
+fn section_action_icon(path: &'static str, colors: &'static theme::Palette) -> Stateful<Div> {
     div()
         .id(path)
         .group(path)
@@ -177,15 +188,15 @@ fn section_action_icon(path: &'static str) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_color(rgb(theme::PANEL_ICON))
-        .hover(|s| s.text_color(rgb(theme::PANEL_ICON_HOVER)))
+        .text_color(rgb(colors.panel_icon))
+        .hover(|s| s.text_color(rgb(colors.panel_icon_hover)))
         // 直接在绘制时取悬停色,避免刚从隐藏转显示时 Icon 提前捕获了常态色。
         .child(
             svg()
                 .path(path)
                 .size(px(icons::box_px(path)))
-                .text_color(rgb(theme::PANEL_ICON))
-                .group_hover(path, |s| s.text_color(rgb(theme::PANEL_ICON_HOVER))),
+                .text_color(rgb(colors.panel_icon))
+                .group_hover(path, |s| s.text_color(rgb(colors.panel_icon_hover))),
         )
 }
 
@@ -194,9 +205,10 @@ fn new_chat_action(
     key: String,
     workspace: PathBuf,
     entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
 ) -> Stateful<Div> {
     let entity = entity.clone();
-    section_action_icon(icons::SQUARE_PEN)
+    section_action_icon(icons::SQUARE_PEN, colors)
         .debug_selector(move || format!("{key}-create"))
         .on_click(move |_, _, cx| {
             entity.update(cx, |panel, cx| {
@@ -206,7 +218,12 @@ fn new_chat_action(
 }
 
 /// 文件夹操作保持同一套尺寸、间距与悬停显隐,始终右对齐。
-fn section_actions(group: SharedString, key: String, create: Stateful<Div>) -> Div {
+fn section_actions(
+    group: SharedString,
+    key: String,
+    create: Stateful<Div>,
+    colors: &'static theme::Palette,
+) -> Div {
     let actions_key = key.clone();
     div()
         .debug_selector(move || format!("{actions_key}-actions"))
@@ -217,15 +234,21 @@ fn section_actions(group: SharedString, key: String, create: Stateful<Div>) -> D
         // 操作图标与中文字形的视觉中心保持对齐。
         .relative()
         .top(px(1.))
-        .text_color(rgb(theme::PANEL_ICON))
+        .text_color(rgb(colors.panel_icon))
         // 隐藏时仍占位，悬停不挤动名称与下方内容。
         .invisible()
         .group_hover(group, |s| s.visible())
-        .child(section_action_icon(icons::ELLIPSIS).debug_selector(move || format!("{key}-more")))
+        .child(
+            section_action_icon(icons::ELLIPSIS, colors)
+                .debug_selector(move || format!("{key}-more")),
+        )
         .child(create)
 }
 
-fn workspace_header(entity: &Entity<SidebarPanel>) -> impl IntoElement {
+fn workspace_header(
+    entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     let e = entity.clone();
     let toggle = h_flex()
         .id("workspace-section")
@@ -240,7 +263,7 @@ fn workspace_header(entity: &Entity<SidebarPanel>) -> impl IntoElement {
         .child(
             div()
                 .debug_selector(|| "workspace-section-label".into())
-                .text_color(rgb(theme::PANEL_LABEL))
+                .text_color(rgb(colors.panel_label))
                 .child("工作区"),
         );
     h_flex()
@@ -276,6 +299,7 @@ pub(super) fn session_lists(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
     history: &HistoryView,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let scroll = v.session_scroll.clone();
     let measure = entity.clone();
@@ -291,7 +315,7 @@ pub(super) fn session_lists(
             v_flex()
                 .w_full()
                 .flex_none()
-                .child(workspace_section(v, entity, history)),
+                .child(workspace_section(v, entity, history, colors)),
         );
     div()
         .relative()
@@ -322,6 +346,7 @@ pub(super) fn session_lists(
                     styles.track(|track| track.width(px(PANEL_CONTENT_INSET - scrollbar::EDGE_GAP)))
                 }),
             "sidebar-session-scrollbar-viewport",
+            colors,
         ))
         .child(
             canvas(
@@ -333,7 +358,7 @@ pub(super) fn session_lists(
                     if f32::from(scroll.offset().y) < 0. {
                         window.paint_quad(fill(
                             Bounds::new(bounds.origin, size(bounds.size.width, px(1.))),
-                            rgb(theme::SIDEBAR_SCROLL_DIVIDER),
+                            rgb(colors.sidebar_scroll_divider),
                         ));
                     }
                 },

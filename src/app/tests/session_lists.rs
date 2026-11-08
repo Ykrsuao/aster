@@ -159,8 +159,8 @@ fn scrollbar_thumb(visual: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     let viewport = bounds(visual, "sidebar-session-scrollbar-viewport");
     visual.update(|window, _| {
         let colors: [gpui::Background; 2] = [
-            gpui::rgb(crate::theme::SCROLLBAR_THUMB).into(),
-            gpui::rgb(crate::theme::SCROLLBAR_THUMB_HOVER).into(),
+            gpui::rgb(crate::theme::LIGHT.scrollbar_thumb).into(),
+            gpui::rgb(crate::theme::LIGHT.scrollbar_thumb_hover).into(),
         ];
         let scale = window.scale_factor();
         let viewport = viewport.scale(scale);
@@ -182,7 +182,7 @@ fn scrollbar_thumb(visual: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
 fn scroll_divider(visual: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     let viewport = bounds(visual, "sidebar-session-lists");
     visual.update(|window, _| {
-        let color: gpui::Background = gpui::rgb(crate::theme::SIDEBAR_SCROLL_DIVIDER).into();
+        let color: gpui::Background = gpui::rgb(crate::theme::LIGHT.sidebar_scroll_divider).into();
         let scale = window.scale_factor();
         let viewport = viewport.scale(scale);
         window
@@ -256,7 +256,7 @@ impl WorkspaceList {
         let fixed = FIXED.map(|selector| (selector, bounds(&mut visual, selector)));
         let mut folders = vec![selected.clone()];
         folders.extend(
-            (0..LONG - 1).map(|index| selected.join(format!("atlas-long-sidebar-{index}"))),
+            (0..LONG - 1).map(|index| selected.join(format!("ruohe-long-sidebar-{index}"))),
         );
         let list = Self {
             project,

@@ -15,7 +15,11 @@ const THUMB_WIDTH: f32 = 6.;
 // 缩短的是比例长度，滚动范围仍由各自的真实内容决定。
 const LENGTH_SCALE: f32 = 0.6;
 
-pub fn vertical(scrollbar: Scrollbar, viewport_selector: &'static str) -> impl IntoElement {
+pub fn vertical(
+    scrollbar: Scrollbar,
+    viewport_selector: &'static str,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     h_flex()
         .absolute()
         .inset_0()
@@ -37,10 +41,10 @@ pub fn vertical(scrollbar: Scrollbar, viewport_selector: &'static str) -> impl I
                                         .inset(px(0.))
                                         .radius(px(THUMB_WIDTH / 2.))
                                         .length_scale(LENGTH_SCALE)
-                                        .bg(rgb(theme::SCROLLBAR_THUMB))
+                                        .bg(rgb(colors.scrollbar_thumb))
                                 })
-                                .thumb_hover(|thumb| thumb.bg(rgb(theme::SCROLLBAR_THUMB_HOVER)))
-                                .thumb_active(|thumb| thumb.bg(rgb(theme::SCROLLBAR_THUMB_HOVER)))
+                                .thumb_hover(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
+                                .thumb_active(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
                         }),
                 ),
         )

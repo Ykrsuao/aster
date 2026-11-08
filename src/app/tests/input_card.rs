@@ -120,7 +120,7 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
     let folder = std::env::temp_dir().join(format!(
-        "atlas-tray-{}-{}",
+        "ruohe-tray-{}-{}",
         std::process::id(),
         "很长的工作文件夹名称".repeat(12)
     ));
@@ -144,18 +144,18 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
     assert!(text.right() <= hit.right());
 }
 
-/// 字标与输入卡保持 60px 净距、两者中线对齐;整组高度就是羚羊高,羚羊按画布原尺寸绘制。
+/// 字标与输入卡保持 60px 净距、两者中线对齐;标志按共同画布比例绘制。
 /// 标语宽度随系统字体而变,这里不量。
 #[gpui::test]
 fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
-    use crate::wordmark::{ANTELOPE_H, ANTELOPE_W};
+    use crate::wordmark::LOGO_H;
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
-    let wordmark = bounds(&mut cx, "atlas-wordmark");
-    let antelope = bounds(&mut cx, "atlas-wordmark-antelope");
+    let wordmark = bounds(&mut cx, "ruohe-wordmark");
+    let logo = bounds(&mut cx, "ruohe-wordmark-logo");
     let card = bounds(&mut cx, "input-card");
-    assert_eq!(antelope.size, size(px(ANTELOPE_W), px(ANTELOPE_H)));
-    assert_eq!(wordmark.size.height, px(ANTELOPE_H));
+    assert_eq!(logo.size, size(px(crate::logo::width(LOGO_H)), px(LOGO_H)));
+    assert_eq!(wordmark.size.height, px(LOGO_H));
     assert_eq!(card.top() - wordmark.bottom(), px(60.));
     assert_eq!(wordmark.center().x, card.center().x);
 }

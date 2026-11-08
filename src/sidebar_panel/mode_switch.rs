@@ -138,6 +138,7 @@ fn mode_item(
     icon: &'static str,
     label: &'static str,
     entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let e = entity.clone();
     let active = mode == current;
@@ -158,9 +159,9 @@ fn mode_item(
         .gap(px(6.))
         .relative()
         .text_color(rgb(if active {
-            theme::PANEL_ICON
+            colors.panel_icon
         } else {
-            theme::SWITCH_INACTIVE_INK
+            colors.switch_inactive_ink
         }))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -172,9 +173,9 @@ fn mode_item(
                 .text_size(px(13.))
                 .line_height(px(19.))
                 .text_color(rgb(if active {
-                    theme::PANEL_TEXT
+                    colors.panel_text
                 } else {
-                    theme::SWITCH_INACTIVE_INK
+                    colors.switch_inactive_ink
                 }))
                 .font_weight(if active {
                     FontWeight::MEDIUM
@@ -187,7 +188,11 @@ fn mode_item(
 
 /// 模式切换器:中性浅槽与白色滑块,滑块跟随选中项。
 /// 宽度与入口行共用 PANEL_GUTTER,不额外叠阴影。
-pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> impl IntoElement {
+pub(super) fn mode_switcher(
+    v: &PanelView,
+    entity: &Entity<SidebarPanel>,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
     let mode = v.mode;
     let current = mode.current;
     let switcher_w = v.width - 2. * PANEL_GUTTER;
@@ -204,7 +209,7 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
         .flex_none()
         .mx(px(PANEL_GUTTER))
         .mt(px(16.))
-        .bg(rgb(theme::SWITCH_TRACK_BG))
+        .bg(rgb(colors.switch_track_bg))
         .rounded(px(radius))
         .p(px(inset))
         .relative()
@@ -218,10 +223,10 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
                 .top(px(inset))
                 .w(px(item_w))
                 .h(px(switcher_h - 2. * inset))
-                .bg(rgb(theme::SWITCH_SLIDER_BG))
+                .bg(rgb(colors.switch_slider_bg))
                 .rounded(px(radius - inset))
                 .border_1()
-                .border_color(rgba(theme::CARD_BORDER))
+                .border_color(rgba(colors.card_border))
         })
         .child(mode_item(
             Mode::Work,
@@ -229,6 +234,7 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
             icons::LIST_TODO,
             "Work",
             entity,
+            colors,
         ))
         .child(mode_item(
             Mode::Code,
@@ -236,6 +242,7 @@ pub(super) fn mode_switcher(v: &PanelView, entity: &Entity<SidebarPanel>) -> imp
             icons::CODE_XML,
             "Code",
             entity,
+            colors,
         ))
 }
 

@@ -54,7 +54,7 @@ fn mouse_moves_outside_window_do_not_expand_bars(cx: &mut TestAppContext) {
 
 /// 左面板对 `position` 报告的交互范围。
 fn sidebar_region(
-    app: &Entity<AtlasApp>,
+    app: &Entity<RuoheApp>,
     cx: &mut VisualTestContext,
     position: Point<Pixels>,
 ) -> PointerRegion {
@@ -68,7 +68,7 @@ fn sidebar_region(
 
 /// 在列表视口的 `x` 列上走一遍底缘手势:窄带唤出底栏,停在滚动条轨道上(仍在列表内)
 /// 越过原收回线就关闭,收回后列表视口复原,离开列表回到普通规则。
-fn assert_list_bottom_flow(app: &Entity<AtlasApp>, cx: &mut VisualTestContext, x: Pixels) {
+fn assert_list_bottom_flow(app: &Entity<RuoheApp>, cx: &mut VisualTestContext, x: Pixels) {
     let window_bottom = cx.update(|window, _| window.viewport_size().height);
     let closed_viewport = bounds(cx, "sidebar-session-lists");
     // 从窄带外向下移动一像素即进入，不依赖普通边缘手势的累计推动距离。
@@ -151,7 +151,7 @@ fn the_side_margins_of_a_long_list_use_the_list_bottom_rules(cx: &mut TestAppCon
     let (app, mut cx) = app_with_project(cx, project.clone());
     project.update(&mut cx, |project, cx| {
         let folders = (0..30)
-            .map(|index| std::env::temp_dir().join(format!("atlas-edge-sidebar-{index}")))
+            .map(|index| std::env::temp_dir().join(format!("ruohe-edge-sidebar-{index}")))
             .collect();
         project.restore_folders(folders, None, cx);
     });

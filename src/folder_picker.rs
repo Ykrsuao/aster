@@ -183,7 +183,7 @@ mod native {
         // IFileOpenDialog::Show 是同步的。放进自己的 STA,Windows Shell 的初始化就
         // 不会卡住 GPUI 的前台执行器(原生对话框打开时 Shell 仍可能自己短暂显示等待光标)。
         let spawned = thread::Builder::new()
-            .name("atlas-folder-picker".into())
+            .name("ruohe-folder-picker".into())
             .spawn(move || {
                 let _ = tx.send(show_folder_picker(owner, initial_folder));
             });

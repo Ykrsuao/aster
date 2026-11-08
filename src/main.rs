@@ -10,6 +10,7 @@ mod folder_picker;
 // 图标准备与验收共用登记规则;纯吸附算法仍在 icon_hint。
 mod icon_asset;
 mod icon_hint;
+mod logo;
 mod page;
 mod project;
 mod resize_drag;
@@ -32,18 +33,16 @@ fn main() {
     let app = gpui_platform::application().with_assets(assets::Assets);
 
     app.run(move |cx| {
+        cx.set_app_identity(env!("CARGO_PKG_NAME"), "若禾");
         gpui_component::init(cx);
         chrome::install_tooltip_defaults(cx);
-        // 字体沿用组件库默认的系统字体;这里只覆盖占位符与光标颜色。
-        let global = gpui_component::Theme::global_mut(cx);
-        // 组件库「muted」文字(输入框占位符等)取 gray-400/gray-300 之间:真实输入框
-        // 占位符应比正文明显浅(原设计稿是静态图,#666666 画得偏深),也让光标凸显;
-        // gray-400 #98A2B3 仍偏深,再浅一档,但不到 gray-300 #D0D5DD 那么虚
-        global.muted_foreground = rgb(theme::TEXT_PLACEHOLDER).into();
-        // 输入光标 gray-600(取值理由见 theme::CARET)
-        global.caret = rgb(theme::CARET).into();
+        theme::apply(gpui_component::ThemeMode::Light, cx);
         let window_options = WindowOptions {
-            titlebar: Some(TitleBar::title_bar_options()),
+            titlebar: Some(TitlebarOptions {
+                title: Some(concat!("若禾 · ", env!("CARGO_PKG_NAME")).into()),
+                ..TitleBar::title_bar_options()
+            }),
+            app_id: Some(env!("CARGO_PKG_NAME").into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(120.), px(80.)),
                 // 2026-10-28 用户嫌 1600×900 太大,当场调出来的:先 1440×900 嫌高、
@@ -58,7 +57,7 @@ fn main() {
         };
 
         cx.open_window(window_options, |window, cx| {
-            let view = cx.new(|cx| app::AtlasApp::new(window, cx));
+            let view = cx.new(|cx| app::RuoheApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("Failed to open window");

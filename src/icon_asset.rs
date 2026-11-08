@@ -68,6 +68,8 @@ macro_rules! catalog {
             WINDOW_MAXIMIZE = "window-maximize" @ 11.;
             WINDOW_RESTORE = "window-restore" @ 11.;
             WINDOW_CLOSE = "window-close" @ 11. => CloseCross;
+            SUN = "sun";
+            MOON = "moon";
 
             // ── 输入卡(ai_input.rs) ──
             // 发送圆钮里的箭头比 chrome 图标大一号

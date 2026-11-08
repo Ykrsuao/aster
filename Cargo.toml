@@ -1,5 +1,5 @@
 [package]
-name = "atlas"
+name = "ruohe"
 version = "0.1.0"
 edition = "2021"
 
@@ -25,6 +25,10 @@ anyhow = "1"
 # 目录选择器的缝要跨平台(两个 adapter 归一到同一个结局类型),通道类型因此不能
 # 再是 Windows 专属。gpui 自己也依赖同一版本,不引入新的下载。
 futures = "0.3"
+
+[build-dependencies]
+# 将 Windows 图标编进 exe,由系统与 GPUI 共用,无需运行时访问外部文件。
+embed-resource = "3.0.11"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }

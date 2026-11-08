@@ -2,13 +2,13 @@ use gpui::*;
 use gpui_component::{v_flex, Placement};
 
 use crate::assets::icons;
-use crate::chrome::{chrome_icon, chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET, NAV_ITEM_SIZE};
+use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET};
 use crate::page::{Page, Router};
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,顶部导航图标(Agent /
 /// 工作台 / 知识库 / 定时任务)点击换页、当前页常亮并显示圆角底块;
-/// 导航列末尾放静态三点入口,底部不放图标。
+/// 导航列末尾的更多入口点击后显示同样的选中底块，保留当前页面内容；底部不放图标。
 /// 顶部不放 Logo 角格——Logo 是唯一一枚,由 app.rs 单独钉在图层1 左上角。
 ///
 /// **导航只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
@@ -20,6 +20,7 @@ use crate::page::{Page, Router};
 /// 一个来源——同一行的 `router`——纯转发。
 pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
     let current = router.read(cx).current();
+    let more_selected = router.read(cx).more_selected();
     let mut nav = v_flex()
         .w_full()
         .items_center()
@@ -32,8 +33,8 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
             page.icon(),
             page.label(),
             Placement::Right,
-            // 当前页的前景与圆角底块共用路由判据。
-            page == current,
+            // 更多与页面入口共用唯一选中框，内容页仍由 current 决定。
+            !more_selected && page == current,
             move |_, cx| router.update(cx, |r, cx| r.go_to(page, cx)),
         );
         nav = nav.child(match page.motion() {
@@ -41,16 +42,15 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
             None => item,
         });
     }
-    nav = nav.child(
-        div()
-            // 与导航格同尺寸,槽高与中心间距一致。
-            .size(px(NAV_ITEM_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(chrome_icon(icons::ELLIPSIS_RAIL, "更多", Placement::Right)),
-    );
+    let router = router.clone();
+    // 整格参与悬停与点击，留白区域不能只占位而没有反馈。
+    nav = nav.child(chrome_nav(
+        icons::ELLIPSIS_RAIL,
+        "更多",
+        Placement::Right,
+        more_selected,
+        move |_, cx| router.update(cx, |router, cx| router.select_more(cx)),
+    ));
     v_flex()
         .id("sidebar-rail")
         .w(px(BAR_SIZE))

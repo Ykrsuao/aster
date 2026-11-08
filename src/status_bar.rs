@@ -25,6 +25,7 @@ fn panel_switch(
     filled: &'static str,
     plain: &'static str,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
+    colors: &'static crate::theme::Palette,
 ) -> impl IntoElement {
     chrome_toggle(
         id,
@@ -33,6 +34,7 @@ fn panel_switch(
         Placement::Top,
         open,
         on_click,
+        colors,
     )
 }
 
@@ -54,5 +56,6 @@ pub fn status_bar(panel: &Entity<SidebarPanel>, cx: &App) -> impl IntoElement {
             icons::PANEL_LEFT_FILLED,
             icons::PANEL_LEFT,
             move |_, cx| panel_toggle.update(cx, |p, cx| p.toggle(cx)),
+            crate::theme::colors(cx),
         ))
 }

@@ -56,7 +56,7 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "atlas svgsim 搜索-{}-{time}-{id}",
+                "ruohe svgsim 搜索-{}-{time}-{id}",
                 std::process::id(),
             ));
             fs::create_dir(&path).unwrap();
