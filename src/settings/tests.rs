@@ -1,6 +1,6 @@
 //! 通过真实窗口和控件验证生命周期、跨窗口偏好与小窗口滚动。
 
-use super::{open, SettingsPage, SettingsWindow, MIN_WINDOW_H, MIN_WINDOW_W};
+use super::{initial_bounds, open, SettingsPage, SettingsWindow, MIN_WINDOW_H, MIN_WINDOW_W};
 use crate::app::RuoheApp;
 use crate::preferences::{Preferences, SendShortcut};
 use crate::theme::{self, ThemeChoice};
@@ -96,6 +96,7 @@ fn select_page(cx: &mut VisualTestContext, page: SettingsPage) {
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     cx.update(|cx| {
         gpui_component::init(cx);
+        super::init(cx);
         theme::apply(ThemeMode::Light, cx);
         cx.set_reduce_motion(true);
     });
@@ -131,9 +132,16 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 fn reopening_reuses_the_window_and_closing_only_removes_settings(cx: &mut TestAppContext) {
     let mut f = fixture(cx);
     let main_root = f.main.root(cx).unwrap();
+    let parent_bounds = f.main_cx.update(|window, _| window.bounds());
+    let initial = f.cx.update(|window, _| window.bounds());
+    assert_eq!(initial.center().x, parent_bounds.center().x);
+    assert!(initial.top() > parent_bounds.top());
+    assert!(initial.center().y < parent_bounds.center().y);
     click(&mut f.cx, SettingsPage::Appearance.id());
+    f.main_cx.simulate_resize(size(px(1200.), px(800.)));
     let repeated = f.main_cx.update(|window, cx| open(window, cx).unwrap());
     assert_eq!(repeated, f.window);
+    assert_eq!(f.cx.update(|window, _| window.bounds()), initial);
     cx.read(|cx| {
         assert_eq!(cx.windows().len(), 2);
         assert_eq!(f.view.read(cx).page, SettingsPage::Appearance);
@@ -149,6 +157,10 @@ fn reopening_reuses_the_window_and_closing_only_removes_settings(cx: &mut TestAp
 
     let reopened = f.main_cx.update(|window, cx| open(window, cx).unwrap());
     assert_ne!(reopened, f.window);
+    let parent_bounds = f.main_cx.update(|window, _| window.bounds());
+    let reopened_bounds = reopened.update(cx, |_, window, _| window.bounds()).unwrap();
+    assert_eq!(reopened_bounds.center().x, parent_bounds.center().x);
+    assert!(reopened_bounds.center().y < parent_bounds.center().y);
     cx.read(|cx| {
         assert_eq!(cx.windows().len(), 2);
         let view = reopened
@@ -160,6 +172,46 @@ fn reopening_reuses_the_window_and_closing_only_removes_settings(cx: &mut TestAp
             .unwrap();
         assert_eq!(view.read(cx).page, SettingsPage::General);
     });
+}
+
+#[test]
+fn initial_position_follows_the_parent_instead_of_the_display_center() {
+    let parent = Bounds::new(point(px(120.), px(80.)), size(px(1520.), px(855.)));
+    let first = initial_bounds(parent, None);
+    assert_eq!(first.center().x, parent.center().x);
+    assert!(first.top() > parent.top());
+    assert!(first.top() - parent.top() < parent.bottom() - first.bottom());
+
+    let offset = point(px(-1920.), px(240.));
+    let moved = initial_bounds(Bounds::new(parent.origin + offset, parent.size), None);
+    assert_eq!(moved.origin, first.origin + offset);
+    assert_eq!(moved.size, first.size);
+}
+
+#[test]
+fn initial_position_keeps_the_window_inside_the_available_work_area() {
+    for (parent, visible) in [
+        (
+            Bounds::new(point(px(-2100.), px(-90.)), size(px(1520.), px(855.))),
+            Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1040.))),
+        ),
+        (
+            Bounds::new(point(px(1250.), px(650.)), size(px(900.), px(600.))),
+            Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1040.))),
+        ),
+        (
+            Bounds::new(point(px(120.), px(80.)), size(px(900.), px(600.))),
+            Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(680.))),
+        ),
+    ] {
+        let window = initial_bounds(parent, Some(visible));
+        assert!(window.left() >= visible.left());
+        assert!(window.top() >= visible.top());
+        assert!(window.right() <= visible.right());
+        assert!(window.bottom() <= visible.bottom());
+        assert!(window.size.width >= px(MIN_WINDOW_W));
+        assert!(window.size.height >= px(MIN_WINDOW_H));
+    }
 }
 
 #[gpui::test]

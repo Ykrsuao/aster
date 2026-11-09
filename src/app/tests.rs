@@ -39,6 +39,7 @@ fn panel_close_ms() -> u64 {
 fn open_app(cx: &mut TestAppContext) -> (Entity<RuoheApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::settings::init(cx);
         crate::theme::apply(gpui_component::ThemeMode::Light, cx);
         cx.set_reduce_motion(true);
     });
@@ -60,6 +61,7 @@ fn app_with_project(
 ) -> (Entity<RuoheApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::settings::init(cx);
         crate::theme::apply(gpui_component::ThemeMode::Light, cx);
         cx.set_reduce_motion(true);
     });

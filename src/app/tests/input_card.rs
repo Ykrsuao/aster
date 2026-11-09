@@ -18,9 +18,21 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     let model_row = bounds(cx, "code-model-row");
     let editor = bounds(cx, "input-card-editor");
     let attachment = bounds(cx, crate::assets::icons::PLUS_ATTACHMENT);
+    let laptop = bounds(cx, "code-laptop-icon");
     let send = bounds(cx, "send-button");
     assert_eq!(model_row.bottom(), card.bottom());
     assert_eq!(model.right(), send.right());
+    assert!(laptop.top() > surface.bottom(), "Laptop 应放在卡面外下方");
+    assert_eq!(
+        laptop.center().x,
+        attachment.center().x,
+        "Laptop 应位于附件按钮正下方"
+    );
+    // 模型文字使用分数行高,布局取整最多造成半像素的中心差。
+    assert!(
+        (laptop.center().y - model.center().y).abs() <= px(0.5),
+        "Laptop 应与模型选择处于同一水平线"
+    );
     assert!(editor.left() > attachment.right());
     assert!(editor.right() < send.left());
     assert!(editor.top() > surface.top() && editor.bottom() < surface.bottom());
@@ -44,6 +56,7 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     let work_card = bounds(&mut cx, "input-card");
     let work_surface = bounds(&mut cx, "input-card-surface");
     let wordmark = bounds(&mut cx, "ruohe-wordmark");
+    assert!(cx.debug_bounds("code-laptop-icon").is_none());
 
     click_control(&mut cx, "panel-mode-code");
     wait(&mut cx, 32);
@@ -76,6 +89,7 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     assert_eq!(bounds(&mut cx, "ruohe-wordmark"), wordmark);
     assert!(bounds(&mut cx, "model-selector").bottom() < work_surface.bottom());
     assert!(cx.debug_bounds("code-model-row").is_none());
+    assert!(cx.debug_bounds("code-laptop-icon").is_none());
 }
 
 /// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。

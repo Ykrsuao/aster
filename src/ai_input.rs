@@ -48,8 +48,8 @@ pub(crate) const CARD_MAX_W: f32 = 660.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
-/// 输入卡与卡外模型栏共用底部留白,取横向留白的四分之一;多行输入向上扩展。
-pub(crate) const CODE_CARD_BOTTOM_GAP: f32 = CARD_MARGIN / 4.;
+/// 输入卡与卡外工具栏共用 8px 底部留白,避开底栏最底部的 6px 触发带。
+pub(crate) const CODE_CARD_BOTTOM_GAP: f32 = NAV_ITEM_INSET * 2.;
 const WORDMARK_CARD_GAP: f32 = 28.;
 // 上下边距等量补偿，只抬高字标，保持输入卡和整体居中占位不变。
 const WORDMARK_RAISE: f32 = 16.;
@@ -283,7 +283,21 @@ impl Render for AiInput {
                         .h(px(CARD_ICON_ROW_H))
                         .mt(px(NAV_ITEM_INSET * 2.))
                         .px(px(CARD_HORIZONTAL_PAD + CARD_BORDER_W))
-                        .justify_end()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .debug_selector(|| "code-laptop-icon".into())
+                                .flex_none()
+                                // 与附件共用横向占位,保持两枚不同尺寸图标的中轴对齐。
+                                .w(px(icons::box_px(icons::PLUS_ATTACHMENT)))
+                                .justify_center()
+                                .text_color(rgb(IconSurface::Card.idle(colors)))
+                                .child(
+                                    Icon::empty()
+                                        .path(icons::LAPTOP)
+                                        .size(px(icons::box_px(icons::LAPTOP))),
+                                ),
+                        )
                         .child(model_selector(colors)),
                 )
                 .into_any_element(),

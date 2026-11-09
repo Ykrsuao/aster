@@ -11,6 +11,7 @@ fn reveal_top(cx: &mut VisualTestContext) {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.update(|window, _| window.activate_window());
     let position = bounds(cx, selector).center();
     cx.simulate_mouse_move(position, None, Modifiers::none());
     cx.simulate_click(position, Modifiers::none());
@@ -68,6 +69,12 @@ fn settings_keeps_the_top_bar_open_and_preserves_the_current_page(cx: &mut TestA
     let trigger = bounds(&mut cx, "sign-in-menu");
     assert!(menu.top() >= trigger.bottom(), "菜单应放在箭头下方");
     assert_eq!(menu.right(), trigger.right(), "菜单与箭头右对齐");
+    let shortcut = bounds(&mut cx, "kbd:ctrl-,");
+    assert!(menu.contains(&shortcut.origin) && menu.contains(&shortcut.bottom_right()));
+    assert!(
+        shortcut.left() > menu.center().x,
+        "快捷键提示应放在菜单右侧"
+    );
 
     let settings = menu;
     cx.simulate_mouse_move(settings.center(), None, Modifiers::none());
@@ -98,6 +105,81 @@ fn settings_keeps_the_top_bar_open_and_preserves_the_current_page(cx: &mut TestA
         assert!(!app.read(cx).spacers[Edge::Top.index()]
             .read(cx)
             .is_target_open());
+    });
+}
+
+#[gpui::test]
+fn settings_shortcut_works_without_input_focus_and_reuses_the_window(cx: &mut TestAppContext) {
+    let (_, mut main_cx) = open_app(cx);
+    let main = main_cx.update(|window, cx| {
+        window.activate_window();
+        assert!(window.focused(cx).is_none(), "启动时不默认聚焦输入框");
+        window.window_handle()
+    });
+    main_cx.simulate_keystrokes("ctrl-,");
+    wait(&mut main_cx, 32);
+    let settings = cx.read(|cx| {
+        assert_eq!(cx.windows().len(), 2);
+        cx.windows()
+            .into_iter()
+            .find(|handle| *handle != main)
+            .unwrap()
+    });
+    let mut settings_cx = VisualTestContext::from_window(settings, cx);
+    settings_cx.update(|window, cx| window.draw(cx).clear(cx));
+    settings_cx.simulate_keystrokes("ctrl-,");
+    wait(&mut settings_cx, 32);
+    cx.read(|cx| {
+        assert_eq!(cx.windows().len(), 2, "设置窗口内重复按键不能再开一个窗口");
+        assert_eq!(cx.active_window(), Some(settings));
+    });
+
+    main_cx.update(|window, _| window.activate_window());
+    main_cx.simulate_keystrokes("ctrl-,");
+    wait(&mut main_cx, 32);
+    cx.read(|cx| {
+        assert_eq!(cx.windows().len(), 2);
+        assert_eq!(
+            cx.active_window(),
+            Some(settings),
+            "主窗口快捷键应激活已有设置"
+        );
+    });
+}
+
+#[gpui::test]
+fn settings_shortcut_preserves_the_draft_and_closes_an_open_menu(cx: &mut TestAppContext) {
+    let (app, mut main_cx) = open_app(cx);
+    let input = main_cx.read(|cx| app.read(cx).ai_input.clone());
+    click(&mut main_cx, "input-card-editor");
+    main_cx.simulate_input("保留这段草稿");
+    let focus = main_cx.update(|window, cx| window.focused(cx));
+    main_cx.simulate_keystrokes("ctrl-,");
+    wait(&mut main_cx, 32);
+    main_cx.read(|cx| assert_eq!(cx.windows().len(), 2));
+
+    main_cx.update(|window, _| window.activate_window());
+    assert_eq!(main_cx.update(|window, cx| window.focused(cx)), focus);
+    main_cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        main_cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("保留这段草稿"),
+        "快捷键不能插入逗号或清空已有草稿"
+    );
+
+    reveal_top(&mut main_cx);
+    click(&mut main_cx, "sign-in-menu");
+    assert!(menu_bounds(&mut main_cx).is_some());
+    main_cx.simulate_keystrokes("ctrl-,");
+    wait(&mut main_cx, 32);
+    assert_closed(&mut main_cx);
+    main_cx.read(|cx| {
+        assert_eq!(cx.windows().len(), 2);
+        assert_eq!(app.read(cx).ai_input, input);
+        assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
     });
 }
 

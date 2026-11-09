@@ -1138,6 +1138,8 @@ impl PopupMenu {
     fn render_key_binding(
         &self,
         action: Option<Box<dyn Action>>,
+        disabled: bool,
+        selected: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Kbd> {
@@ -1163,7 +1165,16 @@ impl PopupMenu {
         .find_map(|handle| Kbd::binding_for_action_in(action.as_ref(), handle, window))
         .or_else(|| Kbd::global_binding_for_action(action.as_ref(), window))
         .map(|this| {
-            this.p_0()
+            // Local fork patch: 菜单文字与快捷键共用小号字号及状态配色，保证可读性。
+            this.text_xs()
+                .text_color(if disabled {
+                    cx.theme().muted_foreground
+                } else if selected {
+                    cx.theme().accent_foreground
+                } else {
+                    cx.theme().foreground
+                })
+                .p_0()
                 .flex_nowrap()
                 .border_0()
                 .bg(gpui::transparent_white())
@@ -1244,7 +1255,7 @@ impl PopupMenu {
 
         let this = MenuItemElement::new(ix)
             .relative()
-            .text_sm()
+            .text_xs()
             .py_0()
             .px(INNER_PADDING)
             .rounded(radius)
@@ -1331,7 +1342,7 @@ impl PopupMenu {
             } => {
                 let show_link_icon = *is_link && self.external_link_icon;
                 let action = action.as_ref().map(|action| action.boxed_clone());
-                let key = self.render_key_binding(action, window, cx);
+                let key = self.render_key_binding(action, *disabled, selected, window, cx);
 
                 this.when(!disabled, |this| {
                     this.on_click(cx.listener(move |this, event, window, cx| {

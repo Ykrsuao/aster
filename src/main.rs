@@ -37,6 +37,7 @@ fn main() {
     app.run(move |cx| {
         cx.set_app_identity(env!("CARGO_PKG_NAME"), "若禾");
         gpui_component::init(cx);
+        settings::init(cx);
         chrome::install_tooltip_defaults(cx);
         theme::apply(gpui_component::ThemeMode::Light, cx);
         let window_options = WindowOptions {

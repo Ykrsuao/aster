@@ -17,6 +17,31 @@ use crate::{scrollbar, theme, title_bar};
 
 mod pages;
 
+actions!(settings, [OpenSettings]);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("ctrl-,", OpenSettings, None)]);
+    cx.on_action(|_: &OpenSettings, cx| {
+        let Some(parent) = cx.active_window() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            _ = parent.update(cx, |_, window, cx| {
+                // 快捷键也可能从展开的菜单触发，先归还焦点再激活独立窗口。
+                let cancel = cx
+                    .build_action("ui::Cancel", None)
+                    .expect("组件库必须注册关闭弹层的动作");
+                window.dispatch_action(cancel, cx);
+                window.defer(cx, |window, cx| {
+                    if let Err(error) = open(window, cx) {
+                        eprintln!("打开设置失败: {error}");
+                    }
+                });
+            });
+        });
+    });
+}
+
 const WINDOW_W: f32 = 900.;
 const WINDOW_H: f32 = 750.;
 const MIN_WINDOW_W: f32 = 800.;
@@ -42,25 +67,27 @@ pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>>
         .try_global::<SettingsWindowHandle>()
         .and_then(|state| state.0)
     {
-        if handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+        // 在设置窗口自身按快捷键时，当前窗口正在借用中，无需重复激活。
+        if parent.window_handle() == handle.into()
+            || handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
         {
             return Ok(handle);
         }
     }
 
-    let display_id = parent.display(cx).map(|display| display.id());
+    let display = parent.display(cx);
+    let display_id = display.as_ref().map(|display| display.id());
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("设置 · 若禾".into()),
             ..TitleBar::title_bar_options()
         }),
         app_id: Some(env!("CARGO_PKG_NAME").into()),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            display_id,
-            size(px(WINDOW_W), px(WINDOW_H)),
-            cx,
+        window_bounds: Some(WindowBounds::Windowed(initial_bounds(
+            parent.bounds(),
+            display.as_ref().map(|display| display.visible_bounds()),
         ))),
         display_id,
         window_min_size: Some(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H))),
@@ -72,6 +99,31 @@ pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>>
     })?;
     cx.set_global(SettingsWindowHandle(Some(handle)));
     Ok(handle)
+}
+
+/// 相对主窗口水平居中，上方只分配四分之一的剩余空间；屏幕边缘以可用工作区兜底。
+fn initial_bounds(parent: Bounds<Pixels>, visible: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
+    let mut window_size = size(px(WINDOW_W), px(WINDOW_H));
+    if let Some(visible) = visible {
+        window_size = window_size
+            .min(&visible.size)
+            .max(&size(px(MIN_WINDOW_W), px(MIN_WINDOW_H)));
+    }
+    let mut origin = point(
+        parent.center().x - window_size.width / 2.,
+        parent.top() + (parent.size.height - window_size.height).max(px(0.)) / 4.,
+    );
+    if let Some(visible) = visible {
+        origin.x = origin.x.clamp(
+            visible.left(),
+            (visible.right() - window_size.width).max(visible.left()),
+        );
+        origin.y = origin.y.clamp(
+            visible.top(),
+            (visible.bottom() - window_size.height).max(visible.top()),
+        );
+    }
+    Bounds::new(origin, window_size)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]

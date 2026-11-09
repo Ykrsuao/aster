@@ -91,6 +91,8 @@ macro_rules! catalog {
             // ── 输入卡(ai_input.rs) ──
             // 主操作箭头用14px盒与1.2px描边,栅格化时校准轮廓中心,不挤大26px工具行。
             ARROW_UP = "arrow-up" @ 14., 1.2 => CenteredArrow;
+            // 卡外图标沿用托盘的 14px 规格,在附件的偶数宽度内对齐中轴。
+            LAPTOP = "laptop" @ 14.;
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";

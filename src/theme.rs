@@ -308,6 +308,9 @@ fn apply_resolved(mode: ThemeMode, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.background = rgb(colors.content_bg).into();
         theme.foreground = rgb(colors.card_ink).into();
+        // 菜单的鼠标悬停与键盘高亮共用面板行配色，随主题同步更新。
+        theme.accent = rgb(colors.row_bg_hover).into();
+        theme.accent_foreground = rgb(colors.panel_text).into();
         theme.muted_foreground = rgb(colors.text_placeholder).into();
         theme.caret = rgb(colors.caret).into();
         theme.selection = rgb(colors.selection).into();

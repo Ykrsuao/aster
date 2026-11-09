@@ -16,7 +16,7 @@ use crate::{logo, settings, theme};
 /// 相同。两条都由本文件的测试守。
 const LOGO_H: f32 = 15.;
 
-const SIGN_IN_MENU_W: f32 = 192.;
+const SIGN_IN_MENU_W: f32 = 208.;
 
 /// 品牌 Logo(枝叶与小丘):钉在图层1左上角的唯一一枚,纯展示。
 ///
@@ -201,14 +201,7 @@ fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
                 .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
                     menu.min_w(px(SIGN_IN_MENU_W))
                         .max_w(px(SIGN_IN_MENU_W))
-                        .item(PopupMenuItem::new("设置").on_click(|_, window, cx| {
-                            // 菜单先完成收起与焦点归还，再激活独立窗口。
-                            window.defer(cx, |window, cx| {
-                                if let Err(error) = settings::open(window, cx) {
-                                    eprintln!("打开设置失败: {error}");
-                                }
-                            });
-                        }))
+                        .item(PopupMenuItem::new("设置").action(Box::new(settings::OpenSettings)))
                 }),
         )
 }

@@ -1,4 +1,4 @@
-//! `vendor/gpui-component/` 六处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 七处本地补丁的存在性护栏。
 //!
 //! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
 //! 只有跑起来才看得出 tooltip 离开后拖尾、输入卡凭空长高 16px、滚动条滑块变回原长。
@@ -8,7 +8,7 @@
 //! 跨触发者防串台已被上游修掉,悬停延迟改由 `main.rs` 安装 `TooltipDefaults` 配置。)
 //!
 //! 两层校验各有分工:
-//! - **标记计数**恰为 6 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//! - **标记计数**恰为 7 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
 //!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
 //!   数的是标记**出现次数**而不是文件数,一个文件可以住两处补丁。
 //! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// 补丁标记:六处补丁的注释统一以此开头,兼作计数锚点。
+/// 补丁标记:七处补丁的注释统一以此开头,兼作计数锚点。
 const MARKER: &str = "Local fork patch";
 const VENDOR: &str = "vendor/gpui-component/crates";
 
@@ -68,6 +68,11 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "⑥ 滚动条可单独覆盖动效,设置窗口保留闲置等待但即时显隐",
         "self.motion.unwrap_or(base_theme.scrollbar.motion())",
     ),
+    (
+        "component/src/menu/popup_menu.rs",
+        "⑦ 菜单快捷键沿用菜单文字的字号与状态配色,避免使用占位符的浅色",
+        "this.text_xs()\n                .text_color(if disabled {",
+    ),
 ];
 
 #[test]
@@ -86,7 +91,7 @@ fn all_vendor_patches_are_still_applied() {
     }
 }
 
-/// 补丁总数锁死为 6:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 补丁总数锁死为 7:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
 /// 那份清单是换机重打补丁时唯一的依据。数的是标记出现次数(一个文件可以住两处补丁)。
 #[test]
 fn vendor_patch_count_is_pinned() {

@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// 移到模型栏下沿是在操作输入区,不能把底栏推开并顶走当前控件。
+/// 左侧图标与模型一起下移后,移到控件下沿及留白不能把底栏推开并顶走输入区。
 #[gpui::test]
 fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
@@ -12,22 +12,25 @@ fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     let card = bounds(&mut cx, "input-card");
     let model_row = bounds(&mut cx, "code-model-row");
     let model = bounds(&mut cx, "model-selector");
+    let laptop = bounds(&mut cx, "code-laptop-icon");
     let window_bottom = cx.update(|window, _| window.viewport_size().height);
-    assert_eq!(window_bottom - card.bottom(), px(12.));
-    for y in [
-        model_row.top() + px(1.),
-        model_row.bottom() - px(1.),
-        window_bottom - px(7.),
-    ] {
-        cx.simulate_mouse_move(point(model.center().x, y), None, Modifiers::none());
-        cx.read(|cx| {
-            assert!(
-                !app.read(cx).spacers[Edge::Bottom.index()]
-                    .read(cx)
-                    .is_target_open(),
-                "移到 Code 模型栏下沿及其下方留白不应打开底栏"
-            );
-        });
+    assert_eq!(window_bottom - card.bottom(), px(8.));
+    for control in [laptop, model] {
+        for y in [
+            model_row.top() + px(1.),
+            model_row.bottom() - px(1.),
+            window_bottom - px(7.),
+        ] {
+            cx.simulate_mouse_move(point(control.center().x, y), None, Modifiers::none());
+            cx.read(|cx| {
+                assert!(
+                    !app.read(cx).spacers[Edge::Bottom.index()]
+                        .read(cx)
+                        .is_target_open(),
+                    "移到 Code 左侧图标、模型栏下沿及其下方留白不应打开底栏"
+                );
+            });
+        }
     }
     settle(&mut cx);
     assert_eq!(bounds(&mut cx, "input-card"), card);
@@ -64,7 +67,7 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
         settle(&mut cx);
         let card = bounds(&mut cx, "input-card");
         for x in [card.left() + px(1.), card.right() - px(1.)] {
-            for distance in [30., 20.] {
+            for distance in [30., 20., 7.] {
                 cx.simulate_mouse_move(point(x, px(height - distance)), None, Modifiers::none());
             }
             cx.read(|cx| {
