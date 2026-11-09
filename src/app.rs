@@ -53,6 +53,7 @@ impl RuoheApp {
     }
 
     fn with_project(window: &mut Window, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+        theme::observe_system_appearance(window);
         // 三条边的透明让位块。数组位置**按构造即是** `Edge::index()`——由
         // `Edge::ALL` 生成,顺序不再是人工对齐的约定(见 edge_gesture 的
         // `all_is_ordered_by_index`)。轴与动画 key 也由 `Edge` 派生,构造点没有
@@ -93,13 +94,17 @@ impl RuoheApp {
         let now = cx.background_executor().now();
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
         // 各组件提供实际交互范围，根视图只做接线；手势规则集中在纯决策模块。
-        let region = self.sidebar_panel.read(cx).pointer_region(ev.position, cx);
-        let region =
+        // 读取弹层自身持有的注册事实,避免另外保存一份开合状态后漏掉关闭或卸载。
+        let region = if gpui_component::GlobalState::is_in_deferred_context(cx) {
+            PointerRegion::Popup
+        } else {
+            let region = self.sidebar_panel.read(cx).pointer_region(ev.position, cx);
             if region == PointerRegion::Normal && self.router.read(cx).current() == Page::Agent {
                 self.ai_input.read(cx).pointer_region(ev.position, cx)
             } else {
                 region
-            };
+            }
+        };
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,

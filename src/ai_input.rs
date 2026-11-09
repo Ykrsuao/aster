@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::input::{Enter, InputEvent, Textarea, TextareaState};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, Icon, Placement};
 
@@ -10,6 +10,7 @@ use crate::chrome::{
     NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE,
 };
 use crate::edge_gesture::PointerRegion;
+use crate::preferences::{Preferences, SendShortcut};
 use crate::project::Project;
 use crate::sidebar_panel::{Mode, ModeSwitch};
 use crate::theme;
@@ -199,7 +200,7 @@ impl AiInput {
         cx: &mut Context<Self>,
     ) -> Self {
         // 多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
-        // Enter 提交、Shift+Enter 换行(submit_on_enter)
+        // Shift+Enter 由编辑器换行；普通 Enter 的含义从当前输入偏好派生。
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
@@ -210,9 +211,18 @@ impl AiInput {
         // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&state, window, |_, state, ev: &InputEvent, window, cx| {
-            // Enter 发送:与发送钮同一条规则、同一个实现(见 submit_draft)。
-            if let InputEvent::PressEnter { shift: false, .. } = ev {
-                submit_draft(state, window, cx);
+            if let InputEvent::PressEnter {
+                secondary,
+                shift: false,
+            } = ev
+            {
+                // 保持 submit_on_enter 开启，避免 Ctrl+Enter 在空草稿中先插入换行。
+                // replace 同时处理光标与选区，让普通 Enter 保留正常编辑语义。
+                if Preferences::send_shortcut(cx) == SendShortcut::CtrlEnter && !secondary {
+                    state.update(cx, |state, cx| state.replace("\n", window, cx));
+                } else {
+                    submit_draft(state, window, cx);
+                }
             }
         })
         .detach();
@@ -283,6 +293,8 @@ impl Render for AiInput {
             // 与 `id` 同值:测试要量卡片的位置与尺寸(见 `app/tests/input_card.rs`),
             // 而 `debug_bounds` 只认 `debug_selector`。
             .debug_selector(|| "input-card".into())
+            // 提交模式会向上冒泡 Enter；订阅已处理发送或换行，阻止按键再作为文字输入。
+            .on_action(|_: &Enter, _, cx| cx.stop_propagation())
             // 宽度由外层共享给字标与卡片;卡高与输入行为仍在独立盒子内。
             .w_full()
             .flex_none()
@@ -792,10 +804,12 @@ mod tests {
     // 只导要测的纯函数:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui
     // 的巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
     use super::{is_sendable, AiInput};
+    use crate::preferences::{Preferences, SendShortcut};
     use crate::project::Project;
     use crate::sidebar_panel::ModeSwitch;
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use gpui_component::input::InputEvent;
+    use gpui_component::Root;
 
     fn input_card(cx: &mut TestAppContext) -> (Entity<AiInput>, VisualTestContext) {
         cx.update(|cx| {
@@ -845,14 +859,51 @@ mod tests {
             });
             state
         });
-        for _ in 0..3 {
-            visual.update(|_, cx| crate::theme::toggle(cx));
+        for mode in [
+            gpui_component::ThemeMode::Dark,
+            gpui_component::ThemeMode::Light,
+            gpui_component::ThemeMode::Dark,
+        ] {
+            visual.update(|_, cx| crate::theme::apply(mode, cx));
             visual.run_until_parked();
             visual.read(|cx| {
                 assert_eq!(input.read(cx).state, state);
                 assert_eq!(state.read(cx).value(), "若禾\n保留这段草稿");
             });
         }
+    }
+
+    #[gpui::test]
+    fn send_shortcuts_keep_shift_enter_and_replace_the_selection(cx: &mut TestAppContext) {
+        let (input, mut visual) = input_card(cx);
+        let state = visual.update(|window, cx| {
+            window.replace_root(cx, |window, cx| Root::new(input.clone(), window, cx));
+            let state = input.read(cx).state.clone();
+            state.update(cx, |state, cx| state.focus(window, cx));
+            window.draw(cx).clear(cx);
+            state
+        });
+
+        for shortcut in [SendShortcut::Enter, SendShortcut::CtrlEnter] {
+            visual.update(|window, cx| {
+                Preferences::set_send_shortcut(shortcut, cx);
+                state.update(cx, |state, cx| state.set_value("第一行", window, cx));
+            });
+            visual.simulate_keystrokes("end shift-enter");
+            visual.read(|cx| assert_eq!(state.read(cx).value(), "第一行\n"));
+            visual.simulate_keystrokes("ctrl-enter");
+            visual.read(|cx| assert_eq!(state.read(cx).value(), ""));
+        }
+
+        visual.simulate_input("替换所选文字");
+        visual.simulate_keystrokes("ctrl-a enter");
+        visual.read(|cx| assert_eq!(state.read(cx).value(), "\n"));
+        visual.simulate_keystrokes("ctrl-enter");
+        visual.read(|cx| assert_eq!(state.read(cx).value(), "\n"));
+        visual.update(|_, cx| Preferences::set_send_shortcut(SendShortcut::Enter, cx));
+        visual.simulate_input("继续输入");
+        visual.simulate_keystrokes("enter");
+        visual.read(|cx| assert_eq!(state.read(cx).value(), ""));
     }
 
     /// 空白草稿不可发送。这条同时决定发送钮的灰态与 Enter 的不动作——

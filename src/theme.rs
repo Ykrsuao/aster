@@ -3,11 +3,31 @@
 //! 渲染时取得不可变调色板,同一帧的前景、反馈与延迟绘制共用该快照。
 //! 普通字段为 0xRRGGBB;边框和阴影字段为 0xRRGGBBAA。
 
-use gpui::{rgb, rgba, App};
+use gpui::{rgb, rgba, App, Global, Window, WindowAppearance};
 use gpui_component::{Theme, ThemeMode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    Light,
+    Dark,
+    System,
+}
+
+// 只记录是否跟随系统，实际浅深模式仍由组件库 Theme 唯一保存。
+struct FollowSystem(bool);
+
+impl Global for FollowSystem {}
 
 #[derive(Debug)]
 pub struct Palette {
+    /// 设置页的分隔线与小控件单独取色；表面和导航反馈复用主界面配色。
+    pub settings_border: u32,
+    /// 主题预览的选中边框独立于正文，深色下避免亮框压过缩略图。
+    pub settings_theme_border_selected: u32,
+    pub settings_control_bg: u32,
+    /// 禁用时组件将底槽减半透明，圆点保持实色，仍需清楚区分两者。
+    pub settings_switch_bg: u32,
+    pub settings_switch_thumb: u32,
     // 三层表面及控件的可见边界,布局不参与主题切换。
     pub app_bg: u32,
     pub chrome_bg: u32,
@@ -41,9 +61,11 @@ pub struct Palette {
     pub logo_accent_ink: u32,
     pub wordmark_ink: u32,
     pub icon_current: u32,
+    /// 更多的小圆点通过黑白强调色提高对比度,保留原有尺寸。
+    pub more_icon_emphasis: u32,
     /// 栏、面板与普通窗控共用悬停实色,保证底框本身的颜色一致。
     pub bar_bg_hover: u32,
-    /// 两套主题的选中底框都比对应悬停更深,入口行遵守同一顺序。
+    /// 选中底框在浅色下加深、深色下提亮为深灰，入口行遵守同一方向。
     pub nav_current_bg: u32,
     pub card_ink: u32,
     pub card_ink_hover: u32,
@@ -83,6 +105,11 @@ const DARK_ITEM_HOVER_BG: u32 = 0x262626;
 
 /// 浅色保留纯白主内容与输入卡,三层背景的明度台阶为 9 / 10。
 pub const LIGHT: Palette = Palette {
+    settings_border: 0x10182824,
+    settings_theme_border_selected: 0x202020FF,
+    settings_control_bg: 0xF3F3F3,
+    settings_switch_bg: 0xB8B8B8,
+    settings_switch_thumb: 0xFFFFFF,
     app_bg: 0xECECEC,
     chrome_bg: 0xECECEC,
     content_bg: 0xFFFFFF,
@@ -112,8 +139,9 @@ pub const LIGHT: Palette = Palette {
     logo_accent_ink: 0x82916F,
     wordmark_ink: 0x000000,
     icon_current: 0x101828,
+    more_icon_emphasis: 0x000000,
     bar_bg_hover: LIGHT_ITEM_HOVER_BG,
-    nav_current_bg: 0xC2C2C2,
+    nav_current_bg: 0xC8C8C8,
     card_ink: 0x303030,
     card_ink_hover: 0x101010,
     card_bg_hover: 0xE3E3E3,
@@ -131,7 +159,7 @@ pub const LIGHT: Palette = Palette {
     new_chat_icon: 0x101010,
     new_chat_icon_hover: 0x000000,
     row_bg_hover: LIGHT_ITEM_HOVER_BG,
-    row_bg_selected: 0xCCCCCC,
+    row_bg_selected: 0xD2D2D2,
     switch_track_bg: 0xE8E8E8,
     switch_inactive_ink: 0x666666,
     switch_slider_bg: 0xFFFFFF,
@@ -147,6 +175,11 @@ pub const LIGHT: Palette = Palette {
 
 /// 深色采用中性炭灰;输入卡与滑块稍亮,阴影和细边共同区分表面。
 pub const DARK: Palette = Palette {
+    settings_border: 0xFFFFFF20,
+    settings_theme_border_selected: 0x808080FF,
+    settings_control_bg: 0x282828,
+    settings_switch_bg: 0x646464,
+    settings_switch_thumb: 0xB8B8B8,
     app_bg: 0x181818,
     chrome_bg: 0x181818,
     content_bg: 0x252525,
@@ -176,8 +209,9 @@ pub const DARK: Palette = Palette {
     logo_accent_ink: 0xA9B99B,
     wordmark_ink: 0xE8E6DF,
     icon_current: 0xF4F4F4,
+    more_icon_emphasis: 0xFFFFFF,
     bar_bg_hover: DARK_ITEM_HOVER_BG,
-    nav_current_bg: 0x000000,
+    nav_current_bg: 0x303030,
     card_ink: 0xDDDDDD,
     card_ink_hover: 0xF4F4F4,
     card_bg_hover: 0x3B3B3B,
@@ -194,7 +228,7 @@ pub const DARK: Palette = Palette {
     new_chat_icon: 0xEAEAEA,
     new_chat_icon_hover: 0xFFFFFF,
     row_bg_hover: DARK_ITEM_HOVER_BG,
-    row_bg_selected: 0x080808,
+    row_bg_selected: 0x383838,
     switch_track_bg: 0x181818,
     switch_inactive_ink: 0xA8A8A8,
     switch_slider_bg: 0x3D3D3D,
@@ -216,8 +250,59 @@ pub fn colors(cx: &App) -> &'static Palette {
     }
 }
 
-/// 模式变化先装载组件库配色,再覆盖应用的输入相关颜色并同步底层组件。
+pub fn choice(cx: &App) -> ThemeChoice {
+    if cx
+        .try_global::<FollowSystem>()
+        .is_some_and(|follow| follow.0)
+    {
+        ThemeChoice::System
+    } else {
+        match Theme::global(cx).mode {
+            ThemeMode::Light => ThemeChoice::Light,
+            ThemeMode::Dark => ThemeChoice::Dark,
+        }
+    }
+}
+
+pub fn select(selected: ThemeChoice, window: &Window, cx: &mut App) {
+    if choice(cx) == selected {
+        return;
+    }
+    match selected {
+        ThemeChoice::Light => apply(ThemeMode::Light, cx),
+        ThemeChoice::Dark => apply(ThemeMode::Dark, cx),
+        ThemeChoice::System => {
+            cx.set_global(FollowSystem(true));
+            apply_resolved(window.appearance().into(), cx);
+        }
+    }
+}
+
+/// 监听随各窗口存活，设置关闭后主窗口仍能同步系统外观。
+pub fn observe_system_appearance(window: &Window) {
+    window
+        .observe_window_appearance(|window, cx| {
+            apply_system_appearance(window.appearance(), cx);
+        })
+        .detach();
+}
+
+/// 各窗口的系统外观通知共用此入口，手动选择的配色不受通知影响。
+pub(crate) fn apply_system_appearance(appearance: WindowAppearance, cx: &mut App) {
+    let mode = ThemeMode::from(appearance);
+    if choice(cx) == ThemeChoice::System && Theme::global(cx).mode != mode {
+        apply_resolved(mode, cx);
+    }
+}
+
+/// 手动选择即退出系统跟随，即使当前实际配色与所选模式相同。
 pub fn apply(mode: ThemeMode, cx: &mut App) {
+    cx.set_global(FollowSystem(false));
+    apply_resolved(mode, cx);
+}
+
+/// 模式变化先装载组件库配色，再覆盖应用的输入与设置控件颜色并同步底层组件。
+fn apply_resolved(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
     let colors = colors(cx);
     Theme::update(cx, |theme| {
@@ -227,16 +312,9 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
         theme.caret = rgb(colors.caret).into();
         theme.selection = rgb(colors.selection).into();
         theme.input = rgba(colors.input_card_border).into();
+        theme.switch = rgb(colors.settings_switch_bg).into();
+        theme.switch_thumb = rgb(colors.settings_switch_thumb).into();
     });
-}
-
-pub fn toggle(cx: &mut App) {
-    let next = if Theme::global(cx).is_dark() {
-        ThemeMode::Light
-    } else {
-        ThemeMode::Dark
-    };
-    apply(next, cx);
 }
 
 #[cfg(test)]
@@ -333,9 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn hover_colors_match_and_selection_stays_darker() {
-        // 左栏与面板的悬停实色相同;选中仍保持更深且更强的对比。
-        for (colors, card_hover_delta, selected_delta) in [(&LIGHT, 28, 42), (&DARK, -14, 24)] {
+    fn hover_colors_match_and_selection_has_stronger_contrast() {
+        // 左栏与面板的悬停实色相同；选中在浅色下加深、深色下提亮。
+        for (colors, card_hover_delta, selected_delta) in [(&LIGHT, 28, 36), (&DARK, -14, -24)] {
             assert_eq!(
                 colors.bar_bg_hover, colors.row_bg_hover,
                 "左栏与搜索、排序、入口行的悬停底框必须同色"
@@ -358,10 +436,6 @@ mod tests {
                     g(background) - g(selected),
                     selected_delta,
                     "{name}: 选中反差"
-                );
-                assert!(
-                    luminance(selected) < luminance(hovered),
-                    "{name}: 选中底框必须比悬停更深"
                 );
                 assert!(
                     contrast(selected, background) > contrast(hovered, background),
@@ -440,6 +514,8 @@ mod tests {
                 ("托盘悬停", colors.card_ink_hover, colors.tray_bg_hover),
                 ("标语", colors.wordmark_ink, colors.content_bg),
                 ("提示", colors.tooltip_text, colors.tooltip_bg),
+                ("设置正文", colors.panel_text, colors.content_bg),
+                ("设置控件", colors.panel_text, colors.settings_control_bg),
                 ("发送", colors.send_fg, colors.send_bg),
                 ("发送悬停", colors.send_fg, colors.send_bg_hover),
                 ("发送按下", colors.send_fg, colors.send_bg_active),
@@ -467,7 +543,8 @@ mod tests {
             assert!(g(pair[1]) > g(pair[0]), "浮起表面须比下层更亮");
         }
         assert!(g(DARK.row_bg_hover) > g(DARK.panel_side_bg));
-        assert!(g(DARK.row_bg_selected) < g(DARK.row_bg_hover));
+        assert!(g(DARK.nav_current_bg) > g(DARK.bar_bg_hover));
+        assert!(g(DARK.row_bg_selected) > g(DARK.row_bg_hover));
         assert!(g(DARK.icon_current) > g(DARK.icon_strong));
         assert!(g(DARK.window_ctrl_hover_bg) - g(DARK.chrome_bg) >= 14);
         assert!(g(DARK.resize_grip_active) > g(DARK.resize_grip));

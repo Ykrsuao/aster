@@ -163,24 +163,27 @@ pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> 
 ///
 /// **是枚举而不是给 [`icon_shell`] 再叠一个 bool**:两个 bool(active / current)
 /// 类型相同、调换编译照过,而它们取的是两档不同的深色;同 [`IconSurface`] 那个坑的形状。
-/// 三个变体的取色也只在这里编码一次。
+/// 各档的取色也只在这里编码一次。
 #[derive(Clone, Copy)]
 enum IconEmphasis {
     /// 普通可点图标:静置取表面那一档,悬停加强前景对比度。
     Idle,
     /// 开关处于打开态([`chrome_toggle`])。
     Active,
-    /// 左柱选中的页面或更多入口([`chrome_nav`])。
+    /// 左柱选中的页面([`chrome_nav`])。
     Current,
+    /// 更多入口的小圆点在悬停与选中时使用独立的高对比色。
+    More { current: bool },
 }
 
 impl IconEmphasis {
     /// 静置(未悬停)时的前景色。
     fn base(self, surface: IconSurface, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Idle => surface.idle(colors),
+            Self::Idle | Self::More { current: false } => surface.idle(colors),
             Self::Active => colors.icon_strong,
             Self::Current => colors.icon_current,
+            Self::More { current: true } => colors.more_icon_emphasis,
         }
     }
 
@@ -191,6 +194,7 @@ impl IconEmphasis {
             Self::Idle => surface.hovered(colors),
             Self::Active => colors.icon_strong,
             Self::Current => colors.icon_current,
+            Self::More { .. } => colors.more_icon_emphasis,
         }
     }
 }
@@ -398,10 +402,10 @@ impl ChromeNav {
 impl RenderOnce for ChromeNav {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let emphasis = if self.current {
-            IconEmphasis::Current
-        } else {
-            IconEmphasis::Idle
+        let emphasis = match (self.path, self.current) {
+            (icons::ELLIPSIS_RAIL, current) => IconEmphasis::More { current },
+            (_, true) => IconEmphasis::Current,
+            (_, false) => IconEmphasis::Idle,
         };
         let content = match self.motion {
             Some(icon) => {
@@ -537,9 +541,14 @@ fn icon_shell_with_content(
         .text_color(rgb(emphasis.base(surface, colors)))
         .hover(move |s| {
             let s = s.text_color(rgb(emphasis.hovered(surface, colors)));
-            // 按所在表面取悬停底色,当前导航始终保留更深的选中底色。
+            // 按所在表面取悬停底色，当前导航始终保留选中底色。
             match surface {
-                IconSurface::Bar if !matches!(emphasis, IconEmphasis::Current) => {
+                IconSurface::Bar
+                    if !matches!(
+                        emphasis,
+                        IconEmphasis::Current | IconEmphasis::More { current: true }
+                    ) =>
+                {
                     s.bg(rgb(colors.bar_bg_hover))
                 }
                 IconSurface::Card => s.bg(rgb(colors.card_bg_hover)),
@@ -641,6 +650,8 @@ mod tests {
                     IconEmphasis::Idle,
                     IconEmphasis::Active,
                     IconEmphasis::Current,
+                    IconEmphasis::More { current: false },
+                    IconEmphasis::More { current: true },
                 ] {
                     assert!(
                         direction

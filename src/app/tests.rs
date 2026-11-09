@@ -23,6 +23,7 @@ mod panel_drag;
 mod rail;
 mod session_lists;
 mod theme_switch;
+mod title_menu;
 mod workspace;
 
 /// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。

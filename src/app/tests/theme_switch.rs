@@ -1,4 +1,4 @@
-//! 通过实际顶栏按钮验证重绘、布局和交互状态,不直接调用主题切换函数。
+//! 通过设置中的主题预览卡验证主窗口重绘、布局和交互状态。
 
 use super::*;
 use crate::theme::{self, DARK, LIGHT};
@@ -12,10 +12,17 @@ fn reveal_top(cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-fn toggle(cx: &mut VisualTestContext) {
-    let button = bounds(cx, "theme-toggle");
-    cx.simulate_mouse_move(button.center(), None, Modifiers::none());
-    cx.simulate_click(button.center(), Modifiers::none());
+fn appearance_window(cx: &mut VisualTestContext) -> VisualTestContext {
+    let window = cx.update(|window, cx| crate::settings::open(window, cx).unwrap());
+    let mut settings = VisualTestContext::from_window(window.into(), cx);
+    settings.update(|window, cx| window.draw(cx).clear(cx));
+    click_control(&mut settings, "settings-nav-appearance");
+    wait(&mut settings, 32);
+    settings
+}
+
+fn select_theme(cx: &mut VisualTestContext, selector: &'static str) {
+    click_control(cx, selector);
     wait(cx, 32);
 }
 
@@ -46,24 +53,24 @@ fn assert_palette_is_painted(cx: &mut VisualTestContext, colors: &theme::Palette
 }
 
 #[gpui::test]
-fn the_title_button_switches_the_whole_window_without_rebuilding_views(cx: &mut TestAppContext) {
+fn settings_theme_choices_update_the_whole_window_without_rebuilding_views(
+    cx: &mut TestAppContext,
+) {
     let (app, mut cx) = open_app(cx);
     reveal_top(&mut cx);
-    let button = bounds(&mut cx, "theme-toggle");
-    let minimize = bounds(&mut cx, "win-min");
-    assert!(button.right() < minimize.left(), "切换按钮应放在窗控钮左侧");
-    assert_eq!(button.size, size(px(BAR_SIZE), px(BAR_SIZE)));
+    let mut settings = appearance_window(&mut cx);
     let card = bounds(&mut cx, "input-card");
     let sidebar = bounds(&mut cx, "sidepanel");
     let input = cx.read(|cx| app.read(cx).ai_input.clone());
     assert_palette_is_painted(&mut cx, &LIGHT);
 
-    for (mode, colors) in [
-        (ThemeMode::Dark, &DARK),
-        (ThemeMode::Light, &LIGHT),
-        (ThemeMode::Dark, &DARK),
+    for (selector, mode, colors) in [
+        ("settings-theme-dark", ThemeMode::Dark, &DARK),
+        ("settings-theme-light", ThemeMode::Light, &LIGHT),
+        ("settings-theme-dark", ThemeMode::Dark, &DARK),
     ] {
-        toggle(&mut cx);
+        select_theme(&mut settings, selector);
+        wait(&mut cx, 32);
         cx.read(|cx| {
             assert_eq!(Theme::global(cx).mode, mode);
             assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
@@ -90,8 +97,10 @@ fn switching_theme_preserves_the_selected_page_and_panel_visibility(cx: &mut Tes
     settle(&mut cx);
     click_control(&mut cx, Page::Workbench.icon());
     reveal_top(&mut cx);
+    let mut settings = appearance_window(&mut cx);
     let sidebar = bounds(&mut cx, "sidepanel");
-    toggle(&mut cx);
+    select_theme(&mut settings, "settings-theme-dark");
+    wait(&mut cx, 32);
     cx.read(|cx| {
         assert_eq!(Theme::global(cx).mode, ThemeMode::Dark);
         assert_eq!(app.read(cx).router.read(cx).current(), Page::Workbench);

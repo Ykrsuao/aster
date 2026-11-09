@@ -4,7 +4,11 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui::*;
-use gpui_component::{h_flex, scroll::Scrollbar, v_flex, Placement};
+use gpui_component::{
+    h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex, Placement,
+};
 
 use super::{
     PanelView, SidebarPanel, PANEL_CONTENT_INSET, PANEL_GUTTER, PANEL_ROW_H, PANEL_ROW_PADDING,
@@ -366,6 +370,7 @@ pub(super) fn session_lists(
         .child(scrollbar::vertical(
             Scrollbar::vertical(&v.session_scroll)
                 .id("sidebar-session-scrollbar")
+                .mode(ScrollbarMode::Always)
                 .styles(|styles| {
                     styles.track(|track| track.width(px(PANEL_CONTENT_INSET - scrollbar::EDGE_GAP)))
                 }),

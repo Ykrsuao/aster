@@ -12,11 +12,13 @@ mod icon_asset;
 mod icon_hint;
 mod logo;
 mod page;
+mod preferences;
 mod project;
 mod resize_drag;
 mod reveal;
 mod row_icon;
 mod scrollbar;
+mod settings;
 mod sidebar;
 mod sidebar_panel;
 // 主内容放不下本页内容时让左面板让位(纯决策,见该文件头注释)
@@ -39,7 +41,7 @@ fn main() {
         theme::apply(gpui_component::ThemeMode::Light, cx);
         let window_options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some(concat!("若禾 · ", env!("CARGO_PKG_NAME")).into()),
+                title: Some("若禾".into()),
                 ..TitleBar::title_bar_options()
             }),
             app_id: Some(env!("CARGO_PKG_NAME").into()),

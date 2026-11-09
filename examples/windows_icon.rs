@@ -1,5 +1,5 @@
 //! 从矢量源重建 Windows 图标: cargo run --example windows_icon。
-//! 每个尺寸直接使用完整 Logo 原图,保留枝叶、墨迹与小果的细节。
+//! 系统图标采用几何色块组成的「禾」字；每个尺寸直接栅格化矢量源，保留笔画间的空隙。
 
 use std::{fs, path::Path};
 
@@ -14,34 +14,20 @@ fn main() -> Result<()> {
     let options = usvg::Options::default();
     let background =
         usvg::Tree::from_data(&fs::read(resources.join("icon-background.svg"))?, &options)?;
-    let logo = usvg::Tree::from_data(&fs::read(root.join("assets/logo.svg"))?, &options)?;
-    // 界面 SVG 是黑色覆盖率蒙版,系统图标只给小果上色,不改任何路径。
-    let accent_source = fs::read_to_string(root.join("assets/logo-accent.svg"))?;
-    let accent = usvg::Tree::from_str(&accent_source.replace("#000000", "#82916F"), &options)?;
+    let mark = usvg::Tree::from_data(&fs::read(resources.join("icon-mark.svg"))?, &options)?;
     let images: Vec<Vec<u8>> = SIZES
         .iter()
         .map(|&size| {
             let mut pixmap = tiny_skia::Pixmap::new(size, size).context("无法创建图标画布")?;
-            let background_scale = size as f32 / background.size().width();
-            resvg::render(
-                &background,
-                tiny_skia::Transform::from_scale(background_scale, background_scale),
-                &mut pixmap.as_mut(),
-            );
-            // 按实际墨迹居中,原图画布的留白不再缩小系统图标中的主体。
-            let ink = logo.root().abs_bounding_box();
-            let width = size as f32 * 200. / 256.;
-            let scale = width / ink.width();
-            let transform = tiny_skia::Transform::from_row(
-                scale,
-                0.,
-                0.,
-                scale,
-                (size as f32 - width) / 2. - ink.x() * scale,
-                (size as f32 - ink.height() * scale) / 2. - ink.y() * scale,
-            );
-            resvg::render(&logo, transform, &mut pixmap.as_mut());
-            resvg::render(&accent, transform, &mut pixmap.as_mut());
+            // 两层共用正方形画布，留白与轮廓由矢量源定义，换尺寸不重新裁切。
+            for layer in [&background, &mark] {
+                let scale = size as f32 / layer.size().width();
+                resvg::render(
+                    layer,
+                    tiny_skia::Transform::from_scale(scale, scale),
+                    &mut pixmap.as_mut(),
+                );
+            }
             Ok(pixmap.encode_png()?)
         })
         .collect::<Result<_>>()?;

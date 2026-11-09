@@ -71,7 +71,22 @@ macro_rules! catalog {
             WINDOW_RESTORE = "window-restore" @ 11.;
             WINDOW_CLOSE = "window-close" @ 11. => CloseCross;
             SUN = "sun";
-            MOON = "moon";
+
+            // ── 设置窗口(settings.rs) ──
+            SETTINGS = "settings";
+            MIC = "mic";
+            HARD_DRIVE = "hard-drive";
+            SQUARE_TERMINAL = "square-terminal";
+            KEYBOARD = "keyboard";
+            SLIDERS_HORIZONTAL = "sliders-horizontal";
+            PLUG = "plug";
+            MOUSE_POINTER = "mouse-pointer";
+            PANELS_TOP_LEFT = "panels-top-left";
+            WEBHOOK = "webhook";
+            GLOBE = "globe";
+            GIT_BRANCH = "git-branch";
+            ARROW_UP_RIGHT = "arrow-up-right";
+            USER_ROUND = "user-round";
 
             // ── 输入卡(ai_input.rs) ──
             // 主操作箭头用14px盒与1.2px描边,栅格化时校准轮廓中心,不挤大26px工具行。
@@ -94,7 +109,7 @@ macro_rules! catalog {
             COMPUTER = "computer";
 
             // ── 多处共用 ──
-            // 下拉箭头:输入卡的模型选择器,比 chrome 图标小一号
+            // 下拉箭头:模型选择器与顶栏登录入口共用,比 chrome 图标小一号。
             CHEVRON_DOWN = "chevron-down" @ 12.;
             // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";

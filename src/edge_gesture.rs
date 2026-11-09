@@ -124,6 +124,8 @@ pub enum PointerRegion {
     SessionList,
     /// Code 输入列,包括模型栏与底部留白；操作输入区时不触发普通底栏入口。
     CodeInput,
+    /// 弹出菜单占用交互期间保持栏体位置,关闭后再接受边缘手势。
+    Popup,
 }
 
 /// 一条边在本次移动之后该做什么。三态穷尽,**互斥由类型保证**。
@@ -199,6 +201,11 @@ impl EdgeGesture {
         let Some(last) = self.last.replace(pos) else {
             return decision;
         };
+        // 弹层操作期间只跟踪真实位置,不积攒推动距离,也不收回菜单依附的栏。
+        if region == PointerRegion::Popup {
+            self.travel.fill(0.);
+            return decision;
+        }
         let dx = pos.x - last.x;
         let dy = pos.y - last.y;
         let teleport = dx.abs() > TELEPORT || dy.abs() > TELEPORT;
@@ -365,6 +372,32 @@ mod tests {
             &[(20., 400.), (12., 400.)],
         );
         assert!(!expands(decision, Edge::Left));
+    }
+
+    /// 弹层期间的移动不触发栏,退出后也不能继承弹层前的累计或跨过弹层的虚构位移。
+    #[test]
+    fn popup_moves_clear_travel_and_track_the_latest_position() {
+        let mut gesture = EdgeGesture::new();
+        walk(
+            &mut gesture,
+            EdgeSet::default(),
+            &[(25., 400.), (18., 400.)],
+        );
+        let decision = walk_in_region(
+            &mut gesture,
+            EdgeLifecycle::default(),
+            PointerRegion::Popup,
+            &[(10., 400.)],
+        );
+        assert_eq!(decision, EdgeDecision::default());
+        assert_eq!(
+            walk(&mut gesture, EdgeSet::default(), &[(8., 400.)]),
+            EdgeDecision::default()
+        );
+        assert_only_expands(
+            walk(&mut gesture, EdgeSet::default(), &[(1., 400.)]),
+            Edge::Left,
+        );
     }
 
     /// 踩坑 1:沿左缘柱纵向路过不该弹侧栏。全程 x 不变,朝左分量恒为 0,

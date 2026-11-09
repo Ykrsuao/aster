@@ -824,6 +824,8 @@ pub struct Scrollbar {
     pub(crate) id: ElementId,
     axis: ScrollbarAxis,
     mode: Option<ScrollbarMode>,
+    // Local fork patch: 实例可覆盖滚动条动效，局部即时显隐无需修改整个应用的主题或减弱动态设置。
+    motion: Option<ScrollbarMotion>,
     scroll_handle: Rc<dyn ScrollbarHandle>,
     scroll_size: Option<Size<Pixels>>,
     viewport_bounds: Option<Bounds<Pixels>>,
@@ -849,6 +851,7 @@ impl Scrollbar {
             id: ElementId::CodeLocation(*caller),
             axis: ScrollbarAxis::Both,
             mode: None,
+            motion: None,
             scroll_handle: Rc::new(scroll_handle.clone()),
             max_fps: 120,
             scroll_size: None,
@@ -884,6 +887,12 @@ impl Scrollbar {
     /// If unset, the current application theme projection is used.
     pub fn mode(mut self, mode: ScrollbarMode) -> Self {
         self.mode = Some(mode);
+        self
+    }
+
+    /// 覆盖当前滚动条的动效与闲置等待；未设置时继承应用主题。
+    pub fn motion(mut self, motion: ScrollbarMotion) -> Self {
+        self.motion = Some(motion);
         self
     }
 
@@ -1364,7 +1373,7 @@ impl Element for Scrollbar {
         let now = Instant::now();
         let base_theme = cx.theme();
         let mode = self.mode.unwrap_or(base_theme.scrollbar.mode());
-        let motion = base_theme.scrollbar.motion();
+        let motion = self.motion.unwrap_or(base_theme.scrollbar.motion());
         // Always-visible scrollbars skip visibility motion but still animate
         // their activity width. Reduced motion snaps every channel.
         let reduce_motion = cx.reduce_motion();

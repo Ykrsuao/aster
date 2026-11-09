@@ -2,6 +2,14 @@
 # 只做置前 + 截屏,不合成任何点击/键盘(不抢用户光标)。
 #
 # 产物写在 .local/visual-checks/shot.png(已 gitignore),供视觉验收时放大比对。
+param(
+  # 检查系统外边框与投影时，连同窗口周围的真实画面一起截取。
+  [ValidateRange(0, 128)]
+  [int]$Margin = 0,
+  # 多窗口时可指定已观察到的 ruohe 窗口，避免截到主窗口。
+  [long]$WindowHandle = 0
+)
+
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -18,6 +26,7 @@ public class RuoheShotWin {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint processId);
   // Client rect + ClientToScreen is the exact area the app paints; see note at the call site.
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
@@ -28,9 +37,17 @@ public class RuoheShotWin {
 }
 "@
 
-$p = Get-Process ruohe -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $p) { Write-Error "找不到带窗口的 ruohe 进程"; exit 1 }
-$h = $p.MainWindowHandle
+if ($WindowHandle -ne 0) {
+  $h = [IntPtr]$WindowHandle
+  [uint32]$windowProcessId = 0
+  [RuoheShotWin]::GetWindowThreadProcessId($h, [ref]$windowProcessId) | Out-Null
+  $p = Get-Process -Id $windowProcessId -ErrorAction Stop
+  if ($p.ProcessName -ne 'ruohe') { Write-Error "指定窗口不属于 ruohe"; exit 1 }
+} else {
+  $p = Get-Process ruohe -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if (-not $p) { Write-Error "找不到带窗口的 ruohe 进程"; exit 1 }
+  $h = $p.MainWindowHandle
+}
 
 [RuoheShotWin]::ShowWindow($h, 9) | Out-Null   # SW_RESTORE
 # 光靠 SetForegroundWindow 不够:后台进程(脚本、CI)调它常被 Windows 直接忽略,窗口仍压在
@@ -64,6 +81,16 @@ if ([RuoheShotWin]::GetClientRect($h, [ref]$cr) -and $cr.Right -gt 0 -and
 }
 # 拿不到矩形就直说,别继续截出一张 0x0 的坏图冒充成功
 if ($w -le 0 -or $hh -le 0) { Write-Error "窗口矩形无效: ${w}x${hh}"; exit 1 }
+
+if ($Margin -gt 0) {
+  $screenBounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $captureRight = [Math]::Min($left + $w + $Margin, $screenBounds.Right)
+  $captureBottom = [Math]::Min($top + $hh + $Margin, $screenBounds.Bottom)
+  $left = [Math]::Max($left - $Margin, $screenBounds.Left)
+  $top = [Math]::Max($top - $Margin, $screenBounds.Top)
+  $w = $captureRight - $left
+  $hh = $captureBottom - $top
+}
 
 # 产物集中保存,路径相对脚本定位,不依赖调用者的当前目录
 $artifacts = Join-Path (Split-Path $PSScriptRoot -Parent) ".local/visual-checks"

@@ -211,14 +211,13 @@ mod tests {
     /// 某枚图标以后不再渲染了,`dead_code` 会先响一声,那时再搬回来。
     ///
     /// 归档原图与盒盖拆层保留备查,恢复使用时按当前渲染需求重新登记。
-    /// globe 是右面板「浏览器」行 2026-09-23 前用的那枚,13px 下太密被自绘的
-    /// square-browser 换下(理由记在那个 svg 的头注释里),留着备查。
-    /// bug / git-branch / list-tree / folder-tree 是同日删掉的底栏右组(调试 / Git /
-    /// 会话树 / 文件树,都是没接动作的占位);要恢复就按底栏左组的写法排回去。
+    /// bug / list-tree / folder-tree 留给底栏调试与树形视图，按使用处需要再登记。
     /// origami 是 2026-10-06 按用户要求移除的底栏 Agent 图标。
     /// folders、square-browser 与 file-diff 是同日右面板改为截图自绘图标后停用的资源。
     /// 完整视图按钮试过的箭头、方框、画面和双直角图标保留备查。
     const RESERVED: &[&str] = &[
+        // 主题由设置预览卡选择，月亮图标留作备用。
+        "icons/moon.svg",
         // 主页改名为 Agent 并改用 sparkle,旧房屋图标保留备查。
         "icons/house.svg",
         "icons/home.svg",
@@ -236,13 +235,12 @@ mod tests {
         "icons/folders.svg",
         "icons/square-browser.svg",
         "icons/origami.svg",
+        "icons/bot.svg",
+        "icons/download.svg",
         "icons/archive.svg",
         "icons/archive-box.svg",
         "icons/archive-lid.svg",
-        "icons/user-round.svg",
-        "icons/globe.svg",
         "icons/bug.svg",
-        "icons/git-branch.svg",
         "icons/list-tree.svg",
         "icons/folder-tree.svg",
         "icons/maximize-2.svg",
@@ -262,7 +260,6 @@ mod tests {
         "icons/minimize.svg",
         "icons/reference-files.svg",
         "icons/reference-changes.svg",
-        "icons/square-terminal.svg",
         // 输入卡附件入口换成加号前用的回形针:13px 下四条平行斜线糊成一团实墨。
         "icons/paperclip.svg",
         // 左柱底部那枚 bolt(像设置的螺母):没接动作,用户要求移除。

@@ -1,13 +1,22 @@
 use gpui::*;
-use gpui_component::{h_flex, tooltip::ManagedTooltipExt as _, Icon, Placement, Theme};
+use gpui_component::{
+    button::{Button, ButtonVariants},
+    h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
+    Icon,
+};
 
 use crate::assets::icons;
-use crate::chrome::{refined_tooltip, IconSurface, BAR_SIZE, ICON_INSET, WINDOW_CONTROL_WIDTH};
-use crate::{logo, theme};
+use crate::chrome::{
+    IconSurface, BAR_SIZE, ICON_INSET, NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE, WINDOW_CONTROL_WIDTH,
+};
+use crate::{logo, settings, theme};
 
 /// Logo 绘制盒:两边都是奇数,在 31 格里居中才落整像素;比例与资源画布的 viewBox
 /// 相同。两条都由本文件的测试守。
 const LOGO_H: f32 = 15.;
+
+const SIGN_IN_MENU_W: f32 = 192.;
 
 /// 品牌 Logo(枝叶与小丘):钉在图层1左上角的唯一一枚,纯展示。
 ///
@@ -70,8 +79,8 @@ fn control_button(
 }
 
 /// 顶条(图层1 的一段):高度 31、左内边距 9,钉在图层1 的上缘,纸伸缩时不动。
-/// 无背景无边框——背景/边线都在图层1 整底上,这里只放图标:左侧整段为系统
-/// 拖拽区(双击最大化由系统处理);右侧为自绘窗口控制按钮。
+/// 无背景无边框——背景/边线都在图层1 整底上。左侧整段为系统拖拽区
+/// (双击最大化由系统处理);右侧依次放登录入口与自绘窗口控制按钮。
 pub fn title_bar(window: &Window, cx: &App) -> impl IntoElement {
     let colors = theme::colors(cx);
     h_flex()
@@ -88,65 +97,120 @@ pub fn title_bar(window: &Window, cx: &App) -> impl IntoElement {
                 .pl(px(ICON_INSET))
                 .window_control_area(WindowControlArea::Drag),
         )
-        // 主题按钮与系统拖拽区分开命中,点击只改变配色。
+        // 操作入口与系统拖拽区分开命中,避免点击文字时开始拖动窗口。
         .child(
             h_flex()
                 .h_full()
                 .flex_shrink_0()
-                .child(theme_button(cx))
-                .child(control_button(
-                    "win-min",
-                    icons::WINDOW_MINIMIZE,
-                    WindowControlArea::Min,
-                    false,
-                    colors,
-                ))
-                .child(control_button(
-                    "win-max",
-                    if window.is_maximized() {
-                        icons::WINDOW_RESTORE
-                    } else {
-                        icons::WINDOW_MAXIMIZE
-                    },
-                    WindowControlArea::Max,
-                    false,
-                    colors,
-                ))
-                .child(control_button(
-                    "win-close",
-                    icons::WINDOW_CLOSE,
-                    WindowControlArea::Close,
-                    true,
-                    colors,
-                )),
+                .child(sign_in_button(colors))
+                .child(window_controls(window, colors)),
         )
 }
 
-fn theme_button(cx: &App) -> impl IntoElement {
+/// 设置使用常驻标题栏，窗控与主窗口共用尺寸和命中规则。
+pub fn settings_title_bar(window: &Window, cx: &App) -> impl IntoElement {
     let colors = theme::colors(cx);
-    let dark = Theme::global(cx).is_dark();
-    let (icon, label) = if dark {
-        (icons::SUN, "切换到浅色主题")
-    } else {
-        (icons::MOON, "切换到深色主题")
-    };
-    div()
-        .id("theme-toggle")
-        .debug_selector(|| "theme-toggle".into())
-        .w(px(BAR_SIZE))
-        .h_full()
-        .mr(px(ICON_INSET))
+    h_flex()
+        .w_full()
+        .h(px(BAR_SIZE))
         .flex_none()
-        .flex()
+        .bg(rgb(colors.chrome_bg))
+        .child(
+            h_flex()
+                .h_full()
+                .flex_1()
+                .window_control_area(WindowControlArea::Drag),
+        )
+        .child(window_controls(window, colors))
+}
+
+fn window_controls(window: &Window, colors: &'static theme::Palette) -> impl IntoElement {
+    h_flex()
+        .h_full()
+        .flex_none()
+        .child(control_button(
+            "win-min",
+            icons::WINDOW_MINIMIZE,
+            WindowControlArea::Min,
+            false,
+            colors,
+        ))
+        .child(control_button(
+            "win-max",
+            if window.is_maximized() {
+                icons::WINDOW_RESTORE
+            } else {
+                icons::WINDOW_MAXIMIZE
+            },
+            WindowControlArea::Max,
+            false,
+            colors,
+        ))
+        .child(control_button(
+            "win-close",
+            icons::WINDOW_CLOSE,
+            WindowControlArea::Close,
+            true,
+            colors,
+        ))
+}
+
+/// 登录文字只陈列入口,右侧箭头独立打开菜单;菜单的焦点与关闭交给组件库。
+fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
+    h_flex()
+        .id("sign-in")
+        .debug_selector(|| "sign-in".into())
+        .group("sign-in")
+        .h_full()
+        .flex_none()
         .items_center()
-        .justify_center()
+        .gap(px(NAV_ITEM_INSET * 2.))
+        .mr(px(ICON_INSET))
         .cursor_pointer()
-        .text_color(rgb(colors.window_ctrl_ink))
-        .hover(move |style| style.text_color(rgb(colors.window_ctrl_ink_hover)))
-        .managed_tooltip_at(Placement::Bottom, refined_tooltip(label))
+        .text_color(rgb(IconSurface::WindowControl.idle(colors)))
+        .hover(move |style| style.text_color(rgb(IconSurface::WindowControl.hovered(colors))))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(|_, _, cx| theme::toggle(cx))
-        .child(Icon::empty().path(icon).size(px(icons::box_px(icon))))
+        .child(
+            div()
+                .debug_selector(|| "sign-in-label".into())
+                .text_size(px(TEXT_SIZE))
+                .line_height(px(TEXT_LINE_H))
+                .whitespace_nowrap()
+                .child("Sign In"),
+        )
+        .child(
+            Button::new("sign-in-menu")
+                .debug_selector(|| "sign-in-menu".into())
+                .accessibility_label("打开菜单")
+                .text()
+                .w(px(icons::box_px(icons::CHEVRON_DOWN)))
+                .h(px(BAR_SIZE))
+                .child(
+                    div()
+                        .flex()
+                        .text_color(rgb(IconSurface::WindowControl.idle(colors)))
+                        .group_hover("sign-in", move |style| {
+                            style.text_color(rgb(IconSurface::WindowControl.hovered(colors)))
+                        })
+                        .child(
+                            Icon::empty()
+                                .path(icons::CHEVRON_DOWN)
+                                .size(px(icons::box_px(icons::CHEVRON_DOWN))),
+                        ),
+                )
+                .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {
+                    menu.min_w(px(SIGN_IN_MENU_W))
+                        .max_w(px(SIGN_IN_MENU_W))
+                        .item(PopupMenuItem::new("设置").on_click(|_, window, cx| {
+                            // 菜单先完成收起与焦点归还，再激活独立窗口。
+                            window.defer(cx, |window, cx| {
+                                if let Err(error) = settings::open(window, cx) {
+                                    eprintln!("打开设置失败: {error}");
+                                }
+                            });
+                        }))
+                }),
+        )
 }
 
 #[cfg(test)]

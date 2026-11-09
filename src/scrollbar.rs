@@ -1,10 +1,7 @@
 //! 左面板与消息区共用滚动条外观，避免内嵌组件继续使用默认样式。
 
 use gpui::*;
-use gpui_component::{
-    h_flex,
-    scroll::{Scrollbar, ScrollbarMode},
-};
+use gpui_component::{h_flex, scroll::Scrollbar};
 
 use crate::theme;
 
@@ -29,24 +26,19 @@ pub fn vertical(
                 .relative()
                 .flex_1()
                 .h_full()
-                .child(
-                    scrollbar
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout()
-                        .styles(|styles| {
-                            styles
-                                .thumb(|thumb| {
-                                    thumb
-                                        .width(px(THUMB_WIDTH))
-                                        .inset(px(0.))
-                                        .radius(px(THUMB_WIDTH / 2.))
-                                        .length_scale(LENGTH_SCALE)
-                                        .bg(rgb(colors.scrollbar_thumb))
-                                })
-                                .thumb_hover(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
-                                .thumb_active(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
-                        }),
-                ),
+                .child(scrollbar.viewport_from_layout().styles(|styles| {
+                    styles
+                        .thumb(|thumb| {
+                            thumb
+                                .width(px(THUMB_WIDTH))
+                                .inset(px(0.))
+                                .radius(px(THUMB_WIDTH / 2.))
+                                .length_scale(LENGTH_SCALE)
+                                .bg(rgb(colors.scrollbar_thumb))
+                        })
+                        .thumb_hover(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
+                        .thumb_active(|thumb| thumb.bg(rgb(colors.scrollbar_thumb_hover)))
+                })),
         )
         // 留白由覆盖层承担，滑块在所有交互状态保持相同的宽度和位置。
         .child(div().w(px(EDGE_GAP)).h_full().flex_none())
