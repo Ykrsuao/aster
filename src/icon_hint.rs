@@ -102,6 +102,21 @@ pub fn with_stroke_width(svg: &str, spec: HintSpec) -> Result<String, HintError>
     Ok(svg.replacen(root, &rewritten, 1))
 }
 
+/// 箭头的尖端与圆头在降采样后上下覆盖不等,在栅格化前下移四分之一像素校正轮廓中心。
+/// 位移放在资源内,避免元素布局或绘制取整把亚像素位移重新吸成整像素。
+pub fn center_arrow(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let mut result = with_stroke_width(svg, spec)?;
+    let offset = viewbox_size(svg)? / spec.box_px / 4.;
+    let content_start = result.find('>').ok_or(HintError::MalformedTag)? + 1;
+    let content_end = result.rfind("</svg>").ok_or(HintError::MalformedTag)?;
+    result.insert_str(content_end, "</g>");
+    result.insert_str(
+        content_start,
+        &format!(r#"<g transform="translate(0 {offset})">"#),
+    );
+    Ok(result)
+}
+
 /// 三点本是实心点,缩细描边却会在 r=1 的小圆里留下内孔。仅为这类图标把圆
 /// 转成实心圆盘:外径取整像素、外沿落在像素边界,避免 2px 点散到 3×3 灰边。
 /// 各圆心相对图标中心取整,保留等距与同一像素相位;普通小圆环仍由 `hint` 保形。

@@ -8,8 +8,8 @@
 use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
-    hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges, with_stroke_width,
-    HintSpec,
+    center_arrow, hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges,
+    with_stroke_width, HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -74,15 +74,15 @@ macro_rules! catalog {
             MOON = "moon";
 
             // ── 输入卡(ai_input.rs) ──
-            // 主操作箭头用14px盒与1.2px描边,保持几何中心,不挤大26px工具行。
-            ARROW_UP = "arrow-up" @ 14., 1.2 => PreserveGeometry;
+            // 主操作箭头用14px盒与1.2px描边,栅格化时校准轮廓中心,不挤大26px工具行。
+            ARROW_UP = "arrow-up" @ 14., 1.2 => CenteredArrow;
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
             CODE_XML = "code-xml";
 
-            // 附件保留 17px 盒与圆头,使用 1.2px 描边保持清楚的分量。
-            PLUS_ATTACHMENT = "plus-attachment" @ 17., 1.2;
+            // 偶数盒与 26px 工具行同轴;保留几何避免中轴再被吸偏半像素。
+            PLUS_ATTACHMENT = "plus-attachment" @ 18., 1.2 => PreserveGeometry;
             // 三点的 17px 盒也作为目录行尾操作的共用命中尺寸。
             ELLIPSIS = "ellipsis" @ 17. => Dots;
             // 工作文件夹行的新建按钮使用完整原图,保持静态。
@@ -115,6 +115,7 @@ enum Recipe {
     CloseCross,
     RingEdges,
     PreserveGeometry,
+    CenteredArrow,
     SearchHandle,
     SearchLens,
 }
@@ -195,7 +196,7 @@ pub fn load<B: AsRef<[u8]>>(
     } else {
         let svg =
             std::str::from_utf8(bytes.as_ref()).with_context(|| format!("{path} 不是 UTF-8"))?;
-        // 偶数像素盒的发送箭头中轴在像素缝上;只统一描边,保住原版几何的左右对称。
+        // 偶数像素盒的卡面图标中轴在像素缝上;只统一描边,保住原版几何的对称。
         // 截图自绘图标仍按普通吸附处理,避免轴向直线摊成相邻两列灰像素。
         let result = match definition.recipe {
             Recipe::Dots => hint_dots(svg, prepared.spec),
@@ -203,6 +204,7 @@ pub fn load<B: AsRef<[u8]>>(
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),
+            Recipe::CenteredArrow => center_arrow(svg, prepared.spec),
             _ => hint(svg, prepared.spec),
         };
         result.with_context(|| format!("{path} 吸附失败"))?

@@ -156,10 +156,9 @@ fn folder_actions_never_fold_the_folder(cx: &mut TestAppContext) {
 /// 选择器收到的请求:初始目录与完成通道。测试决定每次选择何时、以什么结局完成。
 type PickRequests = Rc<RefCell<VecDeque<(Option<PathBuf>, oneshot::Sender<PickOutcome>)>>>;
 
-/// 选择器排队的窗口,切到 `mode`。选择在测试完成前一直挂起,才看得到进行中的重入保护。
+/// 从 Work 托盘发起选择,再切模式验证共享目录。选择一直挂起,直到测试给出结局。
 fn app_with_queued_picker(
     cx: &mut TestAppContext,
-    mode: &'static str,
 ) -> (Entity<Project>, PickRequests, VisualTestContext) {
     let requests: PickRequests = Rc::new(RefCell::new(VecDeque::new()));
     let project = cx.new({
@@ -172,8 +171,7 @@ fn app_with_queued_picker(
             }))
         }
     });
-    let (_, mut cx) = app_with_project(cx, project.clone());
-    click_control(&mut cx, mode);
+    let (_, cx) = app_with_project(cx, project.clone());
     (project, requests, cx)
 }
 
@@ -228,7 +226,7 @@ fn add_and_fold_second(cx: &mut VisualTestContext, requests: &PickRequests) -> P
 #[gpui::test]
 fn choosing_a_folder_updates_the_tray_and_the_workspace(cx: &mut TestAppContext) {
     for mode in MODES {
-        let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
+        let (project, requests, mut cx) = app_with_queued_picker(cx);
         let initial_text_width = bounds(&mut cx, "project-tray-text").size.width;
         let (_, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
         finish_pick(
@@ -242,6 +240,13 @@ fn choosing_a_folder_updates_the_tray_and_the_workspace(cx: &mut TestAppContext)
             bounds(&mut cx, "project-tray-text").size.width < initial_text_width,
             "托盘应重绘为文件夹名称"
         );
+        click_control(&mut cx, mode);
+        assert_eq!(
+            cx.debug_bounds("project-tray").is_some(),
+            mode == "panel-mode-work",
+            "已选目录也只在 Work 模式显示托盘"
+        );
+        cx.read(|cx| assert_eq!(project.read(cx).label().as_deref(), Some("a")));
         let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
         assert!(workspace_name_width > px(0.), "工作区必须显示文件夹名称");
         assert_folder_expanded(&mut cx, 0, true);
@@ -263,7 +268,7 @@ fn choosing_a_folder_updates_the_tray_and_the_workspace(cx: &mut TestAppContext)
 #[gpui::test]
 fn cancelling_a_pick_keeps_the_folder_and_its_fold(cx: &mut TestAppContext) {
     for mode in MODES {
-        let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
+        let (project, requests, mut cx) = app_with_queued_picker(cx);
         let chosen = choose_and_fold_first(&mut cx, &requests);
         assert_folder_expanded(&mut cx, 0, false);
         assert!(requests.borrow().is_empty(), "折叠文件夹不能再次选择目录");
@@ -278,6 +283,7 @@ fn cancelling_a_pick_keeps_the_folder_and_its_fold(cx: &mut TestAppContext) {
             bounds(&mut cx, "project-tray-text").size.width,
             chosen_text_width
         );
+        click_control(&mut cx, mode);
         assert_eq!(
             bounds(&mut cx, "workspace-folder-0-name").size.width,
             workspace_name_width,
@@ -291,7 +297,7 @@ fn cancelling_a_pick_keeps_the_folder_and_its_fold(cx: &mut TestAppContext) {
 #[gpui::test]
 fn choosing_another_folder_appends_a_row(cx: &mut TestAppContext) {
     for mode in MODES {
-        let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
+        let (project, requests, mut cx) = app_with_queued_picker(cx);
         let chosen = choose_and_fold_first(&mut cx, &requests);
         let chosen_text_width = bounds(&mut cx, "project-tray-text").size.width;
         let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
@@ -308,6 +314,7 @@ fn choosing_another_folder_appends_a_row(cx: &mut TestAppContext) {
             );
         });
         assert!(bounds(&mut cx, "project-tray-text").size.width > chosen_text_width);
+        click_control(&mut cx, mode);
         assert_eq!(
             bounds(&mut cx, "workspace-folder-0-name").size.width,
             workspace_name_width,
@@ -333,7 +340,7 @@ fn choosing_another_folder_appends_a_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) {
     for mode in MODES {
-        let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
+        let (project, requests, mut cx) = app_with_queued_picker(cx);
         let initial_text_width = bounds(&mut cx, "project-tray-text").size.width;
         let chosen = choose_and_fold_first(&mut cx, &requests);
         let second = add_and_fold_second(&mut cx, &requests);
@@ -361,6 +368,7 @@ fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) 
         let (initial, complete) = begin_pick(&mut cx, &requests, "project-tray-text");
         assert_eq!(initial, None);
         finish_pick(&mut cx, complete, PickOutcome::Cancelled);
+        click_control(&mut cx, mode);
         assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
         assert!(cx.debug_bounds("workspace-folder-1-name").is_some());
         assert_folder_expanded(&mut cx, 0, false);
@@ -373,7 +381,7 @@ fn clearing_the_tray_keeps_the_folders_and_their_folds(cx: &mut TestAppContext) 
 #[gpui::test]
 fn re_picking_an_added_folder_keeps_its_fold_and_adds_no_row(cx: &mut TestAppContext) {
     for mode in MODES {
-        let (project, requests, mut cx) = app_with_queued_picker(cx, mode);
+        let (project, requests, mut cx) = app_with_queued_picker(cx);
         let chosen = choose_and_fold_first(&mut cx, &requests);
         let workspace_name_width = bounds(&mut cx, "workspace-folder-0-name").size.width;
         let second = add_and_fold_second(&mut cx, &requests);
@@ -396,6 +404,7 @@ fn re_picking_an_added_folder_keeps_its_fold_and_adds_no_row(cx: &mut TestAppCon
                 &[chosen.clone(), second.clone()]
             );
         });
+        click_control(&mut cx, mode);
         assert_eq!(
             bounds(&mut cx, "workspace-folder-0-name").size.width,
             workspace_name_width

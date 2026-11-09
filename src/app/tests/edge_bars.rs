@@ -1,7 +1,110 @@
-//! 边栏的自动展开:真实指针事件经根视图送进 `EdgeGesture`,左面板报告的交互范围
+//! 边栏的自动展开:真实指针事件经根视图送进 `EdgeGesture`,各组件报告的交互范围
 //! 参与判定。判定规则本身在 `edge_gesture.rs` 测。
 
 use super::*;
+
+/// 移到模型栏下沿是在操作输入区,不能把底栏推开并顶走当前控件。
+#[gpui::test]
+fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    click_control(&mut cx, "panel-mode-code");
+    settle(&mut cx);
+    let card = bounds(&mut cx, "input-card");
+    let model_row = bounds(&mut cx, "code-model-row");
+    let model = bounds(&mut cx, "model-selector");
+    let window_bottom = cx.update(|window, _| window.viewport_size().height);
+    assert_eq!(window_bottom - card.bottom(), px(12.));
+    for y in [
+        model_row.top() + px(1.),
+        model_row.bottom() - px(1.),
+        window_bottom - px(7.),
+    ] {
+        cx.simulate_mouse_move(point(model.center().x, y), None, Modifiers::none());
+        cx.read(|cx| {
+            assert!(
+                !app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open(),
+                "移到 Code 模型栏下沿及其下方留白不应打开底栏"
+            );
+        });
+    }
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "input-card"), card);
+
+    // 继续向下进入窗口最底部 6px,仍可主动唤出底栏。
+    cx.simulate_mouse_move(
+        point(model.center().x, window_bottom - px(6.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.read(|cx| {
+        assert!(
+            app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open(),
+            "Code 输入列下方仍须保留可达的窄底缘入口"
+        );
+    });
+    settle(&mut cx);
+    let editor = bounds(&mut cx, "input-card-editor");
+    cx.simulate_mouse_move(editor.center(), None, Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "input-card"), card);
+}
+
+/// 保护范围跟随窗口布局;卡片两侧、Work 模式和未挂载输入区的页面仍按普通规则展开。
+#[gpui::test]
+fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    click_control(&mut cx, "panel-mode-code");
+    settle(&mut cx);
+    for (width, height) in [(1600., 900.), (1200., 700.), (800., 600.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        settle(&mut cx);
+        let card = bounds(&mut cx, "input-card");
+        for x in [card.left() + px(1.), card.right() - px(1.)] {
+            for distance in [30., 20.] {
+                cx.simulate_mouse_move(point(x, px(height - distance)), None, Modifiers::none());
+            }
+            cx.read(|cx| {
+                assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open());
+            });
+        }
+    }
+
+    let card = bounds(&mut cx, "input-card");
+    let input_x = card.center().x;
+    let outside_x = card.right() + px(16.);
+    let router = cx.read(|cx| app.read(cx).router.clone());
+    for (x, mode, page) in [
+        (outside_x, None, Page::Agent),
+        (input_x, Some("panel-mode-work"), Page::Agent),
+        (input_x, Some("panel-mode-code"), Page::Workbench),
+    ] {
+        if let Some(mode) = mode {
+            click_control(&mut cx, mode);
+        }
+        router.update(&mut cx, |router, cx| router.go_to(page, cx));
+        settle(&mut cx);
+        for distance in [30., 20.] {
+            cx.simulate_mouse_move(point(x, px(600. - distance)), None, Modifiers::none());
+        }
+        cx.read(|cx| {
+            assert!(
+                app.read(cx).spacers[Edge::Bottom.index()]
+                    .read(cx)
+                    .is_target_open(),
+                "输入区之外应恢复普通底缘入口: 页面 {page:?}, 模式入口 {mode:?}"
+            );
+        });
+        let center = bounds(&mut cx, "content").center();
+        cx.simulate_mouse_move(center, None, Modifiers::none());
+        settle(&mut cx);
+    }
+}
 
 #[gpui::test]
 fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {

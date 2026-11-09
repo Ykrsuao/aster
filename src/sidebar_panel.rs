@@ -13,7 +13,8 @@ use std::{
 use entry::{entry_rows, PanelEntry};
 use gpui::{prelude::FluentBuilder, *};
 use gpui_component::v_flex;
-use mode_switch::{mode_switcher, Mode, ModeSwitch, ModeView};
+use mode_switch::{mode_switcher, ModeView};
+pub(crate) use mode_switch::{Mode, ModeSwitch};
 use session_lists::{session_lists, HistoryView};
 
 use crate::chrome::DEFAULT_PANEL_WIDTH;
@@ -57,7 +58,7 @@ pub struct SidebarPanel {
     router: Entity<Router>,
     /// 与输入卡托盘共用;文件夹行的新建经它选中目录,沿用同一套重入保护。
     project: Entity<Project>,
-    mode_switch: ModeSwitch,
+    mode_switch: Entity<ModeSwitch>,
     /// 默认展开;切换 Work/Code 或开合面板不重置工作区。
     workspace_expanded: bool,
     /// 按完整目录分别记折叠状态；新增文件夹默认展开，不复位已有目录。
@@ -103,7 +104,12 @@ impl ResizeHost for SidebarPanel {
 }
 
 impl SidebarPanel {
-    pub fn new(router: Entity<Router>, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        router: Entity<Router>,
+        project: Entity<Project>,
+        mode_switch: Entity<ModeSwitch>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // 本面板初始即展开,首帧直接使用完整宽度,不播放启动展开动画。
         // 手动开合仍走 400ms 缓入缓出(面板那一档),档位在构造时就定下。
         let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
@@ -119,7 +125,7 @@ impl SidebarPanel {
             resize: ResizeDrag::new(DEFAULT_PANEL_WIDTH),
             router,
             project,
-            mode_switch: ModeSwitch::new(),
+            mode_switch,
             workspace_expanded: true,
             collapsed_workspace_folders: HashSet::new(),
             session_scroll: ScrollHandle::default(),
@@ -164,7 +170,14 @@ impl SidebarPanel {
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        if self.mode_switch.set_mode(mode, cx) {
+        let changed = self.mode_switch.update(cx, |state, cx| {
+            let changed = state.set_mode(mode, cx);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if changed {
             cx.notify();
         }
     }
@@ -186,7 +199,10 @@ impl SidebarPanel {
     /// 于是同一条规矩(改了才重绘)在界面一侧又写了一遍——`ModeSwitch` 的字段不该从
     /// 界面一侧拆开写。
     fn select_entry(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
-        if self.mode_switch.select_entry(Some(entry)) {
+        if self
+            .mode_switch
+            .update(cx, |state, _| state.select_entry(Some(entry)))
+        {
             cx.notify();
         }
     }
@@ -268,7 +284,9 @@ impl Render for SidebarPanel {
         // `Router::go_to` 的 notify 据此让整窗失效(机制同 `project::Project`)。
         let page = self.router.read(cx).current();
         let shown = page == Page::Agent && self.is_target_open();
-        let mode = self.mode_switch.present(shown, window, cx);
+        let mode = self
+            .mode_switch
+            .update(cx, |state, cx| state.present(shown, window, cx));
         let history = HistoryView::new(
             self.project.read(cx).folders(),
             &self.collapsed_workspace_folders,

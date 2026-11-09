@@ -11,7 +11,7 @@ use super::{
     WORKSPACE_FOLDER_GAP,
 };
 use crate::assets::icons;
-use crate::chrome::{panel_label_icon, NAV_ITEM_SIZE, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{panel_label_icon, NAV_ITEM_INSET, NAV_ITEM_SIZE, TEXT_LINE_H, TEXT_SIZE};
 use crate::row_icon::RowIcon;
 use crate::{scrollbar, theme};
 
@@ -278,7 +278,7 @@ fn workspace_header(
                 .debug_selector(|| "workspace-section-actions".into())
                 .flex_none()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(NAV_ITEM_INSET))
                 .child(header_action(
                     "workspace-section-search",
                     panel_label_icon(icons::SEARCH, "搜索", Placement::Top).with_motion(

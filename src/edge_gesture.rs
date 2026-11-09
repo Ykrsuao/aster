@@ -11,7 +11,7 @@ use crate::chrome::BAR_SIZE;
 
 /// 边缘触发区宽度,与栏体同宽——触发区正好盖住展开后栏体占的那一条。
 const TRIGGER: f32 = BAR_SIZE;
-/// 靠近边缘的列表只在窄区内唤出栏，保留正常点击范围。
+/// 靠近边缘的控件只在窄区内唤出栏，保留正常点击范围。
 const NARROW_TRIGGER: f32 = 6.;
 /// 收回线:鼠标距对应边缘超过该距离才收回;触发区与收回线之间是保持带,
 /// 轻微移出栏体不抖。
@@ -115,13 +115,15 @@ impl EdgeLifecycle {
     }
 }
 
-/// 鼠标所在的交互区域。范围由面板提供，展开与收回规则仍集中在手势模块。
+/// 鼠标所在的交互区域。范围由各组件提供，展开与收回规则仍集中在手势模块。
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum PointerRegion {
     #[default]
     Normal,
     /// 整个会话滚动视口，包括留白与滚动条；只收窄底栏的展开入口。
     SessionList,
+    /// Code 输入列,包括模型栏与底部留白；操作输入区时不触发普通底栏入口。
+    CodeInput,
 }
 
 /// 一条边在本次移动之后该做什么。三态穷尽,**互斥由类型保证**。
@@ -180,7 +182,7 @@ impl EdgeGesture {
     ///   纵向路过左缘柱、沿栏走到端头拐弯,净分量都够不到阈值,不会误唤。
     /// - **收回**:越过距边 [`RELEASE`] 的收回线才收,轻微移出不抖。
     /// - **同屏最多一条栏**:其它边尚占用时不累计；本事件最多展开累计净位移最大的一边,相同则左边优先。
-    /// - **列表附近的窄入口**:会话列表只收窄底缘；
+    /// - **底部控件附近的窄入口**:会话列表与 Code 输入列只收窄底缘；
     ///   未开时在窄区内朝底边移动就可唤出，已开时仍按正常收回线关闭。
     ///   窄区比普通累计阈值还小，不能再要求用户在里面攒满 8px。
     pub fn on_move(
@@ -203,7 +205,13 @@ impl EdgeGesture {
         let mut expansion: Option<Edge> = None;
 
         for edge in Edge::ALL {
-            let narrow_entry = matches!((edge, region), (Edge::Bottom, PointerRegion::SessionList));
+            let narrow_entry = matches!(
+                (edge, region),
+                (
+                    Edge::Bottom,
+                    PointerRegion::SessionList | PointerRegion::CodeInput
+                )
+            );
             let distance = edge.distance(pos, viewport_h);
 
             // 目标仍展开的边只判收回；目标已关闭但尚占用的同一条边可重新攒动量反向。
@@ -925,7 +933,11 @@ mod tests {
                     .map(|vertical| (horizontal, vertical))
             })
             .collect();
-        for region in [PointerRegion::Normal, PointerRegion::SessionList] {
+        for region in [
+            PointerRegion::Normal,
+            PointerRegion::SessionList,
+            PointerRegion::CodeInput,
+        ] {
             for &lifecycle in &lifecycles {
                 for &start in &positions {
                     for &end in &positions {

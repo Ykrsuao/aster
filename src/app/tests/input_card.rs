@@ -2,6 +2,145 @@
 
 use super::*;
 
+fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
+    let card = bounds(cx, "input-card");
+    let surface = bounds(cx, "input-card-surface");
+    let model = bounds(cx, "model-selector");
+    let content = bounds(cx, "content");
+    assert!(cx.debug_bounds("project-tray").is_none());
+    assert!(cx.debug_bounds("project-picker").is_none());
+    assert_eq!(card.origin, surface.origin);
+    assert_eq!(card.size.width, surface.size.width);
+    assert!(
+        model.top() > surface.bottom(),
+        "Code 模型选择应在卡面外下方"
+    );
+    let model_row = bounds(cx, "code-model-row");
+    let editor = bounds(cx, "input-card-editor");
+    let attachment = bounds(cx, crate::assets::icons::PLUS_ATTACHMENT);
+    let send = bounds(cx, "send-button");
+    assert_eq!(model_row.bottom(), card.bottom());
+    assert_eq!(model.right(), send.right());
+    assert!(editor.left() > attachment.right());
+    assert!(editor.right() < send.left());
+    assert!(editor.top() > surface.top() && editor.bottom() < surface.bottom());
+    assert_eq!(attachment.center().y, send.center().y);
+    assert_eq!(card.center().x, content.center().x);
+    assert_eq!(
+        content.bottom() - card.bottom(),
+        px(crate::ai_input::CODE_CARD_BOTTOM_GAP),
+        "Code 输入区应跟随主区底边,不受卡片高度影响"
+    );
+    assert!(card.top() > content.top());
+    assert!(cx.debug_bounds("ruohe-wordmark").is_none());
+    assert!(cx.debug_bounds("ruohe-wordmark-logo").is_none());
+}
+
+/// Code 在两侧按钮之间输入,模型选择位于卡外下方;回 Work 恢复托盘及原有位置。
+#[gpui::test]
+fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppContext) {
+    let (_app, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let work_card = bounds(&mut cx, "input-card");
+    let work_surface = bounds(&mut cx, "input-card-surface");
+    let wordmark = bounds(&mut cx, "ruohe-wordmark");
+
+    click_control(&mut cx, "panel-mode-code");
+    wait(&mut cx, 32);
+    assert_code_card_is_docked(&mut cx);
+    let code_card = bounds(&mut cx, "input-card");
+    assert_eq!(code_card.size.width, work_surface.size.width);
+    assert_eq!(
+        bounds(&mut cx, "input-card-surface").size.height,
+        px(52.),
+        "Code 单行卡面只容纳同行输入与两侧按钮"
+    );
+    assert_eq!(
+        bounds(&mut cx, "input-card-editor").center().y,
+        bounds(&mut cx, "send-button").center().y,
+        "单行文字应与附件、发送按钮同行居中"
+    );
+    cx.update(|window, _| {
+        assert!(
+            window.painted_quads().iter().any(|quad| {
+                quad.border_color == gpui::rgba(crate::theme::LIGHT.input_card_border).into()
+            }),
+            "独立卡面须自行绘制完整描边"
+        );
+    });
+
+    click_control(&mut cx, "panel-mode-work");
+    wait(&mut cx, 32);
+    assert_eq!(bounds(&mut cx, "input-card"), work_card);
+    assert_eq!(bounds(&mut cx, "project-tray"), work_card);
+    assert_eq!(bounds(&mut cx, "ruohe-wordmark"), wordmark);
+    assert!(bounds(&mut cx, "model-selector").bottom() < work_surface.bottom());
+    assert!(cx.debug_bounds("code-model-row").is_none());
+}
+
+/// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。
+#[gpui::test]
+fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let work_single_height = bounds(&mut cx, "input-card-surface").size.height;
+    click_control(&mut cx, "panel-mode-code");
+    wait(&mut cx, 32);
+    let input = cx.read(|cx| app.read(cx).ai_input.clone());
+    let empty_card = bounds(&mut cx, "input-card");
+    let code_single_height = bounds(&mut cx, "input-card-surface").size.height;
+    click_control(&mut cx, "input-card-editor");
+    cx.simulate_input("第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行");
+    wait(&mut cx, 32);
+    let tall_card = bounds(&mut cx, "input-card");
+    assert!(tall_card.size.height > empty_card.size.height);
+    assert_eq!(tall_card.bottom(), empty_card.bottom());
+    assert_code_card_is_docked(&mut cx);
+
+    for (mode, single_height) in [
+        ("panel-mode-work", work_single_height),
+        ("panel-mode-code", code_single_height),
+    ] {
+        click_control(&mut cx, mode);
+        wait(&mut cx, 32);
+        assert_eq!(
+            bounds(&mut cx, "input-card-surface").size.height - single_height,
+            tall_card.size.height - empty_card.size.height,
+            "切换模式只改变布局,已有多行草稿的增高量应保持一致"
+        );
+        cx.read(|cx| assert_eq!(app.read(cx).ai_input, input));
+    }
+    // 输入列下方使用窄入口,推到最底部才主动唤出底栏。
+    for y in [893., 894.] {
+        cx.simulate_mouse_move(point(px(1100.), px(y)), None, Modifiers::none());
+    }
+    settle(&mut cx);
+    assert!(bounds(&mut cx, "content").bottom() < px(900.));
+    assert_code_card_is_docked(&mut cx);
+
+    cx.simulate_resize(size(px(crate::ai_input::MIN_WINDOW_W), px(600.)));
+    wait(&mut cx, 32);
+    assert_code_card_is_docked(&mut cx);
+    let card = bounds(&mut cx, "input-card");
+    let content = bounds(&mut cx, "content");
+    assert!(card.size.width >= px(CARD_MIN_W));
+    assert!(card.left() > content.left() && card.right() < content.right());
+
+    // 指针进入主区会收起底栏,等待重排后再按按钮的当前位置点击。
+    let send = bounds(&mut cx, "send-button");
+    cx.simulate_mouse_move(send.center(), None, Modifiers::none());
+    settle(&mut cx);
+    let send = bounds(&mut cx, "send-button");
+    cx.simulate_click(send.center(), Modifiers::none());
+    wait(&mut cx, 32);
+    assert_eq!(
+        bounds(&mut cx, "input-card-surface").size.height,
+        code_single_height,
+        "发送按钮应清空横排输入区的草稿并恢复单行高度"
+    );
+    assert_code_card_is_docked(&mut cx);
+}
+
 /// 输入卡在**够宽的主内容**里必须停在 `CARD_MAX_W` 上,且不早不晚正好是这个数。
 ///
 /// 上限是输入卡宽度的唯一来源(`flex_1` + `max_w`,纸更窄才收窄),所以「卡看起来多宽」

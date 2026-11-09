@@ -492,7 +492,7 @@ mod tests {
     }
 
     /// 每枚打包进来的图标都必须是统一源规格、能加载,且吸附后每一段轴向直线
-    /// 都以像素中心为轴。截图自绘图标另测直边覆盖率,发送箭头另测栅格对称。
+    /// 都以像素中心为轴。截图自绘图标另测直边覆盖率,卡面图标保留对称中轴。
     ///
     /// 三件事一起守(2026-09-22,推导见 `icon_hint.rs` 头注释):
     /// - **源规格统一**:`viewBox="0 0 24 24"`、`stroke-width="2"`。此前一个月在
@@ -501,7 +501,7 @@ mod tests {
     ///   附件加号在资源入口校正线宽,三点转成像素对齐的实心圆盘。
     /// - **吸附得了**:不认识的元素会让 `hint` 报错,运行时装载也报错,别等到屏上
     ///   看见一枚灰的才知道。
-    /// - **吸附得对**:按登记表核对直线的像素中心;发送箭头为保持对称采用抗锯齿中轴,
+    /// - **吸附得对**:按登记表核对直线的像素中心;卡面图标为保持对称采用抗锯齿中轴,
     ///   单独核对中轴居中,并由栅格镜像测试核对墨量。
     #[test]
     fn every_icon_hints_cleanly() {
@@ -527,7 +527,7 @@ mod tests {
             let k = box_px / 24.;
             for d in path_data(&hinted) {
                 for (coordinate, length) in axis_aligned_segments(&d) {
-                    if path == icons::ARROW_UP {
+                    if matches!(path.as_ref(), icons::ARROW_UP | icons::PLUS_ATTACHMENT) {
                         assert!((coordinate * k - box_px / 2.).abs() < 1e-3);
                         continue;
                     }

@@ -4,14 +4,14 @@ use gpui_component::{h_flex, v_flex};
 use crate::ai_input::AiInput;
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE};
 use crate::drag_session;
-use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet};
+use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
 use crate::edge_spacer::EdgeSpacer;
 use crate::page::{Page, Router};
 use crate::project::Project;
 // `as _`:只为把 `RevealHost` 的默认方法(目标态/占用态读口与开合动词)带进作用域。
 use crate::reveal::RevealHost as _;
 use crate::sidebar::sidebar_rail;
-use crate::sidebar_panel::SidebarPanel;
+use crate::sidebar_panel::{ModeSwitch, SidebarPanel};
 use crate::space_budget;
 use crate::status_bar::status_bar;
 use crate::theme;
@@ -60,9 +60,11 @@ impl RuoheApp {
         // 类型完全相同、调换编译照过,结果是顶边手势去驱动底边垫片。
         let spacers = Edge::ALL.map(|edge| cx.new(|cx| EdgeSpacer::new(edge, cx)));
         let router = cx.new(|_| Router::new());
+        let mode_switch = cx.new(|_| ModeSwitch::new());
         // 两个入口共用工作文件夹与选择中的状态,不能各自创建 Project。
-        let sidebar_panel = cx.new(|cx| SidebarPanel::new(router.clone(), project.clone(), cx));
-        let ai_input = cx.new(|cx| AiInput::new(project, window, cx));
+        let sidebar_panel = cx
+            .new(|cx| SidebarPanel::new(router.clone(), project.clone(), mode_switch.clone(), cx));
+        let ai_input = cx.new(|cx| AiInput::new(project, mode_switch, window, cx));
         Self {
             spacers,
             sidebar_panel,
@@ -90,8 +92,14 @@ impl RuoheApp {
         // task 上,那条路丢过一次就把三条边永久锁死(见 reveal::release_due)。
         let now = cx.background_executor().now();
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
-        // 面板提供实际交互范围，根视图只做接线；手势规则集中在纯决策模块。
+        // 各组件提供实际交互范围，根视图只做接线；手势规则集中在纯决策模块。
         let region = self.sidebar_panel.read(cx).pointer_region(ev.position, cx);
+        let region =
+            if region == PointerRegion::Normal && self.router.read(cx).current() == Page::Agent {
+                self.ai_input.read(cx).pointer_region(ev.position, cx)
+            } else {
+                region
+            };
         let decision = self.gesture.on_move(
             ev.position,
             window.viewport_size().height,

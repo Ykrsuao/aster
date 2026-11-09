@@ -9,7 +9,9 @@ use crate::chrome::{
     card_icon, refined_tooltip, IconSurface, CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH,
     NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE,
 };
+use crate::edge_gesture::PointerRegion;
 use crate::project::Project;
+use crate::sidebar_panel::{Mode, ModeSwitch};
 use crate::theme;
 
 /// 卡的上限宽度。
@@ -45,6 +47,8 @@ pub(crate) const CARD_MAX_W: f32 = 660.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
+/// 输入卡与卡外模型栏共用底部留白,取横向留白的四分之一;多行输入向上扩展。
+pub(crate) const CODE_CARD_BOTTOM_GAP: f32 = CARD_MARGIN / 4.;
 const WORDMARK_CARD_GAP: f32 = 28.;
 // 上下边距等量补偿，只抬高字标，保持输入卡和整体居中占位不变。
 const WORDMARK_RAISE: f32 = 16.;
@@ -52,7 +56,7 @@ const WORDMARK_RAISE: f32 = 16.;
 const CARD_LOWER: f32 = 16.;
 // 字标与卡片整组下移,同样上下边距相抵:占位不变,整组落在纸面正中偏下。
 const GROUP_LOWER: f32 = 32.;
-/// 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
+/// Work 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
 pub(crate) const CARD_MIN_W: f32 = 240.;
 /// 主内容至少要给输入区留下的宽度,含卡片两侧边距;放不下时左面板让位(`space_budget.rs`)。
 pub(crate) const INPUT_MIN_WIDTH: f32 = CARD_MIN_W + CARD_MARGIN * 2.;
@@ -72,6 +76,8 @@ const _: () = assert!(
 );
 /// 卡面内容的横向内衬。
 pub(crate) const CARD_HORIZONTAL_PAD: f32 = 14.;
+/// 同行控件之间保留间距,文本区占用按钮之间的剩余宽度。
+const CARD_CONTROL_GAP: f32 = 16.;
 /// 命中区内衬独立于托盘外侧留白,图标对齐时仍保留宽松的悬停框。
 pub(crate) const TRAY_HIT_HORIZONTAL_PAD: f32 = 12.;
 const CARD_BORDER_W: f32 = 1.;
@@ -91,7 +97,7 @@ pub(crate) const TRAY_BOTTOM_H: f32 = 39.;
 pub(crate) const CARD_TOP_PAD: f32 = 14.;
 /// 文本行高。引擎默认 1.25rem=20,会让卡矮 3px,所以显式钉 23。
 pub(crate) const CARD_LINE_H: f32 = 23.;
-/// **文本行下方的留白——卡片唯一的弹性段。**
+/// **Work 模式文本行下方的留白——卡片唯一的弹性段。**
 ///
 /// 「矮一点 / 高一点」只动这里,理由:顶留白与图标行都贴着视觉重心、动哪个都会让文字
 /// 在卡里偏上或偏下;托盘底部空间由 `TRAY_BOTTOM_H` 独立决定。
@@ -114,7 +120,7 @@ pub(crate) const CARD_TEXT_SLACK: f32 = 45.;
 /// 底部图标行到卡底之间的留白。
 pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 
-/// 空白聊天时用户点名的**托盘总高**(px,含输入卡描边与底部空间)。
+/// Work 空白聊天时用户点名的**托盘总高**(px,含输入卡描边与底部空间)。
 /// 输入卡在托盘内,底部为工作文件夹入口留出空间。
 ///
 /// 2026-09-19 用户直接报了这个数(「135」),所以它不是从哪段推出来的、也不能被
@@ -179,10 +185,19 @@ pub struct AiInput {
     ///
     /// 根视图创建后与会话面板共享,两个选择入口始终操作同一个当前文件夹。
     project: Entity<Project>,
+    /// 与面板共用模式来源,切换布局不重建编辑状态。
+    mode_switch: Entity<ModeSwitch>,
+    /// 本帧 Code 输入列的可见范围,包括模型栏下方留白,由正常布局测量。
+    code_column_bounds: Option<Bounds<Pixels>>,
 }
 
 impl AiInput {
-    pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        project: Entity<Project>,
+        mode_switch: Entity<ModeSwitch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // 多行自动增高 1→8 行(超出内部滚动);点击输入区才聚焦,不默认聚焦;
         // Enter 提交、Shift+Enter 换行(submit_on_enter)
         let state = cx.new(|cx| {
@@ -201,19 +216,68 @@ impl AiInput {
             }
         })
         .detach();
-        Self { state, project }
+        Self {
+            state,
+            project,
+            mode_switch,
+            code_column_bounds: None,
+        }
+    }
+
+    /// 输入列与底部留白共用窄底缘入口,避免移到模型栏时把整个输入区顶走。
+    /// 当前页面是否挂载输入区由调用方判定,这里只读模式与实际可见范围。
+    pub(crate) fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
+        if self.mode_switch.read(cx).current() == Mode::Code
+            && self
+                .code_column_bounds
+                .is_some_and(|bounds| bounds.contains(&position))
+        {
+            PointerRegion::CodeInput
+        } else {
+            PointerRegion::Normal
+        }
     }
 }
 
 impl Render for AiInput {
-    /// 字标与卡片整体对纸居中、随纸伸缩;卡片自身尺寸仍独立。
+    /// Work 将字标与托盘整体居中,Code 在底部排列输入卡与卡外模型入口。
+    /// 两种布局使用同一份编辑状态,卡片增高与模式切换都保留草稿。
     ///
     /// 「有内容」在本模块计算,不再由根视图算好下传,与发送动作用
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
+        let mode = self.mode_switch.read(cx).current();
         let has_text = is_sendable(&self.state.read(cx).value());
-        let project_label = self.project.read(cx).label();
+        let surface = match mode {
+            Mode::Work => project_tray(
+                &self.state,
+                has_text,
+                &self.project,
+                self.project.read(cx).label(),
+                colors,
+            )
+            .into_any_element(),
+            Mode::Code => v_flex()
+                .w_full()
+                // 独立卡面自行画完整边框,模型入口在卡面外另占一行。
+                .child(
+                    input_card(&self.state, has_text, Mode::Code, colors)
+                        .border_color(rgba(colors.input_card_border)),
+                )
+                .child(
+                    h_flex()
+                        .debug_selector(|| "code-model-row".into())
+                        .w_full()
+                        .flex_none()
+                        .h(px(CARD_ICON_ROW_H))
+                        .mt(px(NAV_ITEM_INSET * 2.))
+                        .px(px(CARD_HORIZONTAL_PAD + CARD_BORDER_W))
+                        .justify_end()
+                        .child(model_selector(colors)),
+                )
+                .into_any_element(),
+        };
         let card = v_flex()
             .id("input-card")
             // 与 `id` 同值:测试要量卡片的位置与尺寸(见 `app/tests/input_card.rs`),
@@ -221,8 +285,7 @@ impl Render for AiInput {
             .debug_selector(|| "input-card".into())
             // 宽度由外层共享给字标与卡片;卡高与输入行为仍在独立盒子内。
             .w_full()
-            .mt(px(CARD_LOWER))
-            .mb(px(-CARD_LOWER))
+            .flex_none()
             // 点卡外任意处失焦(光标消失,卡片外观不变)。用 on_mouse_down_out:
             // 只响应「没点到卡」的按下,不拦卡本身的鼠标事件。
             //
@@ -230,34 +293,50 @@ impl Render for AiInput {
             // 底栏面板开关,输入卡也会失焦。按「点纸面才失焦」的语义那些不算纸面,但改它
             // 是行为变更而不是搬家,不在本次范围内。
             .on_mouse_down_out(|_, window, cx| window.blur(cx))
-            // 托盘包住整个输入卡,底部留出目录选择空间;背景与圆角由托盘统一绘制。
             // 整体在主内容浮层档,提示在 gpui-component 的 200 层,仍在最上。
-            .child(
-                deferred(project_tray(
-                    &self.state,
-                    has_text,
-                    &self.project,
-                    project_label,
-                    colors,
-                ))
-                .with_priority(CONTENT_FLOAT_PRIORITY),
-            );
+            .child(deferred(surface).with_priority(CONTENT_FLOAT_PRIORITY));
 
-        v_flex()
+        let column = v_flex()
             .flex_1()
             .min_w_0()
             .max_w(px(CARD_MAX_W))
-            .mx(px(CARD_MARGIN))
-            .mt(px(GROUP_LOWER))
-            .mb(px(-GROUP_LOWER))
-            .child(
-                div()
-                    .w_full()
-                    .mt(px(-WORDMARK_RAISE))
-                    .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
-                    .child(crate::wordmark::wordmark(colors)),
-            )
-            .child(card)
+            .mx(px(CARD_MARGIN));
+        match mode {
+            Mode::Work => column
+                .mt(px(GROUP_LOWER))
+                .mb(px(-GROUP_LOWER))
+                .child(
+                    div()
+                        .w_full()
+                        .mt(px(-WORDMARK_RAISE))
+                        .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
+                        .child(crate::wordmark::wordmark(colors)),
+                )
+                .child(card.mt(px(CARD_LOWER)).mb(px(-CARD_LOWER))),
+            Mode::Code => {
+                let measure = cx.entity();
+                column
+                    .relative()
+                    .h_full()
+                    .justify_end()
+                    .pb(px(CODE_CARD_BOTTOM_GAP))
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                let visible = bounds.intersect(&window.content_mask().bounds);
+                                // 只记本帧范围,不发 notify,避免测量触发额外布局。
+                                measure.update(cx, |input, _| {
+                                    input.code_column_bounds = Some(visible)
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(card)
+            }
+        }
     }
 }
 
@@ -387,7 +466,7 @@ fn project_tray(
         .rounded_t(px(CARD_RADIUS))
         .rounded_b(px(TRAY_RADIUS))
         .relative()
-        .child(input_card(input, has_text, colors))
+        .child(input_card(input, has_text, Mode::Work, colors))
         .child(project_picker(project, project_label, colors))
         .child(tray_outline(colors))
 }
@@ -606,14 +685,37 @@ fn project_picker_hit(
         )
 }
 
-/// 输入卡本体(卡面、描边、轻影、文本区与底部图标行)。宽度由外层约束。
-/// 描边由共享绘制层补齐,轻影只属于卡面,不让整个托盘浮起。
+/// 输入卡共用卡面、描边、轻影与编辑状态,宽度由外层约束。
+/// 在托盘内时描边由共享绘制层补齐;独立卡面由调用方设置边色。
+/// Work 的文字与工具栏分行,Code 将文字放在附件与发送按钮之间。
 fn input_card(
     input: &Entity<TextareaState>,
     has_text: bool,
+    mode: Mode,
     colors: &'static theme::Palette,
-) -> impl IntoElement {
-    v_flex()
+) -> Div {
+    // appearance(false) 保证引擎内边距为零,字号、行高与聚焦热区在两种布局间共用。
+    let editor = v_flex()
+        .debug_selector(|| "input-card-editor".into())
+        .min_w_0()
+        .cursor_text()
+        .child(
+            Textarea::new(input)
+                .appearance(false)
+                .p_0()
+                .text_size(px(14.))
+                .text_color(rgb(colors.card_ink))
+                .line_height(px(CARD_LINE_H)),
+        )
+        .on_mouse_down(MouseButton::Left, {
+            let input = input.clone();
+            move |_, window, cx| {
+                input.update(cx, |state, cx| state.focus(window, cx));
+                // 包含留白的编辑热区阻止卡外失焦处理,避免光标闪断。
+                cx.stop_propagation();
+            }
+        });
+    let card = v_flex()
         .debug_selector(|| "input-card-surface".into())
         .w_full()
         .rounded(px(CARD_RADIUS))
@@ -638,60 +740,51 @@ fn input_card(
         .border(px(CARD_BORDER_W))
         // 透明边只保留布局占位,共边不能在卡面与托盘上各叠一次。
         .border_color(rgba(0))
-        .px(px(CARD_HORIZONTAL_PAD))
-        .pb(px(CARD_BOTTOM_PAD))
-        // 文本输入区:appearance(false) 走生输入框(vendor 补丁保证引擎内边距为零,
-        // 见 CLAUDE.md 依赖铁律),留白全由卡片统一控制;行高补回 23px(引擎默认
-        // 1.25rem=20px,会让卡矮 3px)。
-        // 包裹层是点击热区:图标行以上的整片(顶留白+文本行+下方空白,约卡面上 2/3)按下即聚焦出光标,
-        // 不只文字基线;点在文字上时输入组件自会精确定位,这里的 focus 幂等不冲突。
-        // 竖向节奏改成常量了(见 `CARD_TOP_PAD` 那一段,那里记着总高怎么算、
-        // 以及「矮一点」该动哪一段)。引擎曾各塞 8px 内边距(卡高 141)已靠 vendor 补丁②
-        // 归零,勿再调 pb 补偿引擎。
-        .child(
-            v_flex()
-                .cursor_text()
-                .pt(px(CARD_TOP_PAD))
-                .pb(px(CARD_TEXT_SLACK))
-                .child(
-                    // Textarea 是 UI 层样式壳(Styled/appearance 可用);.small() 不再
-                    // 存在——appearance(false) 下尺寸本就被下面显式样式全覆盖,删之无视觉差
-                    Textarea::new(input)
-                        .appearance(false)
-                        .p_0()
-                        .text_size(px(14.))
-                        .text_color(rgb(colors.card_ink))
-                        .line_height(px(CARD_LINE_H)),
-                )
-                .on_mouse_down(MouseButton::Left, {
-                    let input = input.clone();
-                    move |_, window, cx| {
-                        input.update(cx, |state, cx| state.focus(window, cx));
-                        // 拦截冒泡:卡内点击不到纸的 on_mouse_down_out,不触发 blur 闪断
-                        cx.stop_propagation();
-                    }
-                }),
-        )
-        // 底部一行按中心对齐,让不同高度的附件、模型选择器与发送钮水平齐平。
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(16.))
-                // 附件图标走 card_icon,与托盘、模型入口共用卡面前景。
-                //
-                // 用加号不用回形针:Lucide paperclip 是四条平行斜线,缩到 13px 后抗锯齿把
-                // 四条线糊成一团实墨。附件加号在登记表上独立取 17px 盒与 1.2px 描边
-                // (见 `icon_asset.rs`),直线两侧干净、分量清楚。
-                .child(card_icon(
-                    icons::PLUS_ATTACHMENT,
-                    "添加附件",
-                    Placement::Top,
-                ))
-                .child(div().flex_1())
-                .child(model_selector(colors))
-                .child(send_button(input, has_text, colors)),
-        )
+        .px(px(CARD_HORIZONTAL_PAD));
+    // 附件盒与发送钮同为偶数尺寸,同行居中时不产生半像素取整偏差。
+    let attachment = card_icon(icons::PLUS_ATTACHMENT, "添加附件", Placement::Top);
+    match mode {
+        Mode::Work => card
+            .pb(px(CARD_BOTTOM_PAD))
+            .child(editor.pt(px(CARD_TOP_PAD)).pb(px(CARD_TEXT_SLACK)))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(CARD_CONTROL_GAP))
+                    .child(attachment)
+                    .child(div().flex_1())
+                    .child(model_selector(colors))
+                    .child(send_button(input, has_text, colors)),
+            ),
+        Mode::Code => {
+            // 卡内上下留白等量分配,让单行控件落在卡面中线,同时保留总高。
+            let vertical_pad = (CARD_TOP_PAD + CARD_BOTTOM_PAD) / 2.;
+            let editor_pad = (CARD_ICON_ROW_H - CARD_LINE_H) / 2.;
+            card.py(px(vertical_pad)).child(
+                h_flex()
+                    .w_full()
+                    .items_end()
+                    .gap(px(CARD_CONTROL_GAP))
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .h(px(CARD_ICON_ROW_H))
+                            .justify_center()
+                            .child(attachment),
+                    )
+                    // 中文空态墨迹略低于行盒中心;内衬反向补偿 1px,不改变编辑热区。
+                    // 多行仍按行高向上扩展,按钮留在底部。
+                    .child(
+                        editor
+                            .flex_1()
+                            .pt(px(editor_pad - 1.))
+                            .pb(px(editor_pad + 1.)),
+                    )
+                    .child(send_button(input, has_text, colors)),
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -700,6 +793,7 @@ mod tests {
     // 的巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
     use super::{is_sendable, AiInput};
     use crate::project::Project;
+    use crate::sidebar_panel::ModeSwitch;
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use gpui_component::input::InputEvent;
 
@@ -711,7 +805,8 @@ mod tests {
         let mut visual = cx.add_empty_window().clone();
         let input = visual.update(|window, cx| {
             let project = cx.new(|_| Project::new());
-            cx.new(|cx| AiInput::new(project, window, cx))
+            let mode_switch = cx.new(|_| ModeSwitch::new());
+            cx.new(|cx| AiInput::new(project, mode_switch, window, cx))
         });
         (input, visual)
     }

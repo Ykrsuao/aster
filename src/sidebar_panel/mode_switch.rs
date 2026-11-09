@@ -1,4 +1,5 @@
 //! 模式、选中项与滑块展示共用一个持久状态。元素卸载不会重建播放时钟。
+//! 面板与输入区共享这个状态,模式切换同时决定滑块位置与输入卡布局。
 //!
 //! 2026-10-15 复现过：Work 切 Chat 已完成，离开 Agent 再回来时，旧 ModeView 的
 //! 起点仍在 Work，而 AnimationElement 的时钟从零开始。只在面板 open 时复位
@@ -20,7 +21,7 @@ use crate::theme;
 const SLIDE_DURATION: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     Work,
     Code,
 }
@@ -47,7 +48,7 @@ struct Slide {
     started: Instant,
 }
 
-pub(super) struct ModeSwitch {
+pub(crate) struct ModeSwitch {
     current: Mode,
     selected: Option<PanelEntry>,
     slide: Option<Slide>,
@@ -55,13 +56,17 @@ pub(super) struct ModeSwitch {
 }
 
 impl ModeSwitch {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             current: Mode::Work,
             selected: Some(PanelEntry::NewChat),
             slide: None,
             was_shown: false,
         }
+    }
+
+    pub(crate) fn current(&self) -> Mode {
+        self.current
     }
 
     /// 切模式只换模式与滑块;两种模式排同样的入口行,选中项原样保留。
