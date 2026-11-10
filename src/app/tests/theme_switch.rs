@@ -53,15 +53,16 @@ fn assert_palette_is_painted(cx: &mut VisualTestContext, colors: &theme::Palette
 }
 
 #[gpui::test]
-fn settings_theme_choices_update_the_whole_window_without_rebuilding_views(
-    cx: &mut TestAppContext,
-) {
+fn settings_theme_choices_update_the_whole_window_and_preserve_the_draft(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
+    click_control(&mut cx, "input-card-editor");
+    let draft = "切换主题后继续编辑这段草稿";
+    cx.simulate_input(draft);
+    let focus = cx.update(|window, cx| window.focused(cx));
     reveal_top(&mut cx);
     let mut settings = appearance_window(&mut cx);
     let card = bounds(&mut cx, "input-card");
     let sidebar = bounds(&mut cx, "sidepanel");
-    let input = cx.read(|cx| app.read(cx).ai_input.clone());
     assert_palette_is_painted(&mut cx, &LIGHT);
 
     for (selector, mode, colors) in [
@@ -69,12 +70,12 @@ fn settings_theme_choices_update_the_whole_window_without_rebuilding_views(
         ("settings-theme-light", ThemeMode::Light, &LIGHT),
         ("settings-theme-dark", ThemeMode::Dark, &DARK),
     ] {
+        settings.update(|window, _| window.activate_window());
         select_theme(&mut settings, selector);
         wait(&mut cx, 32);
         cx.read(|cx| {
             assert_eq!(Theme::global(cx).mode, mode);
             assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
-            assert_eq!(app.read(cx).ai_input, input);
             assert_eq!(Theme::global(cx).caret, rgb(colors.caret).into());
             assert_eq!(
                 Theme::global(cx).muted_foreground,
@@ -85,6 +86,16 @@ fn settings_theme_choices_update_the_whole_window_without_rebuilding_views(
         assert_eq!(bounds(&mut cx, "input-card"), card);
         assert_eq!(bounds(&mut cx, "sidepanel"), sidebar);
         assert_palette_is_painted(&mut cx, colors);
+        cx.update(|window, _| window.activate_window());
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), focus);
+        cx.simulate_keystrokes("ctrl-a ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(draft),
+            "主题切换应保留输入框的草稿和焦点"
+        );
     }
 }
 

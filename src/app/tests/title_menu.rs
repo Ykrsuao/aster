@@ -57,9 +57,11 @@ fn assert_closed(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn settings_keeps_the_top_bar_open_and_preserves_the_current_page(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
+    click(&mut cx, "input-card-editor");
+    let draft = "从设置返回后继续编辑这段草稿";
+    cx.simulate_input(draft);
     reveal_top(&mut cx);
     let content = bounds(&mut cx, "content");
-    let input = cx.read(|cx| app.read(cx).ai_input.clone());
     let window_count = cx.read(|cx| cx.windows().len());
 
     click(&mut cx, "sign-in-label");
@@ -94,7 +96,6 @@ fn settings_keeps_the_top_bar_open_and_preserves_the_current_page(cx: &mut TestA
     assert_closed(&mut cx);
     cx.read(|cx| {
         assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
-        assert_eq!(app.read(cx).ai_input, input);
         assert_eq!(cx.windows().len(), window_count + 1, "设置应打开独立窗口");
     });
 
@@ -106,6 +107,15 @@ fn settings_keeps_the_top_bar_open_and_preserves_the_current_page(cx: &mut TestA
             .read(cx)
             .is_target_open());
     });
+    click(&mut cx, "input-card-editor");
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(draft),
+        "从设置窗口返回后主区草稿应仍然可编辑"
+    );
 }
 
 #[gpui::test]
@@ -150,7 +160,6 @@ fn settings_shortcut_works_without_input_focus_and_reuses_the_window(cx: &mut Te
 #[gpui::test]
 fn settings_shortcut_preserves_the_draft_and_closes_an_open_menu(cx: &mut TestAppContext) {
     let (app, mut main_cx) = open_app(cx);
-    let input = main_cx.read(|cx| app.read(cx).ai_input.clone());
     click(&mut main_cx, "input-card-editor");
     main_cx.simulate_input("保留这段草稿");
     let focus = main_cx.update(|window, cx| window.focused(cx));
@@ -178,9 +187,18 @@ fn settings_shortcut_preserves_the_draft_and_closes_an_open_menu(cx: &mut TestAp
     assert_closed(&mut main_cx);
     main_cx.read(|cx| {
         assert_eq!(cx.windows().len(), 2);
-        assert_eq!(app.read(cx).ai_input, input);
         assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
     });
+    click(&mut main_cx, "input-card-editor");
+    main_cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        main_cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("保留这段草稿"),
+        "从已展开菜单打开设置也应保留草稿"
+    );
 }
 
 #[gpui::test]

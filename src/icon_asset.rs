@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
     center_arrow, hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges,
-    with_stroke_width, HintSpec,
+    preserve_ring_edges, with_stroke_width, HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -59,11 +59,25 @@ macro_rules! catalog {
             PANEL_LEFT = "panel-left";
             PANEL_LEFT_FILLED = "panel-left-filled";
 
-            // ── 工作区标题(sidebar_panel/session_lists.rs);镜圈翻转,手柄静止 ──
+            // ── 工作区标题与项目页搜索;镜圈翻转,手柄静止 ──
             SEARCH = "search";
             SEARCH_HANDLE = "search-handle" => SearchHandle;
             SEARCH_LENS = "search-lens" => SearchLens;
-            LIST_SORT_DESCENDING = "list-sort-descending" @ 13., 1.2;
+            // 三条横线比搜索圆环更铺满绘制盒,缩小一档平衡两枚图标的视觉大小。
+            LIST_SORT_DESCENDING = "list-sort-descending" @ 12., 1.2;
+
+            // ── 聊天项目页(chat_projects.rs) ──
+            // 直接沿用组件库的 Lucide 原图，保留曲线与直线的接点和对称中轴。
+            // 排序沿用栏图标的默认 13px；文件夹使用 20px，其余操作图标使用 16px。
+            // 两个来源入口复用附件和托盘图标。
+            X_PROJECT = "x-project" @ 16. => PreserveGeometry;
+            FOLDER_PROJECT = "folder-project" @ 20. => PreserveGeometry;
+            ARROW_DOWN_UP = "arrow-down-up" => PreserveGeometry;
+            CHEVRON_RIGHT = "chevron-right" @ 16. => PreserveGeometry;
+            INFO = "info" @ 16. => PreserveGeometry;
+            BRAIN = "brain" @ 16. => PreserveGeometry;
+            // 空态同样保留原版积木轮廓，描边仍按显示像素控制。
+            BLOCKS = "blocks" @ 80., 1.5 => PreserveGeometry;
 
             // ── 顶栏窗控钮(title_bar.rs;自绘,24 网格、描边 2 与 Lucide 同规格,画 11px) ──
             WINDOW_MINIMIZE = "window-minimize" @ 11.;
@@ -89,17 +103,19 @@ macro_rules! catalog {
             USER_ROUND = "user-round";
 
             // ── 输入卡(ai_input.rs) ──
-            // 主操作箭头用14px盒与1.2px描边,栅格化时校准轮廓中心,不挤大26px工具行。
-            ARROW_UP = "arrow-up" @ 14., 1.2 => CenteredArrow;
-            // 卡外图标沿用托盘的 14px 规格,在附件的偶数宽度内对齐中轴。
-            LAPTOP = "laptop" @ 14.;
+            // 箭头与附件同用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
+            ARROW_UP = "arrow-up" @ 18., 1.2 => CenteredArrow;
+            // 15px 网格让屏幕圆角收在侧边内，避免 14px 吸附时圆角向外鼓出灰边。
+            LAPTOP = "laptop" @ 15.;
+            // 信息圆环与定时任务共用边缘分量,14px 盒内保留圆心和 i 的原始几何。
+            INFO_TRAY = "info-tray" @ 14. => PreserveRingEdges;
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
             CODE_XML = "code-xml";
 
             // 偶数盒与 26px 工具行同轴;保留几何避免中轴再被吸偏半像素。
-            PLUS_ATTACHMENT = "plus-attachment" @ 18., 1.2 => PreserveGeometry;
+            PLUS_ATTACHMENT = "plus-attachment" @ 18. => PreserveGeometry;
             // 三点的 17px 盒也作为目录行尾操作的共用命中尺寸。
             ELLIPSIS = "ellipsis" @ 17. => Dots;
             // 工作文件夹行的新建按钮使用完整原图,保持静态。
@@ -111,7 +127,7 @@ macro_rules! catalog {
             COMPUTER = "computer";
 
             // ── 多处共用 ──
-            // 下拉箭头:模型选择器与顶栏登录入口共用,比 chrome 图标小一号。
+            // 顶栏登录入口的下拉箭头,比 chrome 图标小一号。
             CHEVRON_DOWN = "chevron-down" @ 12.;
             // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";
@@ -131,6 +147,7 @@ enum Recipe {
     CenteredDots,
     CloseCross,
     RingEdges,
+    PreserveRingEdges,
     PreserveGeometry,
     CenteredArrow,
     SearchHandle,
@@ -220,6 +237,7 @@ pub fn load<B: AsRef<[u8]>>(
             Recipe::CenteredDots => hint_centered_dots(svg, prepared.spec),
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
+            Recipe::PreserveRingEdges => preserve_ring_edges(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),
             Recipe::CenteredArrow => center_arrow(svg, prepared.spec),
             _ => hint(svg, prepared.spec),

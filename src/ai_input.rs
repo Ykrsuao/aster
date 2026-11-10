@@ -138,7 +138,7 @@ pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 /// `app/tests/input_card.rs::the_input_card_stays_the_height_the_user_asked_for` 守。
 /// 三层缺一不可:少了编译期那条,把行高从 23 改成 30 会让成分与总高一起漂而测试全绿。
 pub(crate) const CARD_TOTAL_H: f32 = 159.;
-/// 底部图标行的高度 = 发送圆钮的直径,整行由它撑起来。
+/// 底部图标行的高度 = 圆角正方形发送按钮的边长,整行由它撑起来。
 ///
 /// 与发送钮共用同一个常量(而不是两处各写 26):它是本行最高的元素,悄悄改钮的大小
 /// 就会改卡的总高,那种改动不该无声无息。
@@ -235,7 +235,7 @@ impl AiInput {
     }
 
     /// 输入列与底部留白共用窄底缘入口,避免移到模型栏时把整个输入区顶走。
-    /// 当前页面是否挂载输入区由调用方判定,这里只读模式与实际可见范围。
+    /// 主区内容只在挂载输入卡时查询这里；卡内只判断模式与实际可见范围。
     pub(crate) fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
         if self.mode_switch.read(cx).current() == Mode::Code
             && self
@@ -298,7 +298,7 @@ impl Render for AiInput {
                                         .size(px(icons::box_px(icons::LAPTOP))),
                                 ),
                         )
-                        .child(model_selector(colors)),
+                        .child(model_label(colors)),
                 )
                 .into_any_element(),
         };
@@ -366,37 +366,20 @@ impl Render for AiInput {
     }
 }
 
-/// 模型选择器目前只是陈列入口,尚未接入任何模型配置。
-///
-/// 与附件、托盘共用卡面前景令牌,文字与下拉图标一起加深。
-fn model_selector(colors: &'static theme::Palette) -> impl IntoElement {
-    h_flex()
+/// 模型尚不可切换,与输入空态共用前景色,不显示下拉或悬停反馈。
+fn model_label(colors: &'static theme::Palette) -> impl IntoElement {
+    div()
         .id("model-selector")
         .debug_selector(|| "model-selector".into())
         .min_w_0()
-        .items_center()
-        .gap(px(4.))
-        .cursor_pointer()
-        .text_color(rgb(IconSurface::Card.idle(colors)))
-        .hover(move |s| s.text_color(rgb(IconSurface::Card.hovered(colors))))
-        .child(
-            // 常规字重保持小号文字的分量,不与旁边图标抢视线。
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_middle()
-                .text_size(px(TEXT_SIZE))
-                .child("Selecta Model"),
-        )
-        .child(
-            // 当前工具行已按中心对齐;旧的下移 2px 补偿会使下拉符号低于文字视觉中心。
-            div().child(
-                Icon::empty()
-                    .path(icons::CHEVRON_DOWN)
-                    .size(px(icons::box_px(icons::CHEVRON_DOWN))),
-            ),
-        )
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+        .text_size(px(TEXT_SIZE))
+        .line_height(px(TEXT_LINE_H))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(rgb(colors.text_placeholder))
+        .child("默认模型")
 }
 
 /// 草稿能否发送:去掉首尾空白后非空。
@@ -434,10 +417,10 @@ fn send_button(
     div()
         .id("send-button")
         .debug_selector(|| "send-button".into())
-        // 直径即底部图标行的高度(见 `CARD_ICON_ROW_H`),不再各写一份 26。
+        // 边长即底部图标行的高度(见 `CARD_ICON_ROW_H`),不再各写一份 26。
         .size(px(CARD_ICON_ROW_H))
         .flex_none()
-        .rounded_full()
+        .rounded(px(5.))
         .flex()
         .items_center()
         .justify_center()
@@ -475,7 +458,7 @@ fn send_button(
         })
 }
 
-/// 托盘是整张输入卡的底托,底部留出目录选择空间。
+/// 托盘是整张输入卡的底托,底部留出目录选择与信息图标的空间。
 /// 共用一张底色,输入卡底部圆角后方也属于托盘,两侧接缝才不会露出纸底。
 fn project_tray(
     input: &Entity<TextareaState>,
@@ -575,7 +558,7 @@ fn tray_outline(colors: &'static theme::Palette) -> impl IntoElement {
     .inset_0()
 }
 
-/// 工作文件夹选择入口直接放在托盘底部,只有图标与文字组可点。
+/// 工作文件夹入口与信息图标共用托盘底行,只有文件夹与文字组可点。
 /// 图标与文字着色路径不同,悬停联动用 group + 子元素带 id。
 fn project_picker(
     project: &Entity<Project>,
@@ -592,16 +575,32 @@ fn project_picker(
         + CARD_HORIZONTAL_PAD
         + (icons::box_px(icons::PLUS_ATTACHMENT) - icons::box_px(icons::FOLDER_TRAY)) / 2.
         - TRAY_HIT_HORIZONTAL_PAD;
-    // 外层撑满托盘、用内边距让出两侧衬距,点击组在其中按内容收缩。不在点击组上直接
-    // 写外边距:`max_w_full` 的 100% 不扣外边距,长名字会把组推出托盘右缘一个衬距。
+    // 点击组可以收窄,右侧信息位保持固定宽度;长名称只在两者之间的可用空间内截断。
     h_flex()
         .debug_selector(|| "project-picker".into())
         .w_full()
         .h(px(TRAY_BOTTOM_H))
         .flex_none()
-        .px(px(horizontal_pad))
+        .pl(px(horizontal_pad))
+        .pr(px(CARD_BORDER_W + CARD_HORIZONTAL_PAD))
+        .gap(px(NAV_ITEM_INSET * 2.))
         .items_center()
+        .justify_between()
         .child(project_picker_hit(project, has_project, label, colors))
+        .child(
+            h_flex()
+                .debug_selector(|| "project-tray-info".into())
+                .flex_none()
+                // 与发送按钮共用横向占位,信息图标位于它的正下方。
+                .w(px(CARD_ICON_ROW_H))
+                .justify_center()
+                .text_color(rgb(IconSurface::PanelLabel.idle(colors)))
+                .child(
+                    Icon::empty()
+                        .path(icons::INFO_TRAY)
+                        .size(px(icons::box_px(icons::INFO_TRAY))),
+                ),
+        )
 }
 
 /// 目录选择入口的点击组:图标与名称共用悬停底框,长名称收窄并在中段打点。
@@ -780,7 +779,7 @@ fn input_card(
                     .gap(px(CARD_CONTROL_GAP))
                     .child(attachment)
                     .child(div().flex_1())
-                    .child(model_selector(colors))
+                    .child(model_label(colors))
                     .child(send_button(input, has_text, colors)),
             ),
         Mode::Code => {

@@ -377,7 +377,22 @@ fn section_links_open_and_scroll_to_their_groups(cx: &mut TestAppContext) {
     f.cx.simulate_resize(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H)));
     frame(&mut f.cx);
 
-    for page in SettingsPage::all().filter(|page| !page.sections().is_empty()) {
+    for page in SettingsPage::all() {
+        select_page(&mut f.cx, page);
+        // 从实际正文枚举分组，再反查目录；不能只遍历目录而漏掉没有导航入口的正文。
+        let mut body_sections = Vec::new();
+        for index in 0.. {
+            let selector: &'static str = format!("settings-body-section-{index}").leak();
+            if f.cx.debug_bounds(selector).is_none() {
+                break;
+            }
+            body_sections.push(selector);
+        }
+        let toggle: &'static str = format!("{}-toggle", page.id()).leak();
+        if body_sections.is_empty() {
+            assert!(f.cx.debug_bounds(toggle).is_none(), "空态页不显示分组目录");
+            continue;
+        }
         select_page(
             &mut f.cx,
             if page == SettingsPage::General {
@@ -387,28 +402,32 @@ fn section_links_open_and_scroll_to_their_groups(cx: &mut TestAppContext) {
             },
         );
         // 调试接口要求静态选择器，每个导航目标只生成一次。
-        let toggle: &'static str = format!("{}-toggle", page.id()).leak();
         reveal(&mut f.cx, toggle, "settings-navigation");
         click(&mut f.cx, toggle);
-        for (index, &section) in page.sections().iter().enumerate() {
+        for (index, &body_selector) in body_sections.iter().enumerate() {
             let selector: &'static str = format!("{}-section-{index}", page.id()).leak();
-            let heading_selector: &'static str = format!("settings-section-{section}").leak();
             reveal(&mut f.cx, selector, "settings-navigation");
             click(&mut f.cx, selector);
             frame(&mut f.cx);
             frame(&mut f.cx);
             let viewport = bounds(&mut f.cx, "settings-scroll-content");
-            let heading = bounds(&mut f.cx, heading_selector);
+            let section = bounds(&mut f.cx, body_selector);
             assert!(
-                viewport.contains(&heading.center()),
-                "分组没有滚入视口：{} / {section}",
+                viewport.contains(&section.origin),
+                "分组标题没有滚入视口：{} / {index}",
                 page.title()
             );
             cx.read(|cx| {
                 assert_eq!(f.view.read(cx).page, page);
-                assert_eq!(f.view.read(cx).selected_section, Some(section));
+                assert_eq!(f.view.read(cx).selected_section, Some(index));
             });
         }
+        let extra_navigation: &'static str =
+            format!("{}-section-{}", page.id(), body_sections.len()).leak();
+        assert!(
+            f.cx.debug_bounds(extra_navigation).is_none(),
+            "目录不能登记没有正文的分组"
+        );
     }
 
     // 搜索结果显示期间，导航子项仍能清空搜索并定位到对应分组。

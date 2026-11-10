@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::Root;
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, time::Duration};
 
+mod chat_projects;
 mod edge_bars;
 mod input_card;
 mod left_panel;
@@ -59,6 +60,15 @@ fn app_with_project(
     cx: &mut TestAppContext,
     project: Entity<Project>,
 ) -> (Entity<AsterApp>, VisualTestContext) {
+    let chat_projects = cx.new(|_| crate::chat_projects::ChatProjects::new());
+    app_with_projects(cx, project, chat_projects)
+}
+
+fn app_with_projects(
+    cx: &mut TestAppContext,
+    project: Entity<Project>,
+    chat_projects: Entity<crate::chat_projects::ChatProjects>,
+) -> (Entity<AsterApp>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::settings::init(cx);
@@ -67,7 +77,7 @@ fn app_with_project(
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| AsterApp::with_project(window, project, cx));
+        let view = cx.new(|cx| AsterApp::with_projects(window, project, chat_projects, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

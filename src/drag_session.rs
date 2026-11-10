@@ -1,11 +1,11 @@
 //! 一轮拖拽的会话:把「拖拽调宽」的规则接到 gpui 事件上的那层接线。
 //!
 //! 规则本身在 [`crate::resize_drag`]——纯决策,不碰 `Context` / `Entity` / `Window`。
-//! 本模块只做三段接线,并让**「一轮拖拽该怎么改状态」只有一处编码**:
+//! 本模块集中三段接线与弹层准入,让**「一轮拖拽该怎么改状态」只有一处编码**:
 //!
 //! - **开始**:[`resize_handle`] —— 贴在面板被拖那条边上的透明热区,柄上按下左键即开一轮;
 //! - **进行**:`on_drag_move` —— 鼠标位置交给规则,动作落到显隐生命周期;
-//! - **结束**:两条 mouse-up 监听 + `on_drag_move` 里一条「左键已松」兜底。
+//! - **结束**:两条 mouse-up 监听 + `on_drag_move` 里一条「左键已松」兜底；弹层占用交互时立即结束旧轮。
 //!
 //! 两侧面板原先各写一份这三段(逐字相同,只在载荷类型与动作映射上不同),而
 //! 「松手没接住」正是真出过 bug 的地方:丢了松手事件就会让面板停在半开、或松手后
@@ -75,6 +75,7 @@
 //! 配错只可能「不响」,不可能响到别的宿主去。
 
 use gpui::*;
+use gpui_component::{ElementExt as _, GlobalState, WindowExt as _};
 
 use crate::resize_drag::ResizeAction;
 use crate::reveal::RevealHost;
@@ -106,8 +107,8 @@ const STRADDLE_PRIORITY: usize = crate::chrome::CONTENT_FLOAT_PRIORITY + 1;
 
 /// 柄中段的把手条:悬停时浅色出现,按住时加深(2026-10-28 用户要求,只给左面板)。
 ///
-/// 「按住」= 本轮拖拽进行中,由调用方从 [`crate::resize_drag::ResizeDrag::is_dragging`]
-/// 读出来传入。不靠悬停:拖到上下限后光标会离开柄,单靠悬停条就会在拖动途中熄掉;
+/// 「按住」= 本轮拖拽进行中,由 [`resize_handle`] 从宿主的拖动态派生。
+/// 不靠悬停:拖到上下限后光标会离开柄,单靠悬停条就会在拖动途中熄掉;
 /// 也不等拖拽真正开始:同日用户补充「按住左键就该是深色」,而 gpui 要移动超过 2px
 /// 才开始拖拽,所以一轮从按下算起(见 [`resize_handle`])。
 ///
@@ -116,14 +117,12 @@ const STRADDLE_PRIORITY: usize = crate::chrome::CONTENT_FLOAT_PRIORITY + 1;
 /// 越界部分、主内容白纸又后画盖在面板上,所以柄改走 `deferred`(层级见
 /// [`STRADDLE_PRIORITY`]):既不受裁切,也画在白纸之上,命中区也就同样骑线。
 ///
-/// `deferred` 不带裁切,代价有两条:
-/// - 面板可见宽度不足一个柄宽时,柄的左半会越出面板、落到左柱上——所以调用方在
-///   那时不渲染柄(见 `SidebarPanel::render`);
-/// - 它的命中排在所有非 deferred 元素与第一轮 deferred 之上。将来启用 gpui-component
-///   的弹窗/抽屉时,遮罩画得比柄高、命中却在柄之下,柄会隔着遮罩被按到,届时要在
-///   遮罩期间不渲染柄。
+/// `deferred` 不带裁切,显示资格由本模块统一处理:
+/// - 面板可见宽度不足一个柄宽时,柄的左半会越出面板、落到左柱上,所以不渲染柄;
+/// - 它的命中排在所有非 deferred 元素与第一轮 deferred 之上。弹层遮罩画得比柄高,
+///   命中却可能在柄之下,所以弹层占用期间不渲染柄,并在持久宿主上结束旧拖拽。
 #[derive(Clone, Copy)]
-pub(crate) enum Grip {
+enum Grip {
     Idle,
     Dragging,
 }
@@ -174,20 +173,30 @@ impl Render for PanelResizeDrag {
 /// 收到本轮余下的移动与松手(反向拉开就发生在这个窗口里)。
 ///
 /// 拖动态([`ResizeHost::is_dragging`])只在按下([`resize_handle`])与结束(这里的三格
-/// 守卫)两处翻转,两处都自己 `notify`:两者都不改宽度。gpui 眼下在按下与松手后会顺手
+/// 守卫或弹层中断)两处翻转,两处都自己 `notify`:两者都不改宽度。gpui 眼下在按下与松手后会顺手
 /// 刷新整窗,但那是实现细节(理由同下面「仍然三条都留」),不拿它当重绘依据。中间的移动
 /// 只推进锚点阶段、不改拖动态(由 `resize_drag` 的测试守)。
 pub(crate) fn track_resize<H>(entity: &Entity<H>, surface: Div) -> Div
 where
     H: ResizeHost,
 {
+    let admission = entity.clone();
     let resize = entity.clone();
     let release_in = entity.clone();
     let release_out = entity.clone();
     surface
-        .on_drag_move::<H::Drag>(move |event, _, cx| {
+        .on_prepaint(move |_, window, cx| {
+            // 柄可能已随面板卸载；弹层出现时仍须在根表面结束旧轮,不能等下一次移动。
+            if interaction_blocked(window, cx) {
+                admission.update(cx, stop);
+            }
+        })
+        .on_drag_move::<H::Drag>(move |event, window, cx| {
             // 第三格:mouse-up 没送到时,只有这里还看得出左键已经松了。
-            if event.event.pressed_button != Some(MouseButton::Left) {
+            // 同时核对实时弹层事实,补上弹层打开后新一帧尚未兑现的事件间隙。
+            if event.event.pressed_button != Some(MouseButton::Left)
+                || interaction_blocked(window, cx)
+            {
                 resize.update(cx, stop);
                 return;
             }
@@ -215,13 +224,18 @@ where
         })
 }
 
-/// 三格守卫共用的结束动作:结束本轮,拖动态若因此翻转就重绘。
+/// 三格守卫与弹层中断共用的结束动作:结束本轮,拖动态若因此翻转就重绘。
 fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
     let was_dragging = host.is_dragging();
     host.stop_drag();
     if was_dragging {
         cx.notify();
     }
+}
+
+/// 读取弹层本身持有的注册事实,不另存会漏掉关闭或卸载的开合标记。
+fn interaction_blocked(window: &mut Window, cx: &mut App) -> bool {
+    GlobalState::is_in_deferred_context(cx) || window.has_active_dialog(cx)
 }
 
 /// 拖拽柄:骑在面板右缘上的透明热区,中段带把手条(见 [`Grip`])。
@@ -239,9 +253,10 @@ fn stop<H: ResizeHost>(host: &mut H, cx: &mut Context<H>) {
 ///
 /// 返回**不透明元素**:柄的形状既然已经是接口的一部分,就不给调用方再叠样式的机会
 /// (同 `chrome::chrome_icon` 那条)。
+/// 可见宽度来自宿主本帧的显隐样本;是否放得下柄、弹层是否占用交互和把手条深浅都在本模块决定。
 pub(crate) fn resize_handle<H>(
     id: &'static str,
-    grip: Grip,
+    visible_width: f32,
     entity: &Entity<H>,
     begin: impl Fn(&mut H, &mut Context<H>) + 'static,
     colors: &'static theme::Palette,
@@ -249,44 +264,91 @@ pub(crate) fn resize_handle<H>(
 where
     H: ResizeHost,
 {
-    let host = entity.clone();
-    let bar = div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
-    let bar = match grip {
-        Grip::Idle => bar
-            .bg(rgb(colors.resize_grip))
-            .invisible()
-            .group_hover(id, |s| s.visible()),
-        Grip::Dragging => bar.bg(rgb(colors.resize_grip_active)),
-    };
-    let handle = div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .group(id)
-        .absolute()
-        .top_0()
-        // 柄中线落在面板右缘上(见 [`Grip`])。
-        .right(px(-HANDLE_W / 2.))
-        .h_full()
-        .w(px(HANDLE_W))
-        .flex()
-        .items_center()
-        // 横向用整像素内缩而不是 justify_center,理由见 `GRIP_W`。
-        .pl(px(GRIP_INSET))
-        .cursor_col_resize()
-        .occlude()
-        .child(bar)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            host.update(cx, |host, cx| {
-                let was_dragging = host.is_dragging();
-                begin(host, cx);
-                if host.is_dragging() != was_dragging {
-                    cx.notify();
+    ResizeHandle {
+        id,
+        visible_width,
+        entity: entity.clone(),
+        begin,
+        colors,
+    }
+}
+
+#[derive(IntoElement)]
+struct ResizeHandle<H: ResizeHost, F: Fn(&mut H, &mut Context<H>) + 'static> {
+    id: &'static str,
+    visible_width: f32,
+    entity: Entity<H>,
+    begin: F,
+    colors: &'static theme::Palette,
+}
+
+impl<H, F> RenderOnce for ResizeHandle<H, F>
+where
+    H: ResizeHost,
+    F: Fn(&mut H, &mut Context<H>) + 'static,
+{
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.visible_width < HANDLE_W || interaction_blocked(window, cx) {
+            return Empty.into_any_element();
+        }
+        let Self {
+            id,
+            entity,
+            begin,
+            colors,
+            ..
+        } = self;
+        let grip = if entity.read(cx).is_dragging() {
+            Grip::Dragging
+        } else {
+            Grip::Idle
+        };
+        let drag_host = entity.clone();
+        let bar = div().w(px(GRIP_W)).h(px(GRIP_H)).rounded_full();
+        let bar = match grip {
+            Grip::Idle => bar
+                .bg(rgb(colors.resize_grip))
+                .invisible()
+                .group_hover(id, |s| s.visible()),
+            Grip::Dragging => bar.bg(rgb(colors.resize_grip_active)),
+        };
+        let handle = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .group(id)
+            .absolute()
+            .top_0()
+            // 柄中线落在面板右缘上(见 [`Grip`])。
+            .right(px(-HANDLE_W / 2.))
+            .h_full()
+            .w(px(HANDLE_W))
+            .flex()
+            .items_center()
+            // 横向用整像素内缩而不是 justify_center,理由见 `GRIP_W`。
+            .pl(px(GRIP_INSET))
+            .cursor_col_resize()
+            .occlude()
+            .child(bar)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if interaction_blocked(window, cx) {
+                    entity.update(cx, stop);
+                    return;
                 }
+                entity.update(cx, |host, cx| {
+                    let was_dragging = host.is_dragging();
+                    begin(host, cx);
+                    if host.is_dragging() != was_dragging {
+                        cx.notify();
+                    }
+                });
+            })
+            .on_drag(<H::Drag as Default>::default(), move |_, _, window, cx| {
+                if interaction_blocked(window, cx) {
+                    drag_host.update(cx, stop);
+                }
+                cx.new(|_| <H::Drag as Default>::default())
             });
-        })
-        .on_drag(<H::Drag as Default>::default(), |_, _, _, cx| {
-            cx.new(|_| <H::Drag as Default>::default())
-        });
-    // 外层 deferred 只负责把柄推到第二轮,理由见 `STRADDLE_PRIORITY`。
-    deferred(deferred(handle).with_priority(STRADDLE_PRIORITY))
+        // 外层 deferred 只负责把柄推到第二轮,理由见 `STRADDLE_PRIORITY`。
+        deferred(deferred(handle).with_priority(STRADDLE_PRIORITY)).into_any_element()
+    }
 }

@@ -1,5 +1,6 @@
-//! 模式、选中项与滑块展示共用一个持久状态。元素卸载不会重建播放时钟。
-//! 面板与输入区共享这个状态,模式切换同时决定滑块位置与输入卡布局。
+//! 模式、选中项、变更通知与滑块展示共用一个持久状态。元素卸载不会重建播放时钟。
+//! 面板、输入区与主区内容共享这个状态，模式决定输入卡布局，入口选择决定主区内容。
+//! 选择实际变化时只通知这个状态实体，调用方无需再为读者补发通知。
 //!
 //! 2026-10-15 复现过：Work 切 Chat 已完成，离开 Agent 再回来时，旧 ModeView 的
 //! 起点仍在 Work，而 AnimationElement 的时钟从零开始。只在面板 open 时复位
@@ -69,10 +70,15 @@ impl ModeSwitch {
         self.current
     }
 
+    /// 主区与入口行读取同一选中项，避免项目页和左面板的选中效果不同步。
+    pub(crate) fn selected(&self) -> Option<PanelEntry> {
+        self.selected
+    }
+
     /// 切模式只换模式与滑块;两种模式排同样的入口行,选中项原样保留。
-    pub(super) fn set_mode(&mut self, mode: Mode, cx: &App) -> bool {
+    pub(super) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.current == mode {
-            return false;
+            return;
         }
 
         // 连续切换仍从旧模式的端点起步，不改成从屏上瞬时位置续走。
@@ -81,16 +87,16 @@ impl ModeSwitch {
             started: cx.background_executor().now(),
         });
         self.current = mode;
-        true
+        cx.notify();
     }
 
-    pub(super) fn select_entry(&mut self, selected: Option<PanelEntry>) -> bool {
+    pub(super) fn select_entry(&mut self, selected: Option<PanelEntry>, cx: &mut Context<Self>) {
         if self.selected == selected {
-            return false;
+            return;
         }
 
         self.selected = selected;
-        true
+        cx.notify();
     }
 
     /// 每次宿主渲染都经过这里，包括切页或面板关闭而没有切换器元素的那一帧。

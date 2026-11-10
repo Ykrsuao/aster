@@ -67,6 +67,15 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
         settle(&mut cx);
         let card = bounds(&mut cx, "input-card");
         for x in [card.left() + px(1.), card.right() - px(1.)] {
+            cx.read(|cx| {
+                assert_eq!(
+                    app.read(cx)
+                        .main_content
+                        .pointer_region(point(x, px(height - 7.)), cx),
+                    PointerRegion::CodeInput,
+                    "当前挂载的 Code 输入列应提供窄底缘保护"
+                );
+            });
             for distance in [30., 20., 7.] {
                 cx.simulate_mouse_move(point(x, px(height - distance)), None, Modifiers::none());
             }
@@ -86,12 +95,24 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
         (outside_x, None, Page::Agent),
         (input_x, Some("panel-mode-work"), Page::Agent),
         (input_x, Some("panel-mode-code"), Page::Workbench),
+        (input_x, None, Page::Library),
+        (input_x, None, Page::Schedule),
     ] {
         if let Some(mode) = mode {
             click_control(&mut cx, mode);
         }
-        router.update(&mut cx, |router, cx| router.go_to(page, cx));
+        cx.update(|_, cx| {
+            router.update(cx, |router, cx| router.go_to(page, cx));
+            assert_eq!(
+                app.read(cx)
+                    .main_content
+                    .pointer_region(point(x, px(593.)), cx),
+                PointerRegion::Normal,
+                "路由通知还没触发重画时，主区也不能继续使用隐藏输入卡的几何"
+            );
+        });
         settle(&mut cx);
+        assert_eq!(cx.debug_bounds("input-card").is_some(), page == Page::Agent);
         for distance in [30., 20.] {
             cx.simulate_mouse_move(point(x, px(600. - distance)), None, Modifiers::none());
         }

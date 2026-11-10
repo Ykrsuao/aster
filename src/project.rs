@@ -1,18 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use futures::future::LocalBoxFuture;
 use gpui::*;
 
-use crate::folder_picker::{pick_folder, PickOutcome};
-
-/// 目录选择器这条缝的形状:给它窗口与起始目录,回来恰好一个结局。
-///
-/// **是 `Box<dyn Fn>` 而不是裸 `fn` 指针**(2026-09-20 改):fn 指针不能捕获,测试替身要
-/// 把「待兑现的请求队列」交给流程,只能塞进 `cx.set_global` 再从 `cx.global()` 取回——为一个
-/// 测试替身引入全局单例,而且构造实例还得靠子模块可见性写私有字段。现在替身直接捕获队列,
-/// 注入口是 [`Project::with_picker`] 这个正经构造入口。
-type FolderPicker =
-    Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
+use crate::folder_picker::{pick_folder, FolderPicker, PickOutcome};
 
 /// 已添加的工作文件夹与当前选择:点输入卡下方的项目托盘直接弹系统目录选择框,
 /// 新目录加入工作区列表并在托盘选中;托盘图标此时变 ×,点它只清掉当前选择。

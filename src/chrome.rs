@@ -443,7 +443,7 @@ impl RenderOnce for ChromeNav {
 }
 
 /// 输入卡上的可点图标:与 [`chrome_icon`] 共用提示,带按卡面取色的圆角悬停底框。
-/// 附件、模型选择器与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
+/// 附件与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
 pub fn card_icon(
     path: &'static str,
     tooltip: &'static str,

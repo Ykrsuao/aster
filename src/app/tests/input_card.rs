@@ -28,7 +28,7 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
         attachment.center().x,
         "Laptop 应位于附件按钮正下方"
     );
-    // 模型文字使用分数行高,布局取整最多造成半像素的中心差。
+    // 图标与文字在工具行中居中,允许布局取整带来的半像素差。
     assert!(
         (laptop.center().y - model.center().y).abs() <= px(0.5),
         "Laptop 应与模型选择处于同一水平线"
@@ -95,16 +95,16 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
 /// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。
 #[gpui::test]
 fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestAppContext) {
-    let (app, mut cx) = open_app(cx);
+    let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let work_single_height = bounds(&mut cx, "input-card-surface").size.height;
     click_control(&mut cx, "panel-mode-code");
     wait(&mut cx, 32);
-    let input = cx.read(|cx| app.read(cx).ai_input.clone());
     let empty_card = bounds(&mut cx, "input-card");
     let code_single_height = bounds(&mut cx, "input-card-surface").size.height;
     click_control(&mut cx, "input-card-editor");
-    cx.simulate_input("第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行");
+    let draft = "第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行";
+    cx.simulate_input(draft);
     wait(&mut cx, 32);
     let tall_card = bounds(&mut cx, "input-card");
     assert!(tall_card.size.height > empty_card.size.height);
@@ -122,7 +122,15 @@ fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestApp
             tall_card.size.height - empty_card.size.height,
             "切换模式只改变布局,已有多行草稿的增高量应保持一致"
         );
-        cx.read(|cx| assert_eq!(app.read(cx).ai_input, input));
+        click_control(&mut cx, "input-card-editor");
+        cx.simulate_keystrokes("ctrl-a ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(draft),
+            "切换模式后应能从输入框复制出原来的完整草稿"
+        );
     }
     // 输入列下方使用窄入口,推到最底部才主动唤出底栏。
     for y in [893., 894.] {

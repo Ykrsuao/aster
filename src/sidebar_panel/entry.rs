@@ -15,7 +15,7 @@ use crate::theme;
 ///
 /// 定时任务不在这里,它是左柱知识库下方的一枚图标(见 `sidebar.rs::sidebar_rail`)。
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub(super) enum PanelEntry {
+pub(crate) enum PanelEntry {
     NewChat,
     Projects,
 }

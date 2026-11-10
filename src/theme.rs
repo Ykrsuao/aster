@@ -28,6 +28,9 @@ pub struct Palette {
     /// 禁用时组件将底槽减半透明，圆点保持实色，仍需清楚区分两者。
     pub settings_switch_bg: u32,
     pub settings_switch_thumb: u32,
+    /// 项目次级操作保持可见的实色底，弹层遮罩将表单与页面区分开。
+    pub project_control_bg: u32,
+    pub dialog_overlay: u32,
     // 三层表面及控件的可见边界,布局不参与主题切换。
     pub app_bg: u32,
     pub chrome_bg: u32,
@@ -110,6 +113,8 @@ pub const LIGHT: Palette = Palette {
     settings_control_bg: 0xF3F3F3,
     settings_switch_bg: 0xB8B8B8,
     settings_switch_thumb: 0xFFFFFF,
+    project_control_bg: 0xF3F3F3,
+    dialog_overlay: 0x00000066,
     app_bg: 0xECECEC,
     chrome_bg: 0xECECEC,
     content_bg: 0xFFFFFF,
@@ -180,6 +185,8 @@ pub const DARK: Palette = Palette {
     settings_control_bg: 0x282828,
     settings_switch_bg: 0x646464,
     settings_switch_thumb: 0xB8B8B8,
+    project_control_bg: 0x303030,
+    dialog_overlay: 0x00000066,
     app_bg: 0x181818,
     chrome_bg: 0x181818,
     content_bg: 0x252525,
@@ -308,6 +315,7 @@ fn apply_resolved(mode: ThemeMode, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.background = rgb(colors.content_bg).into();
         theme.foreground = rgb(colors.card_ink).into();
+        theme.overlay = rgba(colors.dialog_overlay).into();
         // 菜单的鼠标悬停与键盘高亮共用面板行配色，随主题同步更新。
         theme.accent = rgb(colors.row_bg_hover).into();
         theme.accent_foreground = rgb(colors.panel_text).into();
@@ -519,6 +527,7 @@ mod tests {
                 ("提示", colors.tooltip_text, colors.tooltip_bg),
                 ("设置正文", colors.panel_text, colors.content_bg),
                 ("设置控件", colors.panel_text, colors.settings_control_bg),
+                ("项目次级操作", colors.card_ink, colors.project_control_bg),
                 ("发送", colors.send_fg, colors.send_bg),
                 ("发送悬停", colors.send_fg, colors.send_bg_hover),
                 ("发送按下", colors.send_fg, colors.send_bg_active),

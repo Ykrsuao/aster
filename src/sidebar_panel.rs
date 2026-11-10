@@ -10,8 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use entry::{entry_rows, PanelEntry};
-use gpui::{prelude::FluentBuilder, *};
+use entry::entry_rows;
+pub(crate) use entry::PanelEntry;
+use gpui::*;
 use gpui_component::v_flex;
 use mode_switch::{mode_switcher, ModeView};
 pub(crate) use mode_switch::{Mode, ModeSwitch};
@@ -170,16 +171,8 @@ impl SidebarPanel {
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        let changed = self.mode_switch.update(cx, |state, cx| {
-            let changed = state.set_mode(mode, cx);
-            if changed {
-                cx.notify();
-            }
-            changed
-        });
-        if changed {
-            cx.notify();
-        }
+        self.mode_switch
+            .update(cx, |state, cx| state.set_mode(mode, cx));
     }
 
     fn toggle_workspace(&mut self, cx: &mut Context<Self>) {
@@ -194,17 +187,10 @@ impl SidebarPanel {
         cx.notify();
     }
 
-    /// 选中一项入口。与 [`Self::set_mode`] 同一个形状:转移在 `ModeSwitch` 里,「要不要
-    /// 重绘」的判据在这里。原先渲染侧的点击回调直接改 `p.mode_switch` + 自己 notify,
-    /// 于是同一条规矩(改了才重绘)在界面一侧又写了一遍——`ModeSwitch` 的字段不该从
-    /// 界面一侧拆开写。
+    /// 入口选择与通知由共享状态一起完成，主区与面板依靠同一状态的通知更新。
     fn select_entry(&mut self, entry: PanelEntry, cx: &mut Context<Self>) {
-        if self
-            .mode_switch
-            .update(cx, |state, _| state.select_entry(Some(entry)))
-        {
-            cx.notify();
-        }
+        self.mode_switch
+            .update(cx, |state, cx| state.select_entry(Some(entry), cx));
     }
 
     /// 文件夹行的新建:把该目录选为工作文件夹(托盘随之更新),并亮起新建入口。
@@ -292,9 +278,6 @@ impl Render for SidebarPanel {
             &self.collapsed_workspace_folders,
         );
         reveal::compose(self, window, cx, |panel, shown| {
-            // 骑线的柄不受面板裁切(见 `drag_session::Grip`):收起动画末段可见宽度不足
-            // 一个柄宽时,柄的左半会越出面板落到左柱上,那几帧干脆不画柄。
-            let handle_fits = shown.size() >= drag_session::HANDLE_W;
             shown.surface(|| {
                 // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。
                 div()
@@ -306,19 +289,13 @@ impl Render for SidebarPanel {
                     // `drag_session::track_resize`(柄会随面板收起卸载,挂自己身上就收不到松手)。
                     // 柄骑线后以 deferred 画在面板内容之上;滚动条向内让开一格
                     // (`scrollbar::EDGE_GAP`),两者命中区不再重叠。
-                    .when(handle_fits, |panel_el| {
-                        panel_el.child(drag_session::resize_handle(
-                            "sidepanel-resize-handle",
-                            if panel.resize.is_dragging() {
-                                drag_session::Grip::Dragging
-                            } else {
-                                drag_session::Grip::Idle
-                            },
-                            &entity,
-                            |panel, _| panel.resize.begin(),
-                            colors,
-                        ))
-                    })
+                    .child(drag_session::resize_handle(
+                        "sidepanel-resize-handle",
+                        shown.size(),
+                        &entity,
+                        |panel, _| panel.resize.begin(),
+                        colors,
+                    ))
                     .child(panel_body(
                         panel.view(page, mode),
                         &entity,

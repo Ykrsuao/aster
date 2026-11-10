@@ -54,7 +54,6 @@ const CONTENT_INSET: f32 = INSET * 2.;
 const SETTING_TEXT_SIZE: f32 = TEXT_SIZE + 1.;
 const SETTING_LINE_H: f32 = TEXT_LINE_H + 1.;
 const CONTROL_H: f32 = INSET * 1.75;
-type SectionAnchors = HashMap<&'static str, ScrollAnchor>;
 
 #[derive(Default)]
 struct SettingsWindowHandle(Option<WindowHandle<Root>>);
@@ -208,26 +207,6 @@ impl SettingsPage {
         }
     }
 
-    fn sections(self) -> &'static [&'static str] {
-        match self {
-            Self::General => &["权限", "常规", "编辑器", "通知", "关于"],
-            Self::Appearance => &["视觉风格", "字体"],
-            Self::Voice => &["语音"],
-            Self::Storage => &["本地存储"],
-            Self::Configuration => &["模型配置"],
-            Self::Personalization => &["个性化"],
-            Self::Shortcuts => &["输入与编辑"],
-            Self::ComputerUse => &["电脑操控"],
-            Self::Browser => &["浏览器"],
-            Self::Git => &["版本控制"],
-            Self::Plugins
-            | Self::Hooks
-            | Self::Connections
-            | Self::Environments
-            | Self::Worktrees => &[],
-        }
-    }
-
     fn description(self) -> &'static str {
         match self {
             Self::General => "权限、文件打开位置、语言、编辑器、发送快捷键与通知",
@@ -279,9 +258,9 @@ impl SettingsPage {
 struct SettingsWindow {
     page: SettingsPage,
     expanded_pages: HashSet<SettingsPage>,
-    selected_section: Option<&'static str>,
-    pending_section: Option<&'static str>,
-    section_anchors: SectionAnchors,
+    selected_section: Option<usize>,
+    pending_section: Option<usize>,
+    page_contents: HashMap<SettingsPage, pages::PageContent>,
     search: Entity<InputState>,
     scroll: ScrollHandle,
     navigation_scroll: ScrollHandle,
@@ -305,16 +284,15 @@ impl SettingsWindow {
         })
         .detach();
         let scroll = ScrollHandle::new();
-        let section_anchors = SettingsPage::all()
-            .flat_map(SettingsPage::sections)
-            .map(|&title| (title, ScrollAnchor::for_handle(scroll.clone())))
+        let page_contents = SettingsPage::all()
+            .map(|page| (page, pages::PageContent::new(page, scroll.clone())))
             .collect();
         Self {
             page: SettingsPage::default(),
             expanded_pages: HashSet::new(),
             selected_section: None,
             pending_section: None,
-            section_anchors,
+            page_contents,
             search,
             scroll,
             navigation_scroll: ScrollHandle::new(),
@@ -334,7 +312,7 @@ impl SettingsWindow {
     fn select_section(
         &mut self,
         page: SettingsPage,
-        section: &'static str,
+        section: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -351,6 +329,7 @@ impl SettingsWindow {
     ) -> impl IntoElement {
         let selected = self.page == page && self.selected_section.is_none();
         let expanded = self.expanded_pages.contains(&page);
+        let has_sections = self.page_contents[&page].section_titles().len() > 0;
         let item = Button::new(page.id())
             .debug_selector(move || page.id().into())
             .accessibility_label(page.title())
@@ -396,7 +375,7 @@ impl SettingsWindow {
                         div()
                             .size(px(CONTROL_H - NAV_ITEM_INSET * 2.))
                             .flex_none()
-                            .when(!page.sections().is_empty(), |slot| {
+                            .when(has_sections, |slot| {
                                 slot.child(
                                     Button::new(SharedString::from(format!(
                                         "{}-toggle",
@@ -457,9 +436,11 @@ impl SettingsWindow {
                                 .border_color(rgba(colors.settings_border)),
                         )
                         .child(v_flex().flex_1().min_w_0().children(
-                            page.sections().iter().enumerate().map(|(index, &section)| {
-                                self.navigation_section(page, index, section, colors, cx)
-                            }),
+                            self.page_contents[&page].section_titles().enumerate().map(
+                                |(index, section)| {
+                                    self.navigation_section(page, index, section, colors, cx)
+                                },
+                            ),
                         )),
                 )
             })
@@ -473,7 +454,7 @@ impl SettingsWindow {
         colors: &'static theme::Palette,
         cx: &Context<Self>,
     ) -> Button {
-        let selected = self.page == page && self.selected_section == Some(section);
+        let selected = self.page == page && self.selected_section == Some(index);
         Button::new(SharedString::from(format!("{}-section-{index}", page.id())))
             .debug_selector(move || format!("{}-section-{index}", page.id()))
             .accessibility_label(format!("{}：{section}", page.title()))
@@ -518,7 +499,7 @@ impl SettingsWindow {
                     .child(section),
             )
             .on_click(cx.listener(move |settings, _, window, cx| {
-                settings.select_section(page, section, window, cx);
+                settings.select_section(page, index, window, cx);
             }))
     }
 
@@ -667,7 +648,7 @@ impl Render for SettingsWindow {
         let searching = !query.trim().is_empty();
         if let Some(section) = self.pending_section.take().filter(|_| !searching) {
             // 分组先完成本帧布局，再读取锚点，切页时不会使用旧页面的位置。
-            self.section_anchors[section].scroll_to(window, cx);
+            self.page_contents[&self.page].scroll_to(section, window, cx);
             let view = cx.entity().downgrade();
             let page = self.page;
             window.on_next_frame(move |_, cx| {
@@ -714,7 +695,8 @@ impl Render for SettingsWindow {
                             .child(if searching {
                                 self.search_results(&query, colors, cx).into_any_element()
                             } else {
-                                pages::content(self.page, colors, &self.section_anchors, cx)
+                                self.page_contents[&self.page]
+                                    .render(colors, cx)
                                     .into_any_element()
                             }),
                     ),

@@ -5,21 +5,23 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{
-    div, px, size, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    div, px, size, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
 };
 
 use super::{Mode, ModeSwitch, ModeView, PanelEntry};
 
 struct Host {
-    mode_switch: ModeSwitch,
+    mode_switch: Entity<ModeSwitch>,
     shown: bool,
     output: Rc<Cell<Option<ModeView>>>,
 }
 
 impl Render for Host {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.mode_switch.present(self.shown, window, cx);
+        let view = self
+            .mode_switch
+            .update(cx, |state, cx| state.present(self.shown, window, cx));
         self.output.set(Some(view));
         div()
             .size_full()
@@ -36,6 +38,7 @@ impl Render for Host {
 
 struct Mounted {
     host: Entity<Host>,
+    mode_switch: Entity<ModeSwitch>,
     visual: VisualTestContext,
     output: Rc<Cell<Option<ModeView>>>,
 }
@@ -43,11 +46,13 @@ struct Mounted {
 impl Mounted {
     fn new(cx: &mut TestAppContext) -> Self {
         cx.update(|cx| cx.set_reduce_motion(false));
+        let mode_switch = cx.new(|_| ModeSwitch::new());
         let output = Rc::new(Cell::new(None));
         let window = cx.open_window(size(px(240.), px(80.)), {
+            let mode_switch = mode_switch.clone();
             let output = output.clone();
             move |_, _| Host {
-                mode_switch: ModeSwitch::new(),
+                mode_switch,
                 shown: true,
                 output,
             }
@@ -56,6 +61,7 @@ impl Mounted {
         cx.run_until_parked();
         Self {
             host,
+            mode_switch,
             visual: VisualTestContext::from_window(window.into(), cx),
             output,
         }
@@ -65,24 +71,15 @@ impl Mounted {
         self.output.get().expect("必须已经经过真实 render")
     }
 
-    fn set_mode(&mut self, mode: Mode) -> bool {
-        self.host.update(&mut self.visual, |host, cx| {
-            let changed = host.mode_switch.set_mode(mode, cx);
-            if changed {
-                cx.notify();
-            }
-            changed
-        })
+    fn set_mode(&mut self, mode: Mode) {
+        self.mode_switch
+            .update(&mut self.visual, |state, cx| state.set_mode(mode, cx));
     }
 
-    fn select(&mut self, selected: Option<PanelEntry>) -> bool {
-        self.host.update(&mut self.visual, |host, cx| {
-            let changed = host.mode_switch.select_entry(selected);
-            if changed {
-                cx.notify();
-            }
-            changed
-        })
+    fn select(&mut self, selected: Option<PanelEntry>) {
+        self.mode_switch.update(&mut self.visual, |state, cx| {
+            state.select_entry(selected, cx);
+        });
     }
 
     fn show(&mut self, shown: bool) {
@@ -144,12 +141,25 @@ fn starts_in_work_without_scheduling_slider_frames(cx: &mut TestAppContext) {
 fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
     app.reduce_motion(true);
-    for selected in [Some(PanelEntry::NewChat), Some(PanelEntry::Projects), None] {
+    app.assert_no_more_frames();
+    let mut notifications = app.visual.notifications(&app.mode_switch);
+    let mut host_notifications = app.visual.notifications(&app.host);
+    // 没有动画续帧或宿主通知兜底，状态自身的通知必须足以更新真实展示。
+    for selected in [Some(PanelEntry::Projects), None, Some(PanelEntry::NewChat)] {
         app.select(selected);
-        for mode in [Mode::Code, Mode::Work] {
-            assert!(app.set_mode(mode));
+        assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+        assert_eq!(notifications.next().now_or_never(), None);
+        assert_eq!(host_notifications.next().now_or_never(), None);
+        assert_eq!(app.view().selected, selected);
+        for (mode, position) in [(Mode::Code, 1.), (Mode::Work, 0.)] {
+            app.set_mode(mode);
+            assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+            assert_eq!(notifications.next().now_or_never(), None);
+            assert_eq!(host_notifications.next().now_or_never(), None);
             assert_eq!(app.view().current, mode);
             assert_eq!(app.view().selected, selected, "入口和空选中必须保留");
+            app.assert_position(position);
+            app.assert_no_more_frames();
         }
     }
 }
@@ -157,7 +167,7 @@ fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppCont
 #[gpui::test]
 fn the_slider_uses_200ms_and_stops_at_its_endpoint(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
-    assert!(app.set_mode(Mode::Code));
+    app.set_mode(Mode::Code);
     app.assert_position(0.);
     app.advance(50);
     app.assert_position(1. - 0.75_f32.powi(5));
@@ -171,27 +181,39 @@ fn the_slider_uses_200ms_and_stops_at_its_endpoint(cx: &mut TestAppContext) {
 #[gpui::test]
 fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
-    assert!(!app.set_mode(Mode::Work));
+    let mut notifications = app.visual.notifications(&app.mode_switch);
+    let initial = app.view();
+    app.set_mode(Mode::Work);
+    assert_eq!(notifications.next().now_or_never(), None);
+    assert_eq!(app.view(), initial);
     app.set_mode(Mode::Code);
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    assert_eq!(notifications.next().now_or_never(), None);
     app.advance(50);
     let before = app.view();
-    let mut notifications = app.visual.notifications(&app.host);
-    assert!(!app.set_mode(Mode::Code));
-    assert!(!app.select(Some(PanelEntry::NewChat)));
+    app.set_mode(Mode::Code);
+    assert_eq!(notifications.next().now_or_never(), None);
+    app.select(Some(PanelEntry::NewChat));
     assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(app.view(), before);
 
-    assert!(app.select(Some(PanelEntry::Projects)));
+    app.select(Some(PanelEntry::Projects));
+    assert_eq!(notifications.next().now_or_never(), Some(Some(())));
+    assert_eq!(notifications.next().now_or_never(), None);
+    assert_eq!(app.view().selected, Some(PanelEntry::Projects));
     assert_eq!(
         app.view().slider_position,
         before.slider_position,
         "选中入口不能重播滑块"
     );
+    app.select(Some(PanelEntry::Projects));
+    assert_eq!(notifications.next().now_or_never(), None);
     app.advance(50);
     app.assert_position(1. - 0.5_f32.powi(5));
     app.advance(100);
     let settled = app.view();
-    assert!(!app.set_mode(Mode::Code));
+    app.set_mode(Mode::Code);
+    assert_eq!(notifications.next().now_or_never(), None);
     assert_eq!(app.view(), settled);
     app.assert_no_more_frames();
 }
@@ -204,7 +226,7 @@ fn successive_switches_start_from_the_previous_mode_endpoint(cx: &mut TestAppCon
         (Mode::Work, 1., 0.75_f32.powi(5)),
         (Mode::Code, 0., 1. - 0.75_f32.powi(5)),
     ] {
-        assert!(app.set_mode(mode));
+        app.set_mode(mode);
         app.assert_position(from);
         app.advance(50);
         app.assert_position(halfway);
@@ -228,7 +250,8 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
         app.assert_position(1.);
         app.assert_no_more_frames();
 
-        assert!(app.set_mode(Mode::Work), "重新展示后仍应能正常切换");
+        app.set_mode(Mode::Work);
+        assert_eq!(app.view().current, Mode::Work, "重新展示后仍应能正常切换");
         app.assert_position(1.);
         app.advance(50);
         app.assert_position(0.75_f32.powi(5));

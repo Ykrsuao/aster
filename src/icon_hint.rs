@@ -229,9 +229,19 @@ pub fn hint_close_cross(svg: &str, spec: HintSpec) -> Result<String, HintError> 
 /// 不改变常规曲线的保形规则,也不改变图标盒子与圆心、半径。
 pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let result = hint(svg, spec)?;
-    let grid = viewbox_size(&result)?;
+    shape_ring_edges(&result, spec)
+}
+
+/// 偶数像素盒沿用同一圆环分量,保留圆心、半径和内部符号的原始几何。
+pub fn preserve_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let result = with_stroke_width(svg, spec)?;
+    shape_ring_edges(&result, spec)
+}
+
+fn shape_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let grid = viewbox_size(svg)?;
     let k = spec.box_px / grid;
-    let circle = tags(&result)?
+    let circle = tags(svg)?
         .into_iter()
         .find(|tag| is_element(tag, "circle"))
         .ok_or_else(|| HintError::BadAttribute("圆环图层缺少 circle".into()))?;
@@ -275,7 +285,7 @@ pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
             ));
         }
     }
-    Ok(result.replacen(circle, &pixels, 1))
+    Ok(svg.replacen(circle, &pixels, 1))
 }
 
 /// 把一份 svg 文本按 `spec` 吸附,返回新的 svg 文本。

@@ -1,7 +1,7 @@
 use gpui::*;
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{h_flex, v_flex, WindowExt as _};
 
-use crate::ai_input::AiInput;
+use crate::chat_projects::ChatProjects;
 use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE};
 use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
@@ -16,6 +16,10 @@ use crate::space_budget;
 use crate::status_bar::status_bar;
 use crate::theme;
 use crate::title_bar::{logo_img, title_bar};
+
+mod main_content;
+
+use main_content::MainContent;
 
 #[cfg(test)]
 mod tests;
@@ -32,12 +36,11 @@ pub struct AsterApp {
     /// **各页共用同一个实例**,切页不重建:宽度、用户拖出的值与开合动画状态因此
     /// 跨页保持。面板里的内容随页变,由它自己 read [`Self::router`](见该字段)。
     sidebar_panel: Entity<SidebarPanel>,
-    /// 输入卡(Agent 页的纸面内容)。启动时构造一次,换页保留草稿;
-    /// 编辑与焦点由它自己管理。
-    ai_input: Entity<AiInput>,
+    /// 主区统一持有输入卡与聊天项目，挂载内容和有效交互范围由同一选择决定。
+    main_content: MainContent,
     /// 当前在哪一页(左柱四枚导航图标切换)。**纯状态 Entity,不渲染**。
     ///
-    /// 三个读者:左柱的常亮判据与点击回调、下面图层2 白纸的内容、以及会话面板
+    /// 左柱的常亮判据与点击回调、主区内容、空间预算、以及会话面板
     /// 自己 read 它决定面板内容。**不在根视图另存一份再下传给面板**——面板是独立
     /// `Entity`,`Render` 里拿不到外部参数,只能自己 read;两处各存一份靠 set 同步
     /// 就是漂移的形状(理由同 `page.rs` 里 [`Router`] 的头注释)。
@@ -49,10 +52,16 @@ pub struct AsterApp {
 impl AsterApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = cx.new(|_| Project::new());
-        Self::with_project(window, project, cx)
+        let chat_projects = cx.new(|_| ChatProjects::new());
+        Self::with_projects(window, project, chat_projects, cx)
     }
 
-    fn with_project(window: &mut Window, project: Entity<Project>, cx: &mut Context<Self>) -> Self {
+    fn with_projects(
+        window: &mut Window,
+        project: Entity<Project>,
+        chat_projects: Entity<ChatProjects>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         theme::observe_system_appearance(window);
         // 三条边的透明让位块。数组位置**按构造即是** `Edge::index()`——由
         // `Edge::ALL` 生成,顺序不再是人工对齐的约定(见 edge_gesture 的
@@ -65,11 +74,18 @@ impl AsterApp {
         // 两个入口共用工作文件夹与选择中的状态,不能各自创建 Project。
         let sidebar_panel = cx
             .new(|cx| SidebarPanel::new(router.clone(), project.clone(), mode_switch.clone(), cx));
-        let ai_input = cx.new(|cx| AiInput::new(project, mode_switch, window, cx));
+        let main_content = MainContent::new(
+            router.clone(),
+            mode_switch,
+            project,
+            chat_projects,
+            window,
+            cx,
+        );
         Self {
             spacers,
             sidebar_panel,
-            ai_input,
+            main_content,
             router,
             gesture: EdgeGesture::new(),
         }
@@ -95,12 +111,14 @@ impl AsterApp {
         let occupied = EdgeSet::gather(|edge| self.spacers[edge.index()].read(cx).is_occupied(now));
         // 各组件提供实际交互范围，根视图只做接线；手势规则集中在纯决策模块。
         // 读取弹层自身持有的注册事实,避免另外保存一份开合状态后漏掉关闭或卸载。
-        let region = if gpui_component::GlobalState::is_in_deferred_context(cx) {
+        let region = if gpui_component::GlobalState::is_in_deferred_context(cx)
+            || window.has_active_dialog(cx)
+        {
             PointerRegion::Popup
         } else {
             let region = self.sidebar_panel.read(cx).pointer_region(ev.position, cx);
-            if region == PointerRegion::Normal && self.router.read(cx).current() == Page::Agent {
-                self.ai_input.read(cx).pointer_region(ev.position, cx)
+            if region == PointerRegion::Normal {
+                self.main_content.pointer_region(ev.position, cx)
             } else {
                 region
             }
@@ -197,8 +215,13 @@ impl AsterApp {
     }
 
     /// 图层2:三缘垫片围着中间纸;左侧面板与主内容共用这张纸,输入卡排在主内容内部。
-    fn paper_layer(&self, page: Page, colors: &'static theme::Palette) -> impl IntoElement {
-        let main_content = deferred(self.main_content(page, colors));
+    fn paper_layer(
+        &self,
+        page: Page,
+        colors: &'static theme::Palette,
+        cx: &App,
+    ) -> impl IntoElement {
+        let main_content = deferred(self.content_surface(page, colors, cx));
         v_flex()
             .size_full()
             .child(self.spacers[Edge::Top.index()].clone())
@@ -234,16 +257,7 @@ impl AsterApp {
     }
 
     /// 主内容白纸:量宽度的 canvas,以及这一页纸上的内容。
-    fn main_content(&self, page: Page, colors: &theme::Palette) -> Stateful<Div> {
-        // 纸上放什么:Agent 页放输入卡;工作台、知识库与定时任务当前是纯空白纸——这几页的内容
-        // 还没设计,先不放占位文案,免得留下一块之后要拆的脚手架。
-        //
-        // **穷尽 match 而不是 `if page == Agent`**:加页时编译器会在这里点一次
-        // 「这一页纸上放什么」,而 `if` 的 else 分支会静默把新页给成空白。
-        let paper = match page {
-            Page::Agent => Some(self.ai_input.clone()),
-            Page::Workbench | Page::Library | Page::Schedule => None,
-        };
+    fn content_surface(&self, page: Page, colors: &theme::Palette, cx: &App) -> Stateful<Div> {
         // 主内容白纸不投影:与左面板的分界只靠色差
         // (2026-10-28 用户「分界线阴影不要了」)。
         // 上下右三边仍有中间纸的投影。
@@ -268,7 +282,7 @@ impl AsterApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .children(paper),
+                    .children(self.main_content.element(cx)),
             )
     }
 
@@ -300,7 +314,7 @@ impl Render for AsterApp {
             .bg(rgb(colors.app_bg))
             .child(self.edge_mouse_events(cx))
             .child(self.chrome_layer(window, cx))
-            .child(self.paper_layer(page, colors));
+            .child(self.paper_layer(page, colors, cx));
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
         // `drag_session`(见该模块头注释)。
         drag_session::track_resize(&self.sidebar_panel, surface)

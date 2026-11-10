@@ -74,6 +74,10 @@ pub enum PickOutcome {
     Failed(String),
 }
 
+/// 工作目录和项目新建共用选择器契约；闭包可捕获测试请求队列，不需要全局替身。
+pub(crate) type FolderPicker =
+    Box<dyn Fn(&Window, Option<PathBuf>, &App) -> LocalBoxFuture<'static, PickOutcome>>;
+
 /// 弹系统目录选择框。
 ///
 /// 接口(调用方需要知道的全部):单选、只选目录;不阻塞前台执行器;
