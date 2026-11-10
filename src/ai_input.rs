@@ -168,8 +168,8 @@ const _: () = assert!(
 /// 状态由根视图持有并下传」那条约定,因为文本编辑的状态与接线本来整摊在根视图上:
 /// - `TextareaState` 的创建、auto_grow / submit_on_enter / placeholder 三项配置、
 ///   内容变化重绘的 `observe`、Enter 与 Focus/Blur 的 `subscribe_in`——约 20 行,
-///   全在 `RuoheApp::new` 里。根视图因此得知道「什么是文本编辑」。
-/// - 三个渲染输入(聚焦态、有无内容、项目路径)在 `RuoheApp::render` 里算好再下传,
+///   全在 `AsterApp::new` 里。根视图因此得知道「什么是文本编辑」。
+/// - 三个渲染输入(聚焦态、有无内容、项目路径)在 `AsterApp::render` 里算好再下传,
 ///   而且要穿过 `content.rs`——那一层收 5 个参数、把其中 4 个原样转发,自己只涂了
 ///   一层纸底。它已随本次改动删掉:纸底搬进 `app.rs` 的图层2 布局(那里本来就在
 ///   排图层2),卡自己的响应式几何搬进 [`Self::render`]。
@@ -207,7 +207,7 @@ impl AiInput {
                 .submit_on_enter(true)
                 .placeholder("此刻在想什么？")
         });
-        // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `RuoheApp` 上,
+        // 内容变化时重绘(发送钮空/有内容两态)。以前挂在 `AsterApp` 上,
         // 每敲一个字整棵树重绘一遍;现在只重绘本卡。
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&state, window, |_, state, ev: &InputEvent, window, cx| {
@@ -869,7 +869,7 @@ mod tests {
         let state = visual.update(|window, cx| {
             let state = input.read(cx).state.clone();
             state.update(cx, |state, cx| {
-                state.set_value("若禾\n保留这段草稿", window, cx)
+                state.set_value("Aster\n保留这段草稿", window, cx)
             });
             state
         });
@@ -882,7 +882,7 @@ mod tests {
             visual.run_until_parked();
             visual.read(|cx| {
                 assert_eq!(input.read(cx).state, state);
-                assert_eq!(state.read(cx).value(), "若禾\n保留这段草稿");
+                assert_eq!(state.read(cx).value(), "Aster\n保留这段草稿");
             });
         }
     }

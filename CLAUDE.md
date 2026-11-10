@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-若禾（ruohe）是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱四页切换(工作台、知识库与定时任务尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、项目托盘选工作文件夹、自绘窗控钮。**右面板已整体移除、等待重新设计**(2026-10-29 用户决定;旧实现在提交 `404def3` 里,它的图标留在 `assets.rs` 的 `RESERVED` 里)。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
+Aster（aster）是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱四页切换(工作台、知识库与定时任务尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、项目托盘选工作文件夹、自绘窗控钮。**右面板已整体移除、等待重新设计**(2026-10-29 用户决定;旧实现在提交 `404def3` 里,它的图标留在 `assets.rs` 的 `RESERVED` 里)。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
 
 **界面不再对照早期 Pencil 设计稿。** 现由用户即兴决定;用户提供的截图作为当次改动参考,不读取旧 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -25,12 +25,12 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
 - **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.local/visual-checks/shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
 - **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找左面板与主内容分界处的 x → 左垫片收着时它就是左面板宽度,启动时应等于 `resize_drag::MIN_W`。
-- **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\ruohe.exe`),不是命令写错:先关掉 ruohe 进程再跑。
+- **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\aster.exe`),不是命令写错:先关掉 aster 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests/`、`reveal/lifecycle_tests.rs`、`row_icon/lifecycle_tests.rs`、`sidebar_panel/mode_switch/lifecycle_tests.rs`、`project/workflow_tests.rs`、`ai_input.rs`。
 - 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
-- **运行行为与代码树矛盾时,先删 `target/debug/ruohe.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
+- **运行行为与代码树矛盾时,先删 `target/debug/aster.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
 - **CI 在 `.github/workflows/ci.yml`**(2026-09-05 加),两个 job:**Windows** 依次跑 `cargo fmt --check` / `clippy --all-targets -- -D warnings` / `test` / `build`(真的链一次 exe——check 与 clippy 都不链接,MSVC 与 embed 资源的问题只有这一步能抓);**Linux** 只跑 clippy,存在理由只有一个:让 `folder_picker.rs` 里 `cfg(not(target_os = "windows"))` 那条分支真正被编译一次(见该文件头注释)。所以「`cargo check` 零警告」这条验收线**已经从习惯变成闸门**,改动落地前至少本地跑一遍 fmt 与 clippy;`rust-toolchain.toml` 显式列了 `clippy` + `rustfmt` 两个 component 就是为它俩。
 
 ### Windows 构建环境
@@ -48,7 +48,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 ## 架构
 
-单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)`→ 设置系统应用身份 → `gpui_component::init(cx)`(必须在用任何组件前)→ 装 tooltip 时序 → 覆盖占位符与光标颜色(字体沿用系统默认) → `open_window`,窗口第一层必须是 `Root::new(view, window, cx)`。系统标识从 Cargo 包名读取,应用显示名与主窗口标题均为“若禾”。
+单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)`→ 设置系统应用身份 → `gpui_component::init(cx)`(必须在用任何组件前)→ 装 tooltip 时序 → 覆盖占位符与光标颜色(字体沿用系统默认) → `open_window`,窗口第一层必须是 `Root::new(view, window, cx)`。系统标识从 Cargo 包名读取,应用显示名与主窗口标题均为“Aster”。
 
 ### 模块地图(详述在 `docs/architecture/`)
 

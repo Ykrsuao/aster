@@ -20,7 +20,7 @@ use crate::title_bar::{logo_img, title_bar};
 #[cfg(test)]
 mod tests;
 
-pub struct RuoheApp {
+pub struct AsterApp {
     /// 三条边的透明让位块,下标 = [`Edge::index`]。
     ///
     /// 名字带 `spacer` 后缀是必要的:图层1 那三条栏的纯函数叫 `title_bar` /
@@ -46,7 +46,7 @@ pub struct RuoheApp {
     gesture: EdgeGesture,
 }
 
-impl RuoheApp {
+impl AsterApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = cx.new(|_| Project::new());
         Self::with_project(window, project, cx)
@@ -290,7 +290,7 @@ impl RuoheApp {
     }
 }
 
-impl Render for RuoheApp {
+impl Render for AsterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
         let colors = theme::colors(cx);

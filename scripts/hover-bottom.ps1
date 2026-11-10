@@ -12,7 +12,7 @@ public static class U {
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
 }
 "@
-$p = Get-Process ruohe | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$p = Get-Process aster | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 [U]::SetWindowPos($p.MainWindowHandle, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null
 [U]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 Start-Sleep -Milliseconds 500
@@ -32,4 +32,4 @@ for ($y = $bottom - 60; $y -le $bottom - 3; $y += 1) {
 Start-Sleep -Milliseconds 900
 $q = New-Object PT; $q.X = $x; $q.Y = $bottom - 3
 $under = [U]::GetAncestor([U]::WindowFromPoint($q), 2)
-"cursor at $x,$($bottom - 3); under cursor = $under; ruohe = $($p.MainWindowHandle)"
+"cursor at $x,$($bottom - 3); under cursor = $under; aster = $($p.MainWindowHandle)"

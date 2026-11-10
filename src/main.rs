@@ -35,14 +35,14 @@ fn main() {
     let app = gpui_platform::application().with_assets(assets::Assets);
 
     app.run(move |cx| {
-        cx.set_app_identity(env!("CARGO_PKG_NAME"), "若禾");
+        cx.set_app_identity(env!("CARGO_PKG_NAME"), "Aster");
         gpui_component::init(cx);
         settings::init(cx);
         chrome::install_tooltip_defaults(cx);
         theme::apply(gpui_component::ThemeMode::Light, cx);
         let window_options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("若禾".into()),
+                title: Some("Aster".into()),
                 ..TitleBar::title_bar_options()
             }),
             app_id: Some(env!("CARGO_PKG_NAME").into()),
@@ -60,7 +60,7 @@ fn main() {
         };
 
         cx.open_window(window_options, |window, cx| {
-            let view = cx.new(|cx| app::RuoheApp::new(window, cx));
+            let view = cx.new(|cx| app::AsterApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
         .expect("Failed to open window");

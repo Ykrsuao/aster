@@ -291,7 +291,7 @@ fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     });
     let mut app = None;
     let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| RuoheApp::new(window, cx));
+        let view = cx.new(|cx| AsterApp::new(window, cx));
         app = Some(view.clone());
         Root::new(view, window, cx)
     });

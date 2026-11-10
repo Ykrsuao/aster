@@ -9,7 +9,7 @@
 
 主内容始终使用完整高度。Work 模式将字标与带托盘的输入卡整体居中；Code 模式在主区底部显示无托盘的输入卡与卡外模型栏，整组底部留白由 `ai_input::CODE_CARD_BOTTOM_GAP` 指定，当前为 8px。(Agent 接入期间这里还有会话页头与消息布局,随 Agent 一起拆掉;保存它们的备份分支已丢失,见 `CLAUDE.md`「项目概述」。右面板连同主区标题栏已整体移除、等待重新设计,它们的层级决策与踩过的坑见提交 `404def3` 里的本文件。)
 
-根视图 `app.rs::RuoheApp` 是 chrome 整底 + 前景 flex 的几何布局:
+根视图 `app.rs::AsterApp` 是 chrome 整底 + 前景 flex 的几何布局:
 
 - **图层1 chrome 整底**:`absolute().inset_0()` 的浅灰底(`chrome_bg` #ECECEC)。左上角唯一一枚 Logo、顶条(`title_bar.rs`)、左柱导航(`sidebar.rs::sidebar_rail`)、底条左组图标(`status_bar.rs::status_bar`)全部用绝对定位钉死在这张底上,**永远渲染、从不移动、不卸载**。
 - **图层2 中间纸**:`middle-paper` 统一绘制 `panel_side_bg` 底色与 `SurfaceLevel::MiddlePaper` 的阴影;左侧视图只提供内容、裁切和展开宽度,自身不画背景或阴影。
@@ -28,7 +28,7 @@ Code 模式共用输入卡的卡面样式与编辑状态，卡内按「附件、
 
 三个垫片是**透明让位块**,只做宽/高 0→31 的动画把中间纸及其内容整体推开/放回,露出图层1 的对应边缘——「纸伸缩、栏不动」。图标全程不参与动画。垫片自己不画任何东西:没有 child、没有背景色。**会话面板是中间纸上的内容区域**,只是同样复用 `reveal` 显隐生命周期。
 
-三个垫片在 `RuoheApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,由 **`Edge::ALL.map(...)` 生成**——数组位置按构造即是 `Edge::index()`,顺序不再是人工对齐的约定。`EdgeSpacer::new(edge)` **只收一个 `Edge`**,尺寸维(`dimension_of`)与稳定表面 key(`surface_key`)都由它派生,两者的正确性由 `edge_spacer.rs` 的测试守。原先是三行手写的 `new(axis, key)`,其中两行类型完全相同、**调换编译照过**,结果是顶边手势去驱动底边垫片,而那处构造要 `Window`、测不了。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
+三个垫片在 `AsterApp` 里存成 `spacers: [Entity<EdgeSpacer>; Edge::COUNT]`,由 **`Edge::ALL.map(...)` 生成**——数组位置按构造即是 `Edge::index()`,顺序不再是人工对齐的约定。`EdgeSpacer::new(edge)` **只收一个 `Edge`**,尺寸维(`dimension_of`)与稳定表面 key(`surface_key`)都由它派生,两者的正确性由 `edge_spacer.rs` 的测试守。原先是三行手写的 `new(axis, key)`,其中两行类型完全相同、**调换编译照过**,结果是顶边手势去驱动底边垫片,而那处构造要 `Window`、测不了。**刻意不叫 `title_bar` / `sidebar` / `status_bar`**——那三个名字属于图层1 的三条栏(同名纯函数),字段与函数同名是两层平面模型里最容易读串的一处。
 
 两条硬规矩:**chrome 默认使用与底同平面的裸图标**,允许顶栏窗控钮的悬停底色、左柱导航与底栏面板开关的圆角悬停底框,以及左柱当前页的选中底块(完整规则见 `CLAUDE.md` 视觉准则);**布局一律 flex,不做像素坐标绝对定位**,唯一例外是吸满窗口的 `inset_0` 覆盖层(缩放安全)。
 

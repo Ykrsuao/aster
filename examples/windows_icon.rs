@@ -51,7 +51,7 @@ fn main() -> Result<()> {
     for png in images {
         ico.extend_from_slice(&png);
     }
-    let output = resources.join("ruohe.ico");
+    let output = resources.join("aster.ico");
     fs::write(&output, ico)?;
     println!("已生成 {} ({} 个尺寸)", output.display(), SIZES.len());
     Ok(())

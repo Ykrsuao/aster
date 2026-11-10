@@ -81,7 +81,7 @@ pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>>
     let display_id = display.as_ref().map(|display| display.id());
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("设置 · 若禾".into()),
+            title: Some("设置 · Aster".into()),
             ..TitleBar::title_bar_options()
         }),
         app_id: Some(env!("CARGO_PKG_NAME").into()),

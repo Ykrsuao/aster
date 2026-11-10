@@ -39,7 +39,7 @@ impl Edge {
     /// 编译器会点出来。
     pub const COUNT: usize = Self::ALL.len();
 
-    /// 定序下标,用作 `RuoheApp::spacers` 与 [`EdgeGesture::travel`] 的索引。
+    /// 定序下标,用作 `AsterApp::spacers` 与 [`EdgeGesture::travel`] 的索引。
     pub fn index(self) -> usize {
         match self {
             Edge::Left => 0,
@@ -338,7 +338,7 @@ mod tests {
         EdgeSet::gather(|edge| list.contains(&edge))
     }
 
-    /// `Edge::ALL` 的顺序必须与 `index()` 一致。`RuoheApp::spacers` 由
+    /// `Edge::ALL` 的顺序必须与 `index()` 一致。`AsterApp::spacers` 由
     /// `Edge::ALL.map(...)` 生成、再按 `index()` 取用,两者不一致的话手势会驱动
     /// 错的垫片(顶边手势推底边垫片),而那处构造要 `Window`、测不了。
     #[test]

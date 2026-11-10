@@ -17,14 +17,14 @@ pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
     div().flex().w_full().justify_center().child(
         div()
             // 测试要量它与输入卡的净距和对齐(见 `app/tests/input_card.rs`)。
-            .debug_selector(|| "ruohe-wordmark".into())
+            .debug_selector(|| "aster-wordmark".into())
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap(px(GAP))
             .text_color(rgb(colors.wordmark_ink))
             .child(
-                logo::growing_mark(LOGO_H, colors).debug_selector(|| "ruohe-wordmark-logo".into()),
+                logo::growing_mark(LOGO_H, colors).debug_selector(|| "aster-wordmark-logo".into()),
             )
             .child(
                 div()

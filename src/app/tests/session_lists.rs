@@ -275,7 +275,7 @@ impl WorkspaceList {
         let fixed = FIXED.map(|selector| (selector, bounds(&mut visual, selector)));
         let mut folders = vec![selected.clone()];
         folders.extend(
-            (0..LONG - 1).map(|index| selected.join(format!("ruohe-long-sidebar-{index}"))),
+            (0..LONG - 1).map(|index| selected.join(format!("aster-long-sidebar-{index}"))),
         );
         let list = Self {
             project,

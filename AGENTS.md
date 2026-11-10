@@ -2,7 +2,7 @@
 
 ## 项目结构与模块组织
 
-若禾（`ruohe`）是 Rust 2021 + GPUI 桌面工作台，目前仅实现界面；根包为单 binary crate。
+Aster（`aster`）是 Rust 2021 + GPUI 桌面工作台，目前仅实现界面；根包为单 binary crate。
 
 - `src/main.rs` 负责启动，`src/app.rs` 装配界面；交互与状态按模块拆分。
 - 模块内 `mod tests`、`src/app/tests/` 和各模块的 `lifecycle_tests.rs` 放行为测试；`tests/` 检查文档引用与 vendor 补丁。
@@ -43,7 +43,7 @@ Remove-Item Env:ITERATIONS
 
 单个失败种子可用 `$env:SEED = '3'` 重现，测试后执行 `Remove-Item Env:SEED`。
 
-Windows 测试前关闭 `ruohe.exe`，避免链接文件被占用。UI 改动须通过零警告检查；运行应用后执行 `powershell -File scripts/shot.ps1`，检查并提供 `.local/visual-checks/shot.png` 真机截图。
+Windows 测试前关闭 `aster.exe`，避免链接文件被占用。UI 改动须通过零警告检查；运行应用后执行 `powershell -File scripts/shot.ps1`，检查并提供 `.local/visual-checks/shot.png` 真机截图。
 
 ## 提交与 Pull Request
 

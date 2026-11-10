@@ -29,7 +29,7 @@ pub(super) fn content(
             "语音",
             &[
                 ("语音输入", "使用麦克风输入消息。", "暂未启用"),
-                ("语音对话", "通过语音与若禾交流。", "暂未启用"),
+                ("语音对话", "通过语音与 Aster 交流。", "暂未启用"),
             ],
             colors,
             anchors,
@@ -55,7 +55,7 @@ pub(super) fn content(
             .child(placeholder_page(
                 "个性化",
                 &[
-                    ("自定义指令", "告诉若禾你希望如何获得回复。", "暂未启用"),
+                    ("自定义指令", "告诉 Aster 你希望如何获得回复。", "暂未启用"),
                     ("记忆", "在聊天之间保留你的偏好。", "暂未启用"),
                 ],
                 colors,
@@ -85,7 +85,7 @@ pub(super) fn content(
             "浏览器",
             &[
                 ("默认浏览器", "打开外部网页时使用的浏览器。", "系统默认"),
-                ("内置浏览器", "在若禾窗口中浏览网页。", "暂未启用"),
+                ("内置浏览器", "在 Aster 窗口中浏览网页。", "暂未启用"),
             ],
             colors,
             anchors,
@@ -355,7 +355,7 @@ fn general_page(colors: &'static theme::Palette, anchors: &SectionAnchors, cx: &
                     .child(divider(colors))
                     .child(setting_row(
                         "登录时启动",
-                        "登录电脑时自动打开若禾，暂未启用。",
+                        "登录电脑时自动打开 Aster，暂未启用。",
                         unavailable_switch("settings-launch-at-login", "登录时启动"),
                         colors,
                     ))
@@ -384,7 +384,7 @@ fn general_page(colors: &'static theme::Palette, anchors: &SectionAnchors, cx: &
                 rows(colors)
                     .child(setting_row(
                         "轮次完成通知",
-                        "在若禾完成任务时提醒你，连接模型后可用。",
+                        "在 Aster 完成任务时提醒你，连接模型后可用。",
                         unavailable_switch("settings-task-notifications", "轮次完成通知"),
                         colors,
                     ))
@@ -406,7 +406,7 @@ fn general_page(colors: &'static theme::Palette, anchors: &SectionAnchors, cx: &
         )
         .child(
             group("关于", colors, anchors).child(rows(colors).child(setting_row(
-                "若禾桌面版",
+                "Aster 桌面版",
                 "版本信息",
                 value(env!("CARGO_PKG_VERSION"), colors),
                 colors,

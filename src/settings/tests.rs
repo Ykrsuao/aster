@@ -1,7 +1,7 @@
 //! 通过真实窗口和控件验证生命周期、跨窗口偏好与小窗口滚动。
 
 use super::{initial_bounds, open, SettingsPage, SettingsWindow, MIN_WINDOW_H, MIN_WINDOW_W};
-use crate::app::RuoheApp;
+use crate::app::AsterApp;
 use crate::preferences::{Preferences, SendShortcut};
 use crate::theme::{self, ThemeChoice};
 use gpui::{
@@ -101,7 +101,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         cx.set_reduce_motion(true);
     });
     let main = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let app = cx.new(|cx| RuoheApp::new(window, cx));
+        let app = cx.new(|cx| AsterApp::new(window, cx));
         Root::new(app, window, cx)
     });
     let mut main_cx = VisualTestContext::from_window(main.into(), cx);

@@ -64,7 +64,7 @@ jobs:
       # gpui 在 Linux 上要 wayland / xkbcommon / fontconfig 的开发头文件——
       # 这些是 -sys crate 的 build script 在 pkg-config 阶段要找的东西。
       # 刻意**不**照抄 zed 的 `script/linux`:那份是全量构建 zed 用的(libgit2、
-      # pipewire、livekit……),ruohe 只用 gpui + gpui-component。
+      # pipewire、livekit……),aster 只用 gpui + gpui-component。
       - name: 装 gpui 的 Linux 构建依赖
         run: |
           sudo apt-get update

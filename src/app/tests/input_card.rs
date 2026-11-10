@@ -44,8 +44,8 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
         "Code 输入区应跟随主区底边,不受卡片高度影响"
     );
     assert!(card.top() > content.top());
-    assert!(cx.debug_bounds("ruohe-wordmark").is_none());
-    assert!(cx.debug_bounds("ruohe-wordmark-logo").is_none());
+    assert!(cx.debug_bounds("aster-wordmark").is_none());
+    assert!(cx.debug_bounds("aster-wordmark-logo").is_none());
 }
 
 /// Code 在两侧按钮之间输入,模型选择位于卡外下方;回 Work 恢复托盘及原有位置。
@@ -55,7 +55,7 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     settle(&mut cx);
     let work_card = bounds(&mut cx, "input-card");
     let work_surface = bounds(&mut cx, "input-card-surface");
-    let wordmark = bounds(&mut cx, "ruohe-wordmark");
+    let wordmark = bounds(&mut cx, "aster-wordmark");
     assert!(cx.debug_bounds("code-laptop-icon").is_none());
 
     click_control(&mut cx, "panel-mode-code");
@@ -86,7 +86,7 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     wait(&mut cx, 32);
     assert_eq!(bounds(&mut cx, "input-card"), work_card);
     assert_eq!(bounds(&mut cx, "project-tray"), work_card);
-    assert_eq!(bounds(&mut cx, "ruohe-wordmark"), wordmark);
+    assert_eq!(bounds(&mut cx, "aster-wordmark"), wordmark);
     assert!(bounds(&mut cx, "model-selector").bottom() < work_surface.bottom());
     assert!(cx.debug_bounds("code-model-row").is_none());
     assert!(cx.debug_bounds("code-laptop-icon").is_none());
@@ -284,7 +284,7 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
     let folder = std::env::temp_dir().join(format!(
-        "ruohe-tray-{}-{}",
+        "aster-tray-{}-{}",
         std::process::id(),
         "很长的工作文件夹名称".repeat(12)
     ));
@@ -324,8 +324,8 @@ fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestA
     use crate::wordmark::LOGO_H;
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
-    let wordmark = bounds(&mut cx, "ruohe-wordmark");
-    let logo = bounds(&mut cx, "ruohe-wordmark-logo");
+    let wordmark = bounds(&mut cx, "aster-wordmark");
+    let logo = bounds(&mut cx, "aster-wordmark-logo");
     let card = bounds(&mut cx, "input-card");
     assert_eq!(logo.size, size(px(crate::logo::width(LOGO_H)), px(LOGO_H)));
     assert_eq!(wordmark.size.height, px(LOGO_H));
