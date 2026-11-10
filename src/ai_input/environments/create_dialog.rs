@@ -1,0 +1,588 @@
+//! 新建环境只提交一份完整配置；目录选择和变量编辑在确认前都属于表单草稿。
+
+use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
+
+use gpui::{prelude::FluentBuilder as _, *};
+use gpui_component::{
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    dialog::{Confirm, DialogEntrance},
+    h_flex,
+    input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState},
+    menu::{DropdownMenu, PopupMenuItem},
+    v_flex, ActiveTheme as _, Disableable as _, FocusableExt as _, Icon, Side, WindowExt as _,
+};
+
+use super::{EnvironmentProfile, Environments, ExecutionTarget};
+use crate::ai_input::{CARD_BORDER_W, CARD_RADIUS};
+use crate::assets::icons;
+use crate::chrome::{NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE};
+use crate::folder_picker::{pick_folder, PickOutcome};
+use crate::theme;
+
+const FORM_WIDTH: f32 = 520.;
+const FORM_INSET: f32 = NAV_ITEM_INSET * 4.;
+const FIELD_HEIGHT: f32 = NAV_ITEM_INSET * 10.;
+const BUTTON_HEIGHT: f32 = NAV_ITEM_INSET * 7.;
+// Dialog 与菜单各有一圈边框；菜单表面与表单里的运行位置控件等宽。
+const TARGET_MENU_WIDTH: f32 = FORM_WIDTH - FORM_INSET * 2. - CARD_BORDER_W * 4.;
+
+pub(super) fn open(environments: WeakEntity<Environments>, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let form = cx.new(|cx| EnvironmentForm::new(environments, window, cx));
+    let initial_focus = Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        // 打开时只聚焦一次，重绘不能抢走运行位置或变量编辑区的焦点。
+        if initial_focus.replace(false) {
+            form.read(cx).name.focus_handle(cx).focus(window, cx);
+        }
+        let colors = theme::colors(cx);
+        let confirm = form.clone();
+        let close = form.clone();
+        dialog
+            .title("新建环境")
+            .w(px(FORM_WIDTH))
+            .centered()
+            .entrance(DialogEntrance::None)
+            .p(px(FORM_INSET))
+            .rounded(px(CARD_RADIUS))
+            .bg(rgb(colors.content_bg))
+            .border_color(rgba(colors.card_border))
+            .on_ok(move |_, _, cx| confirm.update(cx, |form, cx| form.submit(cx)))
+            .on_close(move |_, _, cx| close.update(cx, |form, _| form.closed = true))
+            .child(form.clone())
+    });
+}
+
+struct EnvironmentForm {
+    environments: WeakEntity<Environments>,
+    name: Entity<InputState>,
+    variables: Entity<TextareaState>,
+    target: ExecutionTarget,
+    folder: Option<PathBuf>,
+    variables_expanded: bool,
+    variables_focus: FocusHandle,
+    error: Option<SharedString>,
+    picking: bool,
+    submitted: bool,
+    closed: bool,
+}
+
+impl EnvironmentForm {
+    fn new(
+        environments: WeakEntity<Environments>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("我的应用"));
+        let variables = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .submit_on_enter(false)
+                .placeholder("NAME=value")
+        });
+        cx.subscribe_in(
+            &name,
+            window,
+            |form, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => {
+                    if form.submit(cx) {
+                        window.close_dialog(cx);
+                    }
+                }
+                InputEvent::Change => {
+                    form.error = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe(&variables, |form, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                form.error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let target = environments
+            .upgrade()
+            .map(|environments| environments.read(cx).target())
+            .unwrap_or(ExecutionTarget::Computer);
+        Self {
+            environments,
+            name,
+            variables,
+            target,
+            folder: None,
+            variables_expanded: false,
+            variables_focus: cx.focus_handle(),
+            error: None,
+            picking: false,
+            submitted: false,
+            closed: false,
+        }
+    }
+
+    fn can_submit(&self, cx: &App) -> bool {
+        !self.picking
+            && !self.submitted
+            && !self.closed
+            && !self.name.read(cx).value().trim().is_empty()
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_submit(cx) {
+            return false;
+        }
+        let variables = match parse_variables(&self.variables.read(cx).value()) {
+            Ok(variables) => variables,
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+                return false;
+            }
+        };
+        let profile = EnvironmentProfile {
+            name: self.name.read(cx).value(),
+            target: self.target.clone(),
+            folder: self.folder.clone(),
+            variables,
+        };
+        match self.environments.update(cx, |environments, cx| {
+            environments.create_profile(profile, cx)
+        }) {
+            Ok(Ok(())) => {
+                self.submitted = true;
+                true
+            }
+            result => {
+                self.error = Some(match result {
+                    Ok(Err(error)) => error,
+                    _ => "环境选择器已关闭，请重新打开表单。".into(),
+                });
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking || self.closed || self.submitted {
+            return;
+        }
+        let picking = pick_folder(window, self.folder.clone(), cx);
+        self.picking = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = picking.await;
+            _ = this.update_in(cx, |form, _, cx| {
+                form.picking = false;
+                // 选择器可晚于取消返回；不能回写新一轮表单或共享工作文件夹。
+                if form.closed || form.submitted {
+                    return;
+                }
+                match outcome {
+                    PickOutcome::Chosen(folder) => {
+                        form.folder = Some(folder);
+                        form.error = None;
+                    }
+                    PickOutcome::Cancelled => {}
+                    PickOutcome::Failed(error) => {
+                        eprintln!("选择环境文件夹失败: {error}");
+                        form.error = Some("无法打开文件夹选择器，请重试。".into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn target_picker(
+        &self,
+        colors: &'static theme::Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let form = cx.entity().downgrade();
+        let selected = self.target.clone();
+        let distributions = self
+            .environments
+            .upgrade()
+            .map(|environments| environments.read(cx).distributions.clone())
+            .unwrap_or_default();
+        button("code-environment-target", "运行位置", colors, cx)
+            .w_full()
+            .disabled(self.picking)
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(self.target.label())
+                    .child(icon(icons::CHEVRON_DOWN)),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                std::iter::once(ExecutionTarget::Computer)
+                    .chain(distributions.iter().cloned().map(ExecutionTarget::Wsl))
+                    .fold(
+                        menu.min_w(px(TARGET_MENU_WIDTH))
+                            .max_w(px(TARGET_MENU_WIDTH))
+                            .check_side(Side::Right),
+                        |menu, target| {
+                            let form = form.clone();
+                            menu.item(
+                                PopupMenuItem::new(target.label())
+                                    .checked(target == selected)
+                                    .on_click(move |_, _, cx| {
+                                        _ = form.update(cx, |form, cx| {
+                                            if form.target != target
+                                                && !form.closed
+                                                && !form.submitted
+                                            {
+                                                form.target = target.clone();
+                                                form.folder = None;
+                                                form.error = None;
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            )
+                        },
+                    )
+            })
+    }
+}
+
+impl Render for EnvironmentForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx);
+        let can_submit = self.can_submit(cx);
+        let variable_count = self
+            .variables
+            .read(cx)
+            .value()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count();
+        let folder_label = self
+            .folder
+            .as_ref()
+            .map(|folder| folder.display().to_string())
+            .unwrap_or_else(|| "选择会话启动时使用的文件夹。".to_owned());
+        v_flex()
+            .id("code-environment-form")
+            .debug_selector(|| "code-environment-form".into())
+            .w_full()
+            .gap(px(FORM_INSET))
+            .text_size(px(TEXT_SIZE + 2.))
+            .line_height(px(TEXT_LINE_H + 3.))
+            .text_color(rgb(colors.card_ink))
+            // 名称的 Enter 已处理，环境变量的 Enter 保留换行语义。
+            .on_action(|_: &Enter, _, cx| cx.stop_propagation())
+            .child(
+                field("名称").child(
+                    div()
+                        .debug_selector(|| "code-environment-name".into())
+                        .w_full()
+                        .child(
+                            Input::new(&self.name)
+                                .aria_label("环境名称")
+                                .disabled(self.picking)
+                                .focus_bordered(false)
+                                .h(px(FIELD_HEIGHT))
+                                .rounded(px(CARD_RADIUS))
+                                .text_size(px(TEXT_SIZE + 2.))
+                                .border_color(rgba(colors.input_card_border)),
+                        ),
+                ),
+            )
+            .child(field("运行位置").child(self.target_picker(colors, cx)))
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(NAV_ITEM_INSET))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .child("文件夹")
+                            .child(activate(
+                                button("code-environment-folder", "添加文件夹", colors, cx)
+                                    .disabled(self.picking)
+                                    .child(
+                                        h_flex()
+                                            .gap(px(NAV_ITEM_INSET))
+                                            .child(icon(icons::PLUS_ATTACHMENT))
+                                            .child(if self.picking {
+                                                "正在选择…"
+                                            } else if self.folder.is_some() {
+                                                "更改"
+                                            } else {
+                                                "添加"
+                                            }),
+                                    ),
+                                cx.listener(|form, _, window, cx| form.pick_folder(window, cx)),
+                            )),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .min_h(px(FIELD_HEIGHT + NAV_ITEM_INSET))
+                            .px(px(FORM_INSET))
+                            .gap(px(NAV_ITEM_INSET * 2.))
+                            .rounded(px(CARD_RADIUS))
+                            .border_1()
+                            .border_color(rgba(colors.card_border))
+                            .when(self.folder.is_none(), |row| row.border_dashed())
+                            .when(self.folder.is_some(), |row| {
+                                row.child(icon(icons::FOLDER_TRAY))
+                            })
+                            .child(
+                                div()
+                                    .debug_selector(|| "code-environment-folder-label".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_middle()
+                                    .text_color(rgb(colors.panel_label))
+                                    .child(folder_label),
+                            ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(NAV_ITEM_INSET * 2.))
+                    .child(activate(
+                        button("code-environment-variables", "环境变量", colors, cx)
+                            .track_focus(&self.variables_focus)
+                            .w_full()
+                            .h(px(FORM_INSET * 4.))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(
+                                        v_flex().text_left().child("环境变量").child(
+                                            div()
+                                                .text_size(px(TEXT_SIZE))
+                                                .text_color(rgb(colors.panel_label))
+                                                .child(if variable_count == 0 {
+                                                    "此环境尚无变量".to_owned()
+                                                } else {
+                                                    format!("{variable_count} 个变量")
+                                                }),
+                                        ),
+                                    )
+                                    .child(icon(if self.variables_expanded {
+                                        icons::CHEVRON_DOWN
+                                    } else {
+                                        icons::CHEVRON_RIGHT
+                                    })),
+                            ),
+                        cx.listener(|form, _, window, cx| {
+                            form.variables_expanded = !form.variables_expanded;
+                            if form.variables_expanded {
+                                form.variables.focus_handle(cx).focus(window, cx);
+                            } else {
+                                form.variables_focus.focus(window, cx);
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .when(self.variables_expanded, |section| {
+                        section
+                            .child(
+                                div()
+                                    .debug_selector(|| "code-environment-variable-editor".into())
+                                    .w_full()
+                                    .border_1()
+                                    .border_color(rgba(colors.input_card_border))
+                                    .rounded(px(CARD_RADIUS))
+                                    .child(
+                                        Textarea::new(&self.variables)
+                                            .aria_label("环境变量，每行 NAME=value")
+                                            .bordered(false)
+                                            .h(px(FORM_INSET * 5.))
+                                            .text_size(px(TEXT_SIZE + 1.))
+                                            .line_height(px(TEXT_LINE_H + 1.)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_SIZE))
+                                    .text_color(rgb(colors.panel_label))
+                                    .child("每行填写 NAME=value，值可为空。"),
+                            )
+                    }),
+            )
+            .when_some(self.error.clone(), |form, error| {
+                form.child(
+                    div()
+                        .debug_selector(|| "code-environment-error".into())
+                        .text_size(px(TEXT_SIZE + 1.))
+                        .text_color(cx.theme().danger)
+                        .child(error),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(NAV_ITEM_INSET * 2.))
+                    .child(activate(
+                        button("code-environment-cancel", "取消", colors, cx).label("取消"),
+                        cx.listener(|form, _, window, cx| {
+                            form.closed = true;
+                            window.close_dialog(cx);
+                        }),
+                    ))
+                    .child(activate(
+                        button("code-environment-create", "创建环境", colors, cx)
+                            .label("创建环境")
+                            .disabled(!can_submit)
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .color(rgb(colors.send_bg).into())
+                                    .foreground(rgb(colors.send_fg).into())
+                                    .hover(rgb(colors.send_bg_hover).into())
+                                    .active(rgb(colors.send_bg_active).into()),
+                            )
+                            .bg(rgb(if can_submit {
+                                colors.send_bg
+                            } else {
+                                colors.send_disabled_bg
+                            }))
+                            .text_color(rgb(if can_submit {
+                                colors.send_fg
+                            } else {
+                                colors.send_disabled_fg
+                            })),
+                        cx.listener(|form, _, window, cx| {
+                            if form.submit(cx) {
+                                window.close_dialog(cx);
+                            }
+                        }),
+                    )),
+            )
+    }
+}
+
+fn field(label: &'static str) -> Div {
+    v_flex().w_full().gap(px(NAV_ITEM_INSET * 2.)).child(label)
+}
+
+fn icon(path: &'static str) -> Icon {
+    Icon::empty()
+        .path(path)
+        .size(px(icons::box_px(path)))
+        .flex_none()
+}
+
+fn button(
+    id: &'static str,
+    label: &'static str,
+    colors: &'static theme::Palette,
+    cx: &App,
+) -> Button {
+    Button::new(id)
+        .debug_selector(move || id.into())
+        .accessibility_label(label)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(colors.content_bg).into())
+                .foreground(rgb(colors.card_ink).into())
+                .hover(rgb(colors.project_control_bg).into())
+                .active(rgb(colors.row_bg_selected).into()),
+        )
+        .h(px(BUTTON_HEIGHT))
+        .px(px(NAV_ITEM_INSET * 2.))
+        .rounded(px(CARD_RADIUS))
+        .border_1()
+        .border_color(rgba(colors.card_border))
+        .focus_ring(false)
+        .font_weight(FontWeight::NORMAL)
+        .text_size(px(TEXT_SIZE + 2.))
+}
+
+/// Dialog 将 Enter 映射为 Confirm；按钮仍应执行自己的动作。
+fn activate(
+    button: Button,
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let handler = Rc::new(handler);
+    let click = handler.clone();
+    button
+        .on_click(move |event, window, cx| click(event, window, cx))
+        .on_action(move |_: &Confirm, window, cx| {
+            cx.stop_propagation();
+            handler(&ClickEvent::default(), window, cx);
+        })
+}
+
+fn parse_variables(value: &str) -> Result<Vec<(SharedString, SharedString)>, SharedString> {
+    let mut names = HashSet::new();
+    let mut variables = Vec::new();
+    for line in value.lines().filter(|line| !line.trim().is_empty()) {
+        let Some((name, value)) = line.split_once('=') else {
+            return Err("环境变量需要使用 NAME=value 格式。".into());
+        };
+        let name = name.trim();
+        let mut chars = name.chars();
+        if !chars
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+            || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+        {
+            return Err("变量名只能使用字母、数字和下划线，且不能以数字开头。".into());
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(format!("变量名 {name} 重复。请保留一项。").into());
+        }
+        variables.push((name.to_owned().into(), value.to_owned().into()));
+    }
+    Ok(variables)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_variables;
+
+    #[test]
+    fn variable_values_keep_spaces_equals_and_empty_values() {
+        let variables =
+            parse_variables("  NAME =value=with spaces  \r\nEMPTY=\r\n\r\n_KEY=1").unwrap();
+        let values: Vec<_> = variables
+            .iter()
+            .map(|(name, value)| (name.as_ref(), value.as_ref()))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("NAME", "value=with spaces  "),
+                ("EMPTY", ""),
+                ("_KEY", "1")
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_and_repeated_variable_names_block_creation() {
+        for value in [
+            "missing_equals",
+            "=value",
+            "1NAME=value",
+            "A-B=value",
+            "A=1\nA=2",
+        ] {
+            assert!(
+                parse_variables(value).is_err(),
+                "unexpected valid input: {value}"
+            );
+        }
+        assert!(parse_variables(" \n\t").unwrap().is_empty());
+    }
+}

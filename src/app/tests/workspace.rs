@@ -204,6 +204,64 @@ fn finish_pick(
     cx.run_until_parked();
 }
 
+/// Code 的两个入口与 Work 托盘共享一次选择、取消和清空；切换页面不丢草稿。
+#[gpui::test]
+fn code_folder_entries_share_the_work_selection_and_keep_the_draft(cx: &mut TestAppContext) {
+    let (project, requests, mut cx) = app_with_queued_picker(cx);
+    click_control(&mut cx, "panel-mode-code");
+    settle(&mut cx);
+    click_control(&mut cx, "input-card-editor");
+    let draft = "在这个目录里继续完成任务";
+    cx.simulate_input(draft);
+    let empty_label = bounds(&mut cx, "code-folder-picker-label");
+    let chosen = std::env::temp_dir().join("a");
+    let (initial, complete) = begin_pick(&mut cx, &requests, "code-setup-folder");
+    assert_eq!(initial, None);
+    click_entry(&mut cx, "code-folder-picker");
+    assert!(
+        requests.borrow().is_empty(),
+        "选择挂起时另一个入口不能重开选择器"
+    );
+    finish_pick(&mut cx, complete, PickOutcome::Chosen(chosen.clone()));
+    wait(&mut cx, 32);
+    cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(chosen.as_path())));
+    assert!(bounds(&mut cx, "code-folder-picker-label").size.width < empty_label.size.width);
+    assert!(bounds(&mut cx, "code-selected-folder-label").size.width > px(0.));
+    assert!(bounds(&mut cx, "workspace-folder-0-name").size.width > px(0.));
+
+    let selected_label = bounds(&mut cx, "code-folder-picker-label");
+    let (initial, complete) = begin_pick(&mut cx, &requests, "code-folder-picker");
+    assert_eq!(initial, Some(chosen.clone()));
+    finish_pick(&mut cx, complete, PickOutcome::Cancelled);
+    assert_eq!(bounds(&mut cx, "code-folder-picker-label"), selected_label);
+    cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(chosen.as_path())));
+
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        click_control(&mut cx, mode);
+        wait(&mut cx, 32);
+        click_control(&mut cx, "input-card-editor");
+        cx.simulate_keystrokes("ctrl-a ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(draft)
+        );
+        cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(chosen.as_path())));
+    }
+
+    click_control(&mut cx, "panel-mode-work");
+    click_entry(&mut cx, "project-tray-icon");
+    click_control(&mut cx, "panel-mode-code");
+    wait(&mut cx, 32);
+    assert!(cx.debug_bounds("code-selected-folder").is_none());
+    assert_eq!(
+        bounds(&mut cx, "code-folder-picker-label").size.width,
+        empty_label.size.width
+    );
+    assert!(cx.debug_bounds("workspace-folder-0-name").is_some());
+}
+
 /// 用托盘选中 `a` 并把它折叠起来,返回 `a` 的完整路径。
 fn choose_and_fold_first(cx: &mut VisualTestContext, requests: &PickRequests) -> PathBuf {
     let chosen = std::env::temp_dir().join("a");

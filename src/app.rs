@@ -308,6 +308,7 @@ impl Render for AsterApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.router.read(cx).current();
         let colors = theme::colors(cx);
+        crate::window_shadow::set_border(window, colors.window_border);
         let surface = div()
             .size_full()
             .relative()

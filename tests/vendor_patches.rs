@@ -1,4 +1,4 @@
-//! `vendor/gpui-component/` 七处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 十处本地补丁的存在性护栏。
 //!
 //! 上游 fork 已入库,刷新快照(整目录覆盖)时补丁会被**静默**冲掉——没有编译错误,
 //! 只有跑起来才看得出 tooltip 离开后拖尾、输入卡凭空长高 16px、滚动条滑块变回原长。
@@ -8,7 +8,7 @@
 //! 跨触发者防串台已被上游修掉,悬停延迟改由 `main.rs` 安装 `TooltipDefaults` 配置。)
 //!
 //! 两层校验各有分工:
-//! - **标记计数**恰为 7 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
+//! - **标记计数**恰为 10 —— 补丁整段丢失时,单看某个值可能碰巧仍与上游相同而漏检;
 //!   数标记则一定会红。反过来新增补丁时这里也会红,提醒同步 CLAUDE.md。
 //!   数的是标记**出现次数**而不是文件数,一个文件可以住两处补丁。
 //! - **逐条值校验** —— 标记还在但值被改回上游默认时(例如手工合并冲突选错边)。
@@ -19,7 +19,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// 补丁标记:七处补丁的注释统一以此开头,兼作计数锚点。
+/// 补丁标记:十处补丁的注释统一以此开头,兼作计数锚点。
 const MARKER: &str = "Local fork patch";
 const VENDOR: &str = "vendor/gpui-component/crates";
 
@@ -34,56 +34,92 @@ fn read(relative: &str) -> String {
 
 /// 每处补丁:文件、说明、必须出现的特征串。
 /// 特征串取「补丁改出来的那个值」或决定行为的语句顺序,不取无关周边代码。
-const PATCHES: &[(&str, &str, &str)] = &[
+const PATCHES: &[(&str, &str, &[&str])] = &[
     (
         "component/src/tooltip.rs",
         "① ManagedTooltipExt 由 pub(crate) 放开为 pub,\
          否则外部应用没有给裸 div 挂自绘 tooltip 的入口",
-        "pub trait ManagedTooltipExt",
+        &["pub trait ManagedTooltipExt"],
     ),
     (
         "component/src/input/input.rs",
         "② set_editor_paddings 加 appearance 守卫,\
          否则 appearance(false) 的生输入框被塞进上下各 8px 隐藏 padding",
-        "&& self.appearance",
+        &["&& self.appearance"],
     ),
     (
         "base/src/tooltip.rs",
         "③ tooltip 离开即隐藏:request_hide 立即清掉内容,宽限期只留给「下一枚免等待」",
-        "        self.content = None;\n        self.previous_bounds = None;\n        \
-         self.is_switching = false;\n        self.had_recent_tooltip = true;",
+        &[
+            "        self.content = None;\n        self.previous_bounds = None;\n        \
+          self.is_switching = false;\n        self.had_recent_tooltip = true;",
+        ],
     ),
     (
         "base/src/scrollbar.rs",
         "④ 滑块可配置长度缩放比例,绘制、命中与拖动共用缩放后的几何",
-        "length_scale: Option<f32>,",
+        &["length_scale: Option<f32>,"],
     ),
     (
         "component/src/message_scroller.rs",
         "⑤ 消息区可单独绘制绑定内部列表的滚动条,无需修改全局主题",
-        "pub fn with_scrollbar_renderer<E: IntoElement>(",
+        &["pub fn with_scrollbar_renderer<E: IntoElement>("],
     ),
     (
         "base/src/scrollbar.rs",
         "⑥ 滚动条可单独覆盖动效,设置窗口保留闲置等待但即时显隐",
-        "self.motion.unwrap_or(base_theme.scrollbar.motion())",
+        &["self.motion.unwrap_or(base_theme.scrollbar.motion())"],
     ),
     (
         "component/src/menu/popup_menu.rs",
         "⑦ 菜单快捷键沿用菜单文字的字号与状态配色,避免使用占位符的浅色",
-        "this.text_xs()\n                .text_color(if disabled {",
+        &["this.text_xs()\n                .text_color(if disabled {"],
+    ),
+    (
+        "component/src/menu/popup_menu.rs",
+        "⑧ 菜单导航与确认跳过不可交互项,输入框边界的左右移动接回子菜单导航",
+        &[
+            ".or_else(|| self.clickable_menu_items().next())",
+            ".filter(|item| item.is_clickable())",
+            ".on_action(cx.listener(|menu, _: &MoveLeft, window, cx| {\n                \
+             menu.select_left(&SelectLeft, window, cx);",
+            ".on_action(cx.listener(|menu, _: &MoveRight, window, cx| {\n                \
+             menu.select_right(&SelectRight, window, cx);",
+        ],
+    ),
+    (
+        "component/src/menu/popup_menu.rs",
+        "⑨ 子菜单按自身宽度选择可用一侧,偏移参与窗口两轴边界校准",
+        &[
+            "let submenu_width = if submenu.bounds.size.width > Pixels::ZERO {",
+            "submenu_width > right_space && left_space > right_space",
+            ".offset(Point::new(left, top))",
+        ],
+    ),
+    (
+        "component/src/menu/popup_menu.rs",
+        "⑩ 菜单实例可关闭模糊阴影,保留无模糊轮廓以稳定布局及菜单锚点",
+        &[
+            "pub fn shadow(mut self, shadow: bool) -> Self {",
+            "self.shadow = shadow;",
+            "shadow: true,",
+            ".when(!self.shadow, |this| {",
+            ".filter(|shadow| shadow.blur_radius == px(0.))",
+        ],
     ),
 ];
 
 #[test]
 fn all_vendor_patches_are_still_applied() {
-    for (file, what, needle) in PATCHES {
+    for &(file, what, needles) in PATCHES {
         let source = read(file);
-        assert!(
-            source.contains(needle),
-            "vendor 补丁丢了:{what}\n  文件 {VENDOR}/{file}\n  找不到 `{needle}`\n\
-             刷新 vendor 快照后要重打这处补丁(见 CLAUDE.md 依赖铁律)"
-        );
+        for &needle in needles {
+            assert!(
+                source.contains(needle),
+                "vendor 补丁丢了:{what}\n  文件 {VENDOR}/{file}\n  找不到 `{needle}`\n\
+                 刷新 vendor 快照后要重打这处补丁(见 CLAUDE.md 依赖铁律)"
+            );
+        }
         assert!(
             source.contains(MARKER),
             "{VENDOR}/{file} 里的 `{MARKER}` 标记没了,补丁注释被覆盖"
@@ -91,7 +127,7 @@ fn all_vendor_patches_are_still_applied() {
     }
 }
 
-/// 补丁总数锁死为 7:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
+/// 补丁总数锁死为 10:多一处少一处都要同步 CLAUDE.md 的「依赖铁律」,
 /// 那份清单是换机重打补丁时唯一的依据。数的是标记出现次数(一个文件可以住两处补丁)。
 #[test]
 fn vendor_patch_count_is_pinned() {

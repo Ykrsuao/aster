@@ -93,6 +93,7 @@ pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>>
         ..Default::default()
     };
     let handle = cx.open_window(options, |window, cx| {
+        crate::window_shadow::install(window, theme::colors(cx).window_border);
         let view = cx.new(|cx| SettingsWindow::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     })?;
@@ -644,6 +645,7 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
+        crate::window_shadow::set_border(window, colors.window_border);
         let query = self.search.read(cx).value().to_string();
         let searching = !query.trim().is_empty();
         if let Some(section) = self.pending_section.take().filter(|_| !searching) {

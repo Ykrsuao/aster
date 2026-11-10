@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// 将真正装载的 SVG 描边轮廓映射到布局位置，避免只验证图标盒却漏掉内部留白。
+fn icon_ink_center_y(icon: Bounds<Pixels>, path: &str) -> Pixels {
+    use gpui::AssetSource as _;
+
+    let data = crate::assets::Assets.load(path).unwrap().unwrap();
+    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).unwrap();
+    let ink = tree.root().abs_stroke_bounding_box();
+    let scale = f32::from(icon.size.height) / tree.size().height();
+    icon.top() + px((ink.top() + ink.bottom()) / 2. * scale)
+}
+
 fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     let card = bounds(cx, "input-card");
     let surface = bounds(cx, "input-card-surface");
@@ -19,19 +30,28 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     let editor = bounds(cx, "input-card-editor");
     let attachment = bounds(cx, crate::assets::icons::PLUS_ATTACHMENT);
     let laptop = bounds(cx, "code-laptop-icon");
+    let environment = bounds(cx, "code-environment-picker");
+    let folder = bounds(cx, "code-folder-picker");
     let send = bounds(cx, "send-button");
     assert_eq!(model_row.bottom(), card.bottom());
     assert_eq!(model.right(), send.right());
+    assert!(environment.right() <= folder.left());
+    assert!(folder.right() < model.left(), "目录入口不能挤进模型文字");
     assert!(laptop.top() > surface.bottom(), "Laptop 应放在卡面外下方");
     assert_eq!(
         laptop.center().x,
         attachment.center().x,
         "Laptop 应位于附件按钮正下方"
     );
-    // 图标与文字在工具行中居中,允许布局取整带来的半像素差。
+    let laptop_ink = icon_ink_center_y(laptop, crate::assets::icons::LAPTOP);
+    let folder_ink = icon_ink_center_y(
+        bounds(cx, "code-folder-picker-icon"),
+        crate::assets::icons::FOLDER_TRAY,
+    );
+    // 比较可见轮廓，允许栅格与布局取整带来的半像素差。
     assert!(
-        (laptop.center().y - model.center().y).abs() <= px(0.5),
-        "Laptop 应与模型选择处于同一水平线"
+        (laptop_ink - folder_ink).abs() <= px(0.5),
+        "电脑与文件夹的可见轮廓应对齐:电脑 {laptop_ink:?},文件夹 {folder_ink:?}"
     );
     assert!(editor.left() > attachment.right());
     assert!(editor.right() < send.left());
@@ -73,10 +93,14 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
         bounds(&mut cx, "send-button").center().y,
         "单行文字应与附件、发送按钮同行居中"
     );
+    let surface = bounds(&mut cx, "input-card-surface");
     cx.update(|window, _| {
+        let surface = surface.scale(window.scale_factor());
         assert!(
             window.painted_quads().iter().any(|quad| {
                 quad.border_color == gpui::rgba(crate::theme::LIGHT.input_card_border).into()
+                    // 中央入口共用描边色，必须核对底部输入卡本身。
+                    && quad.bounds == surface
             }),
             "独立卡面须自行绘制完整描边"
         );
@@ -90,6 +114,53 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     assert!(bounds(&mut cx, "model-selector").bottom() < work_surface.bottom());
     assert!(cx.debug_bounds("code-model-row").is_none());
     assert!(cx.debug_bounds("code-laptop-icon").is_none());
+    assert!(cx.debug_bounds("code-setup").is_none());
+    assert!(cx.debug_bounds("code-page-header").is_none());
+}
+
+/// 长目录、多行草稿和最小窗口共同出现时，中央入口与底部工具栏仍各自留在可用区域内。
+#[gpui::test]
+fn code_setup_stays_above_the_composer_with_a_long_folder(cx: &mut TestAppContext) {
+    let chosen = std::env::temp_dir().join("用于检查窄窗口截断的工作文件夹名称".repeat(6));
+    let project = cx.new(move |_| {
+        Project::with_picker(Box::new(move |_, _, _| {
+            let chosen = chosen.clone();
+            Box::pin(async move { PickOutcome::Chosen(chosen) })
+        }))
+    });
+    let (_, mut cx) = app_with_project(cx, project);
+    click_control(&mut cx, "panel-mode-code");
+    settle(&mut cx);
+    click_control(&mut cx, "code-setup-folder");
+    click_control(&mut cx, "input-card-editor");
+    cx.simulate_input("第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行");
+
+    for mode in [
+        gpui_component::ThemeMode::Light,
+        gpui_component::ThemeMode::Dark,
+    ] {
+        cx.update(|_, cx| crate::theme::apply(mode, cx));
+        for (width, height) in [(1600., 900.), (1000., 700.), (800., 600.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            settle(&mut cx);
+            assert_code_card_is_docked(&mut cx);
+            let setup = bounds(&mut cx, "code-setup");
+            let area = bounds(&mut cx, "code-setup-area");
+            let card = bounds(&mut cx, "input-card");
+            let header = bounds(&mut cx, "code-page-header");
+            let selected = bounds(&mut cx, "code-selected-folder");
+            let name = bounds(&mut cx, "code-selected-folder-label");
+            let folder = bounds(&mut cx, "code-folder-picker");
+            let folder_name = bounds(&mut cx, "code-folder-picker-label");
+            assert!(setup.top() >= header.bottom());
+            assert!(setup.bottom() < card.top());
+            assert_eq!(setup.center().x, card.center().x);
+            assert!((setup.center().y - area.center().y).abs() <= px(0.5));
+            assert!(setup.left() >= card.left() && setup.right() <= card.right());
+            assert!(name.left() > selected.left() && name.right() < selected.right());
+            assert!(folder_name.left() >= folder.left() && folder_name.right() <= folder.right());
+        }
+    }
 }
 
 /// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。

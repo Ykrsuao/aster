@@ -27,6 +27,7 @@ mod space_budget;
 mod status_bar;
 mod theme;
 mod title_bar;
+mod window_shadow;
 mod wordmark;
 
 use gpui::*;
@@ -59,6 +60,7 @@ fn main() {
         };
 
         cx.open_window(window_options, |window, cx| {
+            window_shadow::install(window, theme::colors(cx).window_border);
             let view = cx.new(|cx| app::AsterApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })

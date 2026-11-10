@@ -1,8 +1,10 @@
 use crate::ThemeStyled as _;
 use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use crate::actions::{SelectLeft, SelectRight};
+use crate::input::{MoveLeft, MoveRight};
 use crate::menu::menu_item::MenuItemElement;
 use crate::scroll::ScrollableElement;
+use crate::styled::{popover_ring, popover_shadow};
 use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_flex};
 use crate::{Side, Size, kbd::Kbd};
 use gpui::{
@@ -17,6 +19,8 @@ use gpui_base::TestSupportExt as _;
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
+const EDGE_PADDING: Pixels = px(4.);
+const INNER_PADDING: Pixels = px(8.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -304,6 +308,7 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    shadow: bool,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
     // This will update on render
@@ -346,6 +351,7 @@ impl PopupMenu {
             check_side: Side::Left,
             bounds: Bounds::default(),
             scrollable: false,
+            shadow: true,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
             size: Size::default(),
@@ -448,6 +454,12 @@ impl PopupMenu {
     /// Set the menu to be scrollable to show vertical scrollbar.
     pub fn scrollable(mut self, scrollable: bool) -> Self {
         self.scrollable = scrollable;
+        self
+    }
+
+    /// Local fork patch: 实例可关闭模糊阴影，保留无模糊轮廓以稳定布局及菜单锚点。
+    pub fn shadow(mut self, shadow: bool) -> Self {
+        self.shadow = shadow;
         self
     }
 
@@ -868,10 +880,14 @@ impl PopupMenu {
         self.activate(&ClickEvent::default(), window, cx);
     }
 
+    // Local fork patch: 导航与确认共用可交互判据，并在渲染根接回输入框的边界左右移动。
     fn activate(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_index {
             Some(index) => {
-                let item = self.menu_items.get(index);
+                let item = self
+                    .menu_items
+                    .get(index)
+                    .filter(|item| item.is_clickable());
                 match item {
                     Some(PopupMenuItem::Item {
                         handler, action, ..
@@ -950,22 +966,16 @@ impl PopupMenu {
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let Some(ix) = self.selected_index else {
-            self.set_selected_index(0, cx);
-            return;
-        };
-
-        if let Some((next_ix, _)) = self
-            .menu_items
-            .iter()
-            .enumerate()
-            .find(|(i, item)| *i > ix && item.is_clickable())
-        {
-            self.set_selected_index(next_ix, cx);
-            return;
+        let next = self
+            .clickable_menu_items()
+            .find(|(ix, _)| self.selected_index.is_none_or(|selected| *ix > selected))
+            .or_else(|| self.clickable_menu_items().next())
+            .map(|(ix, _)| ix);
+        if let Some(ix) = next {
+            self.set_selected_index(ix, cx);
+        } else if self.selected_index.take().is_some() {
+            cx.notify();
         }
-
-        self.set_selected_index(0, cx);
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
@@ -1208,17 +1218,42 @@ impl PopupMenu {
         self.max_width.unwrap_or(px(500.))
     }
 
-    /// Calculate the anchor corner and left offset for child submenu
-    fn update_submenu_menu_anchor(&mut self, window: &Window) {
-        let bounds = self.bounds;
-        let max_width = self.max_width();
-        let (anchor, left) = if max_width + bounds.origin.x > window.bounds().size.width {
-            (Anchor::TopRight, -px(16.))
+    // Local fork patch: 按子菜单宽度选择可用一侧，偏移交给 anchored 参与两轴边界校准。
+    fn submenu_opens_left(
+        bounds: Bounds<Pixels>,
+        submenu_width: Pixels,
+        viewport_width: Pixels,
+    ) -> bool {
+        let right_space = viewport_width - bounds.right() - EDGE_PADDING * 2.;
+        let left_space = bounds.left() - EDGE_PADDING * 2.;
+        submenu_width > right_space && left_space > right_space
+    }
+
+    /// 计算子菜单的锚点及相对条目内容区的偏移，方向同时供键盘导航使用。
+    fn update_submenu_menu_anchor(&mut self, window: &Window, cx: &App) {
+        let Some(submenu) = self.active_submenu() else {
+            return;
+        };
+        let submenu = submenu.read(cx);
+        // 首次绘制前以子菜单配置的宽度上限判断，之后沿用实际测量值。
+        let submenu_width = if submenu.bounds.size.width > Pixels::ZERO {
+            submenu.bounds.size.width
         } else {
-            (Anchor::TopLeft, bounds.size.width - px(8.))
+            submenu.max_width()
+        };
+        let bounds = self.bounds;
+        let viewport = window.viewport_size();
+        let content_inset = window.rem_size() * 0.25 + INNER_PADDING;
+        let (anchor, left) = if Self::submenu_opens_left(bounds, submenu_width, viewport.width) {
+            (Anchor::TopRight, -EDGE_PADDING - content_inset)
+        } else {
+            (
+                Anchor::TopLeft,
+                bounds.size.width + EDGE_PADDING - content_inset,
+            )
         };
 
-        let is_bottom_pos = bounds.origin.y + bounds.size.height > window.bounds().size.height;
+        let is_bottom_pos = bounds.bottom() > viewport.height;
         self.submenu_anchor = if is_bottom_pos {
             (anchor.other_side_along(gpui::Axis::Vertical), left)
         } else {
@@ -1243,9 +1278,6 @@ impl PopupMenu {
         };
 
         let selected = self.selected_index == Some(ix);
-        const EDGE_PADDING: Pixels = px(4.);
-        const INNER_PADDING: Pixels = px(8.);
-
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
 
         let (item_height, radius) = match self.size {
@@ -1425,17 +1457,20 @@ impl PopupMenu {
                         let (anchor, left) = self.submenu_anchor;
                         let is_bottom_pos =
                             matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
+                        let top = if is_bottom_pos {
+                            Pixels::ZERO
+                        } else {
+                            -window.rem_size() * 0.25
+                        };
                         deferred(
                             anchored()
                                 .anchor(anchor)
+                                .offset(Point::new(left, top))
                                 .child(
                                     div()
                                         .id("submenu")
                                         .test_support()
                                         .occlude()
-                                        .when(is_bottom_pos, |this| this.bottom_0())
-                                        .when(!is_bottom_pos, |this| this.top_neg_1())
-                                        .left(left)
                                         .child(menu.clone()),
                                 )
                                 .snap_to_window_with_margin(Edges::all(EDGE_PADDING)),
@@ -1464,7 +1499,7 @@ struct RenderOptions {
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_submenu_menu_anchor(window);
+        self.update_submenu_menu_anchor(window, cx);
 
         // Submenus attached via the public `item()` + `PopupMenuItem::submenu()`
         // path (from contexts that only have the menu value, e.g. a table
@@ -1514,10 +1549,25 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
+            // 输入框与菜单共用方向选择动作；边界移动先接回导航，保留文本内移动和选区语义。
+            .on_action(cx.listener(|menu, _: &MoveLeft, window, cx| {
+                menu.select_left(&SelectLeft, window, cx);
+            }))
+            .on_action(cx.listener(|menu, _: &MoveRight, window, cx| {
+                menu.select_right(&SelectRight, window, cx);
+            }))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
+            .when(!self.shadow, |this| {
+                this.shadow(
+                    popover_shadow(popover_ring(cx), 1.)
+                        .into_iter()
+                        .filter(|shadow| shadow.blur_radius == px(0.))
+                        .collect::<Vec<_>>(),
+                )
+            })
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
@@ -1553,6 +1603,148 @@ impl Render for PopupMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submenu_direction_uses_child_width_and_the_room_on_both_sides() {
+        for (parent_x, parent_width, submenu_width, viewport_width, opens_left) in [
+            (342., 320., 200., 800., true),
+            (342., 320., 200., 1600., false),
+            (342., 320., 100., 800., false),
+            (342., 320., 130., 800., false),
+            (342., 320., 131., 800., true),
+            // 两侧都放不下时选择更宽的一侧；同宽时保留默认右开。
+            (180., 300., 200., 600., true),
+            (120., 300., 200., 600., false),
+            (240., 320., 300., 800., false),
+        ] {
+            let bounds = Bounds::new(
+                Point::new(px(parent_x), px(100.)),
+                gpui::size(px(parent_width), px(200.)),
+            );
+            assert_eq!(
+                PopupMenu::submenu_opens_left(bounds, px(submenu_width), px(viewport_width)),
+                opens_left,
+                "parent={bounds:?}, submenu_width={submenu_width}, viewport_width={viewport_width}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn down_navigation_skips_non_interactive_items_on_entry_and_wrap(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|_, cx| {
+            PopupMenu::new(cx)
+                .item(PopupMenuItem::element(|_, _| div().child("搜索环境")).disabled(true))
+                .label("本地")
+                .item(PopupMenuItem::new("不可用环境").disabled(true))
+                .item(PopupMenuItem::new("此电脑"))
+                .separator()
+                .item(PopupMenuItem::element(|_, _| div().child("说明")).disabled(true))
+                .item(PopupMenuItem::element(|_, _| div().child("新建环境")))
+        });
+        cx.update(|window, cx| {
+            menu.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        for expected in [3, 6, 3] {
+            cx.simulate_keystrokes("down");
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(menu.read(cx).selected_index, Some(expected)));
+        }
+    }
+
+    #[gpui::test]
+    fn down_navigation_leaves_no_selection_without_actionable_items(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|_, cx| PopupMenu::new(cx));
+        cx.update(|window, cx| {
+            menu.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        for with_disabled_items in [false, true] {
+            cx.update(|window, cx| {
+                menu.update(cx, |menu, cx| {
+                    if with_disabled_items {
+                        menu.rebuild(window, cx, |menu, _, _| {
+                            menu.label("本地")
+                                .separator()
+                                .item(PopupMenuItem::new("不可用环境").disabled(true))
+                                .item(PopupMenuItem::element(|_, _| div()).disabled(true))
+                        });
+                    }
+                    // 悬停或条目更新可能留下已经不可交互的索引。
+                    menu.selected_index = Some(0);
+                });
+            });
+            for _ in 0..2 {
+                cx.simulate_keystrokes("down");
+                cx.run_until_parked();
+                cx.update(|_, cx| assert_eq!(menu.read(cx).selected_index, None));
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn confirm_ignores_disabled_items_without_dismissing(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        cx.update(crate::init);
+        let activated = Rc::new(Cell::new(0));
+        let (menu, cx) = cx.add_window_view({
+            let activated = activated.clone();
+            move |_, cx| {
+                let mut menu = PopupMenu::new(cx);
+                for custom in [false, true] {
+                    let activated = activated.clone();
+                    let item = if custom {
+                        PopupMenuItem::element(|_, _| div().child("禁用自定义项"))
+                    } else {
+                        PopupMenuItem::new("禁用普通项")
+                    };
+                    menu = menu.item(item.disabled(true).on_click(move |_, _, _| {
+                        activated.set(activated.get() + 1);
+                    }));
+                }
+                menu.item(PopupMenuItem::new("可用项").on_click(move |_, _, _| {
+                    activated.set(activated.get() + 1);
+                }))
+            }
+        });
+        let dismissed = Rc::new(Cell::new(0));
+        let _dismiss_subscription = cx.update(|window, cx| {
+            let dismissed = dismissed.clone();
+            window.subscribe(&menu, cx, move |_, _: &DismissEvent, _, _| {
+                dismissed.set(dismissed.get() + 1);
+            })
+        });
+
+        for index in 0..2 {
+            cx.update(|window, cx| {
+                menu.update(cx, |menu, cx| {
+                    menu.selected_index = Some(index);
+                    menu.confirm(&Confirm { secondary: false }, window, cx);
+                });
+            });
+            cx.run_until_parked();
+            assert_eq!(activated.get(), 0);
+            assert_eq!(dismissed.get(), 0);
+        }
+
+        // 可用项同时触发回调与关闭事件，确认两项观测都确实接通。
+        cx.update(|window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.selected_index = Some(2);
+                menu.confirm(&Confirm { secondary: false }, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(activated.get(), 1);
+        assert_eq!(dismissed.get(), 1);
+    }
 
     #[gpui::test]
     fn custom_menu_item_preserves_mouse_event(cx: &mut gpui::TestAppContext) {

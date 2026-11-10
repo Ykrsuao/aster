@@ -105,8 +105,9 @@ macro_rules! catalog {
             // ── 输入卡(ai_input.rs) ──
             // 箭头与附件同用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
             ARROW_UP = "arrow-up" @ 18., 1.2 => CenteredArrow;
-            // 15px 网格让屏幕圆角收在侧边内，避免 14px 吸附时圆角向外鼓出灰边。
-            LAPTOP = "laptop" @ 15.;
+            // 笔记本轮廓较扁，16px 盒补足与文件夹的可见高度差，屏幕圆角仍收在侧边内。
+            LAPTOP = "laptop" @ 16.;
+            CHECK = "check" @ 16.;
             // 信息圆环与定时任务共用边缘分量,14px 盒内保留圆心和 i 的原始几何。
             INFO_TRAY = "info-tray" @ 14. => PreserveRingEdges;
 
