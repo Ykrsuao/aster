@@ -18,7 +18,7 @@ use mode_switch::{mode_switcher, ModeView};
 pub(crate) use mode_switch::{Mode, ModeSwitch};
 use session_lists::{session_lists, HistoryView};
 
-use crate::chrome::DEFAULT_PANEL_WIDTH;
+use crate::chrome::{DEFAULT_PANEL_WIDTH, PANEL_GUTTER};
 use crate::drag_session::{self, ResizeHost};
 use crate::edge_gesture::PointerRegion;
 use crate::page::{Page, Router};
@@ -29,7 +29,6 @@ use crate::reveal::{
 };
 
 const REVEAL_KEY: &str = "sidepanel-reveal";
-const PANEL_GUTTER: f32 = 12.;
 const PANEL_CONTENT_INSET: f32 = 20.;
 /// 行内图标到文字的间距。入口行与文件夹行共用,两种行的文字因此落在同一列。
 pub(crate) const WORKSPACE_FOLDER_GAP: f32 = 8.;

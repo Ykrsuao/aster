@@ -5,7 +5,7 @@ use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc};
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    dialog::{Confirm, DialogEntrance},
+    dialog::{Confirm, DialogEntrance, DialogTitle},
     h_flex,
     input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
@@ -21,8 +21,12 @@ use crate::theme;
 
 const FORM_WIDTH: f32 = 520.;
 const FORM_INSET: f32 = NAV_ITEM_INSET * 4.;
+const FORM_RADIUS: f32 = CARD_RADIUS + NAV_ITEM_INSET;
+const FORM_TEXT_SIZE: f32 = TEXT_SIZE + 2.;
+const FORM_LINE_H: f32 = TEXT_LINE_H + 3.;
 const FIELD_HEIGHT: f32 = NAV_ITEM_INSET * 10.;
 const BUTTON_HEIGHT: f32 = NAV_ITEM_INSET * 7.;
+const HEADER_HEIGHT: f32 = NAV_ITEM_INSET * 6.;
 // Dialog 与菜单各有一圈边框；菜单表面与表单里的运行位置控件等宽。
 const TARGET_MENU_WIDTH: f32 = FORM_WIDTH - FORM_INSET * 2. - CARD_BORDER_W * 4.;
 
@@ -41,15 +45,24 @@ pub(super) fn open(environments: WeakEntity<Environments>, window: &mut Window, 
         let confirm = form.clone();
         let close = form.clone();
         dialog
-            .title("新建环境")
             .w(px(FORM_WIDTH))
             .centered()
             .entrance(DialogEntrance::None)
             .p(px(FORM_INSET))
-            .rounded(px(CARD_RADIUS))
+            .rounded(px(FORM_RADIUS))
+            .close_button(false)
             .bg(rgb(colors.content_bg))
             .border_color(rgba(colors.card_border))
-            .on_ok(move |_, _, cx| confirm.update(cx, |form, cx| form.submit(cx)))
+            .on_ok(move |_, window, cx| {
+                confirm.update(cx, |form, cx| {
+                    if form.editing_variables {
+                        form.finish_variables(window, cx);
+                        false
+                    } else {
+                        form.submit(window, cx)
+                    }
+                })
+            })
             .on_close(move |_, _, cx| close.update(cx, |form, _| form.closed = true))
             .child(form.clone())
     });
@@ -61,7 +74,7 @@ struct EnvironmentForm {
     variables: Entity<TextareaState>,
     target: ExecutionTarget,
     folder: Option<PathBuf>,
-    variables_expanded: bool,
+    editing_variables: bool,
     variables_focus: FocusHandle,
     error: Option<SharedString>,
     picking: bool,
@@ -78,16 +91,16 @@ impl EnvironmentForm {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("我的应用"));
         let variables = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(3)
+                .rows(8)
                 .submit_on_enter(false)
-                .placeholder("NAME=value")
+                .placeholder("NODE_ENV=development\nRUST_LOG=info")
         });
         cx.subscribe_in(
             &name,
             window,
             |form, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => {
-                    if form.submit(cx) {
+                    if form.submit(window, cx) {
                         window.close_dialog(cx);
                     }
                 }
@@ -116,7 +129,7 @@ impl EnvironmentForm {
             variables,
             target,
             folder: None,
-            variables_expanded: false,
+            editing_variables: false,
             variables_focus: cx.focus_handle(),
             error: None,
             picking: false,
@@ -127,18 +140,21 @@ impl EnvironmentForm {
 
     fn can_submit(&self, cx: &App) -> bool {
         !self.picking
+            && !self.editing_variables
             && !self.submitted
             && !self.closed
             && !self.name.read(cx).value().trim().is_empty()
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) -> bool {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.can_submit(cx) {
             return false;
         }
         let variables = match parse_variables(&self.variables.read(cx).value()) {
             Ok(variables) => variables,
             Err(error) => {
+                self.editing_variables = true;
+                self.variables.focus_handle(cx).focus(window, cx);
                 self.error = Some(error);
                 cx.notify();
                 return false;
@@ -164,6 +180,32 @@ impl EnvironmentForm {
                 });
                 cx.notify();
                 false
+            }
+        }
+    }
+
+    fn edit_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_variables = true;
+        self.error = None;
+        self.variables.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    fn back_to_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 两页共用同一份草稿；返回只换页面，不触发创建或丢弃输入。
+        self.editing_variables = false;
+        self.error = None;
+        self.variables_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn finish_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match parse_variables(&self.variables.read(cx).value()) {
+            Ok(_) => self.back_to_form(window, cx),
+            Err(error) => {
+                self.error = Some(error);
+                self.variables.focus_handle(cx).focus(window, cx);
+                cx.notify();
             }
         }
     }
@@ -218,6 +260,8 @@ impl EnvironmentForm {
             .child(
                 h_flex()
                     .w_full()
+                    .text_size(px(FORM_TEXT_SIZE))
+                    .line_height(px(FORM_LINE_H))
                     .justify_between()
                     .child(self.target.label())
                     .child(icon(icons::CHEVRON_DOWN)),
@@ -226,7 +270,8 @@ impl EnvironmentForm {
                 std::iter::once(ExecutionTarget::Computer)
                     .chain(distributions.iter().cloned().map(ExecutionTarget::Wsl))
                     .fold(
-                        menu.min_w(px(TARGET_MENU_WIDTH))
+                        menu.shadow(false)
+                            .min_w(px(TARGET_MENU_WIDTH))
                             .max_w(px(TARGET_MENU_WIDTH))
                             .check_side(Side::Right),
                         |menu, target| {
@@ -254,32 +299,69 @@ impl EnvironmentForm {
     }
 }
 
-impl Render for EnvironmentForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme::colors(cx);
-        let can_submit = self.can_submit(cx);
-        let variable_count = self
-            .variables
-            .read(cx)
-            .value()
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .count();
+impl EnvironmentForm {
+    fn header(&self, colors: &'static theme::Palette, cx: &Context<Self>) -> Div {
+        h_flex()
+            .w_full()
+            .h(px(HEADER_HEIGHT))
+            .gap(px(NAV_ITEM_INSET * 2.))
+            .when(self.editing_variables, |header| {
+                header.child(activate(
+                    button(
+                        "code-environment-variables-back",
+                        "返回新建环境",
+                        colors,
+                        cx,
+                    )
+                    .w(px(HEADER_HEIGHT))
+                    .h(px(HEADER_HEIGHT))
+                    .p_0()
+                    .border_0()
+                    .child(icon(icons::CHEVRON_RIGHT).rotate(radians(std::f32::consts::PI))),
+                    cx.listener(|form, _, window, cx| form.back_to_form(window, cx)),
+                ))
+            })
+            .child(
+                DialogTitle::new()
+                    .flex_1()
+                    .text_size(px(TEXT_SIZE + 4.))
+                    .line_height(px(HEADER_HEIGHT))
+                    .child(if self.editing_variables {
+                        "环境变量"
+                    } else {
+                        "新建环境"
+                    }),
+            )
+            .child(activate(
+                button("code-environment-close", "关闭", colors, cx)
+                    .w(px(HEADER_HEIGHT))
+                    .h(px(HEADER_HEIGHT))
+                    .p_0()
+                    .border_0()
+                    .child(icon(icons::X_PROJECT)),
+                cx.listener(|form, _, window, cx| {
+                    form.closed = true;
+                    window.close_dialog(cx);
+                }),
+            ))
+    }
+
+    fn overview(&self, colors: &'static theme::Palette, cx: &Context<Self>) -> Div {
+        let variables = parse_variables(&self.variables.read(cx).value());
+        let variables_invalid = variables.is_err();
+        let variables_summary = match variables {
+            Ok(variables) if variables.is_empty() => "此环境尚无变量".to_owned(),
+            Ok(variables) => format!("已设置 {} 个变量", variables.len()),
+            Err(_) => "变量格式需要检查".to_owned(),
+        };
         let folder_label = self
             .folder
             .as_ref()
             .map(|folder| folder.display().to_string())
             .unwrap_or_else(|| "选择会话启动时使用的文件夹。".to_owned());
         v_flex()
-            .id("code-environment-form")
-            .debug_selector(|| "code-environment-form".into())
             .w_full()
             .gap(px(FORM_INSET))
-            .text_size(px(TEXT_SIZE + 2.))
-            .line_height(px(TEXT_LINE_H + 3.))
-            .text_color(rgb(colors.card_ink))
-            // 名称的 Enter 已处理，环境变量的 Enter 保留换行语义。
-            .on_action(|_: &Enter, _, cx| cx.stop_propagation())
             .child(
                 field("名称").child(
                     div()
@@ -290,9 +372,13 @@ impl Render for EnvironmentForm {
                                 .aria_label("环境名称")
                                 .disabled(self.picking)
                                 .focus_bordered(false)
-                                .h(px(FIELD_HEIGHT))
+                                // Input 的 h 只作用于多行输入；单行用布局约束固定高度。
+                                .min_h(px(FIELD_HEIGHT))
+                                .max_h(px(FIELD_HEIGHT))
+                                .px(px(NAV_ITEM_INSET * 3.))
                                 .rounded(px(CARD_RADIUS))
-                                .text_size(px(TEXT_SIZE + 2.))
+                                .text_size(px(FORM_TEXT_SIZE))
+                                .line_height(px(FORM_LINE_H))
                                 .border_color(rgba(colors.input_card_border)),
                         ),
                 ),
@@ -301,7 +387,7 @@ impl Render for EnvironmentForm {
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(NAV_ITEM_INSET))
+                    .gap(px(NAV_ITEM_INSET * 2.))
                     .child(
                         h_flex()
                             .w_full()
@@ -313,6 +399,8 @@ impl Render for EnvironmentForm {
                                     .child(
                                         h_flex()
                                             .gap(px(NAV_ITEM_INSET))
+                                            .text_size(px(FORM_TEXT_SIZE))
+                                            .line_height(px(FORM_LINE_H))
                                             .child(icon(icons::PLUS_ATTACHMENT))
                                             .child(if self.picking {
                                                 "正在选择…"
@@ -352,73 +440,141 @@ impl Render for EnvironmentForm {
                             ),
                     ),
             )
-            .child(
-                v_flex()
+            .child(activate(
+                button("code-environment-variables", "环境变量", colors, cx)
+                    .track_focus(&self.variables_focus)
+                    .disabled(self.picking)
                     .w_full()
-                    .gap(px(NAV_ITEM_INSET * 2.))
-                    .child(activate(
-                        button("code-environment-variables", "环境变量", colors, cx)
-                            .track_focus(&self.variables_focus)
+                    .h(px(FORM_INSET * 4. + CARD_BORDER_W * 2.))
+                    .px(px(FORM_INSET))
+                    .rounded(px(FORM_RADIUS))
+                    .child(
+                        h_flex()
                             .w_full()
-                            .h(px(FORM_INSET * 4.))
+                            .justify_between()
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .justify_between()
+                                v_flex()
+                                    .text_left()
+                                    .text_size(px(FORM_TEXT_SIZE))
+                                    .line_height(px(FORM_LINE_H))
+                                    .child("环境变量")
                                     .child(
-                                        v_flex().text_left().child("环境变量").child(
-                                            div()
-                                                .text_size(px(TEXT_SIZE))
-                                                .text_color(rgb(colors.panel_label))
-                                                .child(if variable_count == 0 {
-                                                    "此环境尚无变量".to_owned()
-                                                } else {
-                                                    format!("{variable_count} 个变量")
-                                                }),
-                                        ),
-                                    )
-                                    .child(icon(if self.variables_expanded {
-                                        icons::CHEVRON_DOWN
-                                    } else {
-                                        icons::CHEVRON_RIGHT
-                                    })),
-                            ),
-                        cx.listener(|form, _, window, cx| {
-                            form.variables_expanded = !form.variables_expanded;
-                            if form.variables_expanded {
-                                form.variables.focus_handle(cx).focus(window, cx);
-                            } else {
-                                form.variables_focus.focus(window, cx);
-                            }
-                            cx.notify();
-                        }),
-                    ))
-                    .when(self.variables_expanded, |section| {
-                        section
-                            .child(
-                                div()
-                                    .debug_selector(|| "code-environment-variable-editor".into())
-                                    .w_full()
-                                    .border_1()
-                                    .border_color(rgba(colors.input_card_border))
-                                    .rounded(px(CARD_RADIUS))
-                                    .child(
-                                        Textarea::new(&self.variables)
-                                            .aria_label("环境变量，每行 NAME=value")
-                                            .bordered(false)
-                                            .h(px(FORM_INSET * 5.))
+                                        div()
                                             .text_size(px(TEXT_SIZE + 1.))
-                                            .line_height(px(TEXT_LINE_H + 1.)),
+                                            .line_height(px(TEXT_LINE_H + 1.))
+                                            .text_color(if variables_invalid {
+                                                cx.theme().danger
+                                            } else {
+                                                rgb(colors.panel_label).into()
+                                            })
+                                            .child(variables_summary),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_SIZE))
-                                    .text_color(rgb(colors.panel_label))
-                                    .child("每行填写 NAME=value，值可为空。"),
-                            )
-                    }),
+                            .child(icon(icons::CHEVRON_RIGHT).text_color(rgb(colors.panel_label))),
+                    ),
+                cx.listener(|form, _, window, cx| form.edit_variables(window, cx)),
+            ))
+    }
+
+    fn variable_editor(&self, colors: &'static theme::Palette, cx: &Context<Self>) -> Div {
+        v_flex()
+            .w_full()
+            .gap(px(FORM_INSET))
+            .child(
+                div()
+                    .text_size(px(TEXT_SIZE + 1.))
+                    .line_height(px(TEXT_LINE_H + 1.))
+                    .text_color(rgb(colors.panel_label))
+                    .child("设置此环境中使用的变量。"),
             )
+            .child(
+                field("环境变量").child(
+                    div()
+                        .debug_selector(|| "code-environment-variable-editor".into())
+                        .w_full()
+                        .border_1()
+                        .border_color(rgba(colors.input_card_border))
+                        .rounded(px(CARD_RADIUS))
+                        .overflow_hidden()
+                        .child(
+                            Textarea::new(&self.variables)
+                                .aria_label("环境变量，每行 NAME=value")
+                                .bordered(false)
+                                .h(px(FORM_INSET * 11.))
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_size(px(TEXT_SIZE + 1.))
+                                .line_height(px(FORM_LINE_H)),
+                        ),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(TEXT_SIZE + 1.))
+                    .line_height(px(TEXT_LINE_H + 1.))
+                    .text_color(rgb(colors.panel_label))
+                    .child("每行填写 NAME=value，值可为空。"),
+            )
+    }
+
+    fn footer(&self, colors: &'static theme::Palette, cx: &Context<Self>) -> Div {
+        h_flex()
+            .w_full()
+            .pt(px(FORM_INSET))
+            .justify_end()
+            .gap(px(NAV_ITEM_INSET * 2.))
+            .when(self.editing_variables, |footer| {
+                footer.child(activate(
+                    primary_button("code-environment-variables-done", "完成", true, colors, cx),
+                    cx.listener(|form, _, window, cx| form.finish_variables(window, cx)),
+                ))
+            })
+            .when(!self.editing_variables, |footer| {
+                footer
+                    .child(activate(
+                        button("code-environment-cancel", "取消", colors, cx).child(label("取消")),
+                        cx.listener(|form, _, window, cx| {
+                            form.closed = true;
+                            window.close_dialog(cx);
+                        }),
+                    ))
+                    .child(activate(
+                        primary_button(
+                            "code-environment-create",
+                            "创建环境",
+                            self.can_submit(cx),
+                            colors,
+                            cx,
+                        ),
+                        cx.listener(|form, _, window, cx| {
+                            if form.submit(window, cx) {
+                                window.close_dialog(cx);
+                            }
+                        }),
+                    ))
+            })
+    }
+}
+
+impl Render for EnvironmentForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx);
+        v_flex()
+            .id("code-environment-form")
+            .debug_selector(|| "code-environment-form".into())
+            .w_full()
+            .gap(px(FORM_INSET))
+            .font_family(cx.theme().font_family.clone())
+            .text_size(px(FORM_TEXT_SIZE))
+            .line_height(px(FORM_LINE_H))
+            .text_color(rgb(colors.card_ink))
+            // 名称的 Enter 已处理，环境变量的 Enter 保留换行语义。
+            .on_action(|_: &Enter, _, cx| cx.stop_propagation())
+            .child(self.header(colors, cx))
+            .child(if self.editing_variables {
+                self.variable_editor(colors, cx)
+            } else {
+                self.overview(colors, cx)
+            })
             .when_some(self.error.clone(), |form, error| {
                 form.child(
                     div()
@@ -428,46 +584,7 @@ impl Render for EnvironmentForm {
                         .child(error),
                 )
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap(px(NAV_ITEM_INSET * 2.))
-                    .child(activate(
-                        button("code-environment-cancel", "取消", colors, cx).label("取消"),
-                        cx.listener(|form, _, window, cx| {
-                            form.closed = true;
-                            window.close_dialog(cx);
-                        }),
-                    ))
-                    .child(activate(
-                        button("code-environment-create", "创建环境", colors, cx)
-                            .label("创建环境")
-                            .disabled(!can_submit)
-                            .custom(
-                                ButtonCustomVariant::new(cx)
-                                    .color(rgb(colors.send_bg).into())
-                                    .foreground(rgb(colors.send_fg).into())
-                                    .hover(rgb(colors.send_bg_hover).into())
-                                    .active(rgb(colors.send_bg_active).into()),
-                            )
-                            .bg(rgb(if can_submit {
-                                colors.send_bg
-                            } else {
-                                colors.send_disabled_bg
-                            }))
-                            .text_color(rgb(if can_submit {
-                                colors.send_fg
-                            } else {
-                                colors.send_disabled_fg
-                            })),
-                        cx.listener(|form, _, window, cx| {
-                            if form.submit(cx) {
-                                window.close_dialog(cx);
-                            }
-                        }),
-                    )),
-            )
+            .child(self.footer(colors, cx))
     }
 }
 
@@ -480,6 +597,14 @@ fn icon(path: &'static str) -> Icon {
         .path(path)
         .size(px(icons::box_px(path)))
         .flex_none()
+}
+
+fn label(text: &'static str) -> Div {
+    // Button 的内部文字容器自带字号；在内容上指定才能与表单标签保持一致。
+    div()
+        .text_size(px(FORM_TEXT_SIZE))
+        .line_height(px(FORM_LINE_H))
+        .child(text)
 }
 
 fn button(
@@ -500,12 +625,43 @@ fn button(
         )
         .h(px(BUTTON_HEIGHT))
         .px(px(NAV_ITEM_INSET * 2.))
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(CARD_RADIUS - NAV_ITEM_INSET / 2.))
         .border_1()
         .border_color(rgba(colors.card_border))
         .focus_ring(false)
         .font_weight(FontWeight::NORMAL)
-        .text_size(px(TEXT_SIZE + 2.))
+        .text_size(px(FORM_TEXT_SIZE))
+        .line_height(px(FORM_LINE_H))
+}
+
+fn primary_button(
+    id: &'static str,
+    text: &'static str,
+    enabled: bool,
+    colors: &'static theme::Palette,
+    cx: &App,
+) -> Button {
+    button(id, text, colors, cx)
+        .child(label(text))
+        .disabled(!enabled)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(rgb(colors.send_bg).into())
+                .foreground(rgb(colors.send_fg).into())
+                .hover(rgb(colors.send_bg_hover).into())
+                .active(rgb(colors.send_bg_active).into()),
+        )
+        .border_0()
+        .bg(rgb(if enabled {
+            colors.send_bg
+        } else {
+            colors.send_disabled_bg
+        }))
+        .text_color(rgb(if enabled {
+            colors.send_fg
+        } else {
+            colors.send_disabled_fg
+        }))
 }
 
 /// Dialog 将 Enter 映射为 Confirm；按钮仍应执行自己的动作。

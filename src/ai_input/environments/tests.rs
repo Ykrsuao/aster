@@ -11,7 +11,9 @@ use gpui::{
     Render, Styled as _, TestAppContext, VisualTestContext, Window,
 };
 use gpui_component::{
-    h_flex, input::InputState, GlobalState, Root, Theme, ThemeMode, WindowExt as _,
+    h_flex,
+    input::{InputState, TextareaState},
+    GlobalState, Root, Theme, ThemeMode, WindowExt as _,
 };
 use std::time::Duration;
 
@@ -132,6 +134,15 @@ fn focused_search(visual: &mut VisualTestContext) -> Entity<InputState> {
             .focused_input(cx)
             .and_then(|input| input.as_input().cloned())
             .expect("打开环境菜单后应聚焦独立的单行搜索框")
+    })
+}
+
+fn focused_variables(visual: &mut VisualTestContext) -> Entity<TextareaState> {
+    visual.update(|window, cx| {
+        window
+            .focused_input(cx)
+            .and_then(|input| input.as_textarea().cloned())
+            .expect("环境变量页应聚焦多行编辑器")
     })
 }
 
@@ -616,12 +627,25 @@ fn submitting_a_new_environment_selects_a_reusable_profile_and_preserves_the_dra
     assert!(visual
         .debug_bounds("code-environment-variable-editor")
         .is_some());
+    assert!(visual.debug_bounds("code-environment-name").is_none());
+    assert!(visual.debug_bounds("code-environment-create").is_none());
     visual.simulate_input("RUST_LOG=debug");
     // 变量区的 Enter 只换行，不能提前提交表单或发送主聊天草稿。
     keys(visual, "enter");
     assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
     visual.simulate_input("APP_MODE=test");
     advance(visual);
+    click(visual, "code-environment-variables-done");
+    assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(visual
+        .debug_bounds("code-environment-variable-editor")
+        .is_none());
+    assert!(visual.debug_bounds("code-environment-create").is_some());
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert!(state.profiles.is_empty(), "完成变量编辑还不能创建环境");
+        assert_eq!(state.selected, EnvironmentSelection::Computer);
+    });
     click(visual, "code-environment-create");
     assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
     assert!(visual.debug_bounds("code-environment-form").is_none());
@@ -659,6 +683,217 @@ fn submitting_a_new_environment_selects_a_reusable_profile_and_preserves_the_dra
             "创建环境后继续处理这段任务"
         );
     });
+}
+
+/// 返回不校验草稿，完成只接受变量；两页往返不能丢失名称或提前创建环境。
+#[gpui::test]
+fn environment_variable_drafts_survive_back_and_done_without_creating_a_profile(
+    cx: &mut TestAppContext,
+) {
+    let mut fixture = open_code(cx);
+    let visual = &mut fixture.visual;
+    click(visual, "code-setup-environment");
+    click(visual, "code-environment-new");
+    click(visual, "code-environment-name");
+    visual.simulate_input("往返编辑的环境");
+    advance(visual);
+    click(visual, "code-environment-variables");
+    visual.simulate_input("APP-MODE=debug");
+    advance(visual);
+    click(visual, "code-environment-variables-back");
+    assert!(visual
+        .debug_bounds("code-environment-variable-editor")
+        .is_none());
+    assert!(visual.debug_bounds("code-environment-create").is_some());
+    assert!(visual.debug_bounds("code-environment-error").is_none());
+    click(visual, "code-environment-name");
+    visual.update(|window, cx| {
+        let name = window
+            .focused_input(cx)
+            .and_then(|input| input.as_input().cloned())
+            .expect("返回主表单后名称仍应可编辑");
+        assert_eq!(name.read(cx).value(), "往返编辑的环境");
+    });
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert!(state.profiles.is_empty());
+        assert_eq!(state.selected, EnvironmentSelection::Computer);
+    });
+
+    click(visual, "code-environment-variables");
+    let variables = focused_variables(visual);
+    visual.read(|cx| assert_eq!(variables.read(cx).value(), "APP-MODE=debug"));
+    keys(visual, "ctrl-a");
+    visual.simulate_input("APP_MODE=debug\nEMPTY=");
+    advance(visual);
+    click(visual, "code-environment-variables-done");
+    assert!(visual.debug_bounds("code-environment-create").is_some());
+    visual.read(|cx| assert!(fixture.environments.read(cx).profiles.is_empty()));
+    click(visual, "code-environment-variables");
+    let variables = focused_variables(visual);
+    visual.read(|cx| assert_eq!(variables.read(cx).value(), "APP_MODE=debug\nEMPTY="));
+    click(visual, "code-environment-variables-done");
+    click(visual, "code-environment-create");
+    assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
+    assert_closed(visual);
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert_eq!(state.profiles.len(), 1, "两次完成只能由最后一次创建提交");
+        assert_eq!(state.selected, EnvironmentSelection::Profile(0));
+        assert_eq!(state.label(), "往返编辑的环境");
+        let variables: Vec<_> = state.profiles[0]
+            .variables
+            .iter()
+            .map(|(name, value)| (name.as_ref(), value.as_ref()))
+            .collect();
+        assert_eq!(variables, [("APP_MODE", "debug"), ("EMPTY", "")]);
+    });
+}
+
+/// 完成和主表单创建都必须引导修正无效变量，任何失败都不能留下配置。
+#[gpui::test]
+fn invalid_environment_variables_block_done_and_creation_until_corrected(cx: &mut TestAppContext) {
+    let mut fixture = open_code(cx);
+    let visual = &mut fixture.visual;
+    click(visual, "code-setup-environment");
+    click(visual, "code-environment-new");
+    click(visual, "code-environment-name");
+    visual.simulate_input("校验后创建的环境");
+    advance(visual);
+    click(visual, "code-environment-variables");
+    visual.simulate_input("缺少等号的变量");
+    advance(visual);
+    click(visual, "code-environment-variables-done");
+    assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(visual
+        .debug_bounds("code-environment-variable-editor")
+        .is_some());
+    assert!(visual.debug_bounds("code-environment-error").is_some());
+    assert!(visual.debug_bounds("code-environment-create").is_none());
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert!(state.profiles.is_empty());
+        assert_eq!(state.selected, EnvironmentSelection::Computer);
+    });
+
+    click(visual, "code-environment-variables-back");
+    assert!(visual.debug_bounds("code-environment-create").is_some());
+    click(visual, "code-environment-create");
+    assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(visual
+        .debug_bounds("code-environment-variable-editor")
+        .is_some());
+    assert!(visual.debug_bounds("code-environment-error").is_some());
+    assert!(visual.debug_bounds("code-environment-create").is_none());
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert!(state.profiles.is_empty(), "失败的创建不能留下半成品");
+        assert_eq!(state.selected, EnvironmentSelection::Computer);
+    });
+
+    click(visual, "code-environment-variable-editor");
+    keys(visual, "ctrl-a");
+    visual.simulate_input("MODE=release\nKEEP=value=with spaces  ");
+    advance(visual);
+    click(visual, "code-environment-variables-done");
+    assert!(visual.debug_bounds("code-environment-create").is_some());
+    assert!(visual.debug_bounds("code-environment-error").is_none());
+    visual.read(|cx| assert!(fixture.environments.read(cx).profiles.is_empty()));
+    click(visual, "code-environment-create");
+    assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
+    assert_closed(visual);
+    visual.read(|cx| {
+        let state = fixture.environments.read(cx);
+        assert_eq!(state.profiles.len(), 1);
+        assert_eq!(state.selected, EnvironmentSelection::Profile(0));
+        assert_eq!(state.label(), "校验后创建的环境");
+        let variables: Vec<_> = state.profiles[0]
+            .variables
+            .iter()
+            .map(|(name, value)| (name.as_ref(), value.as_ref()))
+            .collect();
+        assert_eq!(
+            variables,
+            [("MODE", "release"), ("KEEP", "value=with spaces  ")]
+        );
+    });
+}
+
+/// 从变量页关闭的是整份表单，再次打开不能继承已取消的名称或变量。
+#[gpui::test]
+fn dismissing_environment_variables_preserves_the_selected_profile_and_chat_draft(
+    cx: &mut TestAppContext,
+) {
+    let mut fixture = open_code(cx);
+    let visual = &mut fixture.visual;
+    fixture.environments.update(visual, |state, cx| {
+        state
+            .create_profile(
+                EnvironmentProfile {
+                    name: "已有环境".into(),
+                    target: ExecutionTarget::Wsl("Ubuntu".into()),
+                    folder: None,
+                    variables: vec![("EXISTING".into(), "keep".into())],
+                },
+                cx,
+            )
+            .unwrap();
+    });
+    advance(visual);
+    click(visual, "input-card-editor");
+    visual.simulate_input("取消环境后继续处理这段任务");
+    advance(visual);
+
+    for escape in [true, false] {
+        click(visual, "code-environment-picker");
+        click(visual, "code-environment-new");
+        click(visual, "code-environment-name");
+        visual.simulate_input("不应保存的环境");
+        advance(visual);
+        click(visual, "code-environment-variables");
+        visual.simulate_input("UNSAVED=value");
+        advance(visual);
+        if escape {
+            keys(visual, "escape");
+        } else {
+            click(visual, "code-environment-close");
+        }
+        assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(visual.debug_bounds("code-environment-form").is_none());
+        assert_closed(visual);
+        visual.read(|cx| {
+            let state = fixture.environments.read(cx);
+            assert_eq!(state.profiles.len(), 1);
+            assert_eq!(state.selected, EnvironmentSelection::Profile(0));
+            assert_eq!(state.label(), "已有环境");
+            assert_eq!(state.target(), ExecutionTarget::Wsl("Ubuntu".into()));
+            let variables: Vec<_> = state.profiles[0]
+                .variables
+                .iter()
+                .map(|(name, value)| (name.as_ref(), value.as_ref()))
+                .collect();
+            assert_eq!(variables, [("EXISTING", "keep")]);
+            assert_eq!(
+                fixture.input.read(cx).state.read(cx).value(),
+                "取消环境后继续处理这段任务"
+            );
+        });
+
+        click(visual, "code-environment-picker");
+        click(visual, "code-environment-new");
+        click(visual, "code-environment-name");
+        visual.update(|window, cx| {
+            let name = window
+                .focused_input(cx)
+                .and_then(|input| input.as_input().cloned())
+                .expect("新一轮表单的名称应可编辑");
+            assert!(name.read(cx).value().is_empty());
+        });
+        click(visual, "code-environment-variables");
+        let variables = focused_variables(visual);
+        visual.read(|cx| assert!(variables.read(cx).value().is_empty()));
+        keys(visual, "escape");
+    }
 }
 
 #[gpui::test]

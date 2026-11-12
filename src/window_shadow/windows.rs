@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     mem::size_of,
+    num::NonZeroIsize,
     rc::Rc,
 };
 
@@ -37,14 +38,33 @@ pub(super) fn hwnd(window: &gpui::Window) -> Option<HWND> {
 
 /// 安装失败时恢复原生装饰；只有 subclass 成功后才转交状态所有权。
 pub(super) fn install(owner: HWND, border: u32) -> Result<()> {
+    install_with_clip(owner, border, move |radius| {
+        let handle =
+            NonZeroIsize::new(owner.0 as isize).ok_or_else(|| Error::from_hresult(E_INVALIDARG))?;
+        gpui_windows::set_window_corner_radius(handle, radius)
+            .map_err(|error| Error::new(E_FAIL, error.to_string()))
+    })
+}
+
+fn install_with_clip(
+    owner: HWND,
+    border: u32,
+    set_corner_radius: impl Fn(Option<f32>) -> Result<()> + 'static,
+) -> Result<()> {
     if state_for(owner).is_some() {
         return Ok(());
     }
+    // 先确认合成层可用，失败时连系统外框都不触碰。
+    set_corner_radius(None)?;
     let state = Rc::new(ShadowState {
         owner,
         shadow: Rc::new(Cell::new(None)),
         border: Cell::new(border),
         region: Cell::new(None),
+        set_corner_radius: Box::new(set_corner_radius),
+        corner_radius: Cell::new(None),
+        needs_clip_retry: Cell::new(false),
+        clip_retry_scheduled: Cell::new(false),
         bitmap: RefCell::new(None),
         resizing: Cell::new(false),
         compensated_snap: Cell::new(None),
@@ -94,6 +114,7 @@ pub(super) fn install(owner: HWND, border: u32) -> Result<()> {
                     drop(Rc::from_raw(data as *const ShadowState));
                 }
                 SetWindowRgn(owner, None, true);
+                let _ = (state.set_corner_radius)(None);
                 let _ = set_nc_policy(owner, DWMNCRP_USEWINDOWSTYLE);
             }
             return Err(error);
@@ -183,7 +204,8 @@ unsafe extern "system" fn owner_proc(
                 | WM_DPICHANGED
                 | WM_STYLECHANGED
                 | WM_EXITSIZEMOVE
-        ) {
+        ) || (message == WM_PAINT && state.needs_clip_retry.get())
+        {
             state.sync_or_hide();
         }
         result
@@ -222,6 +244,10 @@ struct ShadowState {
     shadow: Rc<Cell<Option<HWND>>>,
     border: Cell<u32>,
     region: Cell<Option<RegionKey>>,
+    set_corner_radius: Box<dyn Fn(Option<f32>) -> Result<()>>,
+    corner_radius: Cell<Option<f32>>,
+    needs_clip_retry: Cell<bool>,
+    clip_retry_scheduled: Cell<bool>,
     bitmap: RefCell<Option<(BitmapKey, Rc<Bitmap>)>>,
     resizing: Cell<bool>,
     compensated_snap: Cell<Option<RECT>>,
@@ -318,6 +344,15 @@ impl ShadowState {
                     return Err(error);
                 }
             }
+            // 原生矩形必须先跟随客户区，合成器暂时不可用也不能留下旧尺寸的硬裁剪。
+            let radius = frame.corner_radius();
+            if self.needs_clip_retry.get() || self.corner_radius.get() != Some(radius) {
+                self.needs_clip_retry.set(true);
+                (self.set_corner_radius)(Some(radius))?;
+                self.corner_radius.set(Some(radius));
+                self.needs_clip_retry.set(false);
+                self.clip_retry_scheduled.set(false);
+            }
             if !frame.floating || !IsWindowVisible(self.owner).as_bool() {
                 let _ = ShowWindow(shadow, SW_HIDE);
                 return Ok(());
@@ -397,6 +432,12 @@ impl ShadowState {
             }
             if !self.reported_error.replace(true) {
                 eprintln!("更新窗口投影失败: {error}");
+            }
+            if self.needs_clip_retry.get() && !self.clip_retry_scheduled.replace(true) {
+                // 每轮失败只主动重画一次；绘制结束再试，既避开重入，也不忙等故障设备。
+                unsafe {
+                    let _ = InvalidateRect(Some(self.owner), None, false);
+                }
             }
         }
     }
@@ -519,11 +560,14 @@ impl Frame {
             y: self.offset_y,
             width: self.width,
             height: self.height,
-            radius: if self.floating {
-                (raster::CORNER_RADIUS * self.dpi as f32 / 96.).round() as i32
-            } else {
-                0
-            },
+        }
+    }
+
+    fn corner_radius(&self) -> f32 {
+        if self.floating {
+            raster::CORNER_RADIUS * self.dpi as f32 / 96.
+        } else {
+            0.
         }
     }
 }
@@ -534,26 +578,14 @@ struct RegionKey {
     y: i32,
     width: i32,
     height: i32,
-    radius: i32,
 }
 
 impl RegionKey {
     fn apply(self, owner: HWND) -> Result<()> {
         unsafe {
-            // 禁用 DWM 非客户区后经典粗框会露出，按客户区裁掉它；不改变原生
-            // 外窗矩形或 GPUI 缓存的 frame offset，因此布局和 Snap 的位置仍一致。
-            let region = if self.radius == 0 {
-                CreateRectRgn(self.x, self.y, self.x + self.width, self.y + self.height)
-            } else {
-                CreateRoundRectRgn(
-                    self.x,
-                    self.y,
-                    self.x + self.width + 1,
-                    self.y + self.height + 1,
-                    self.radius * 2,
-                    self.radius * 2,
-                )
-            };
+            // 原生区域只裁经典粗框。圆角在合成层按透明覆盖率裁剪，不能在这里
+            // 再裁一次整数圆角，否则已经平滑的弧线仍会被截成台阶。
+            let region = CreateRectRgn(self.x, self.y, self.x + self.width, self.y + self.height);
             if region.is_invalid() {
                 return Err(Error::from_win32());
             }

@@ -92,13 +92,8 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
 }
 
 fn click_control(cx: &mut VisualTestContext, selector: &'static str) {
-    let control = bounds(cx, selector);
-    let center = point(
-        control.origin.x + control.size.width / 2.,
-        control.origin.y + control.size.height / 2.,
-    );
-    cx.simulate_mouse_move(point(center.x, center.y + px(60.)), None, Modifiers::none());
-    cx.simulate_mouse_move(center, None, Modifiers::none());
+    // 控件点击只发送按下与松开；边缘推动由各测试显式模拟，避免移入时挤走目标。
+    let center = bounds(cx, selector).center();
     cx.simulate_click(center, Modifiers::none());
 }
 

@@ -38,6 +38,8 @@ resvg = "0.46"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
+# 窗口整体的圆角由 DirectComposition 裁剪，避免原生区域的整像素台阶。
+gpui_windows = { package = "gpui-pre-windows", version = "=0.3.10" }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -51,6 +53,9 @@ windows = { version = "0.61", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-windows" }
 
 # GPUI 的动画逐帧执行布局与文字绘制，依赖不优化会拖慢面板展开。
 # 应用代码仍用默认开发配置，保留增量构建、调试断言与调试信息。

@@ -14,7 +14,7 @@ use super::{
     card_surface, model_label, CARD_BORDER_W, CARD_HORIZONTAL_PAD, CARD_ICON_ROW_H, CARD_RADIUS,
 };
 use crate::assets::icons;
-use crate::chrome::{BAR_SIZE, NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{BAR_SIZE, NAV_ITEM_INSET, PANEL_GUTTER, TEXT_LINE_H, TEXT_SIZE};
 use crate::project::Project;
 use crate::theme;
 
@@ -32,9 +32,12 @@ pub(super) fn header(colors: &'static theme::Palette) -> impl IntoElement {
         .w_full()
         .h(px(BAR_SIZE))
         .flex_none()
+        // 与模式切换共用顶部留白，两处文字的行盒保持同一水平中线。
+        .mt(px(PANEL_GUTTER))
         .px(px(NAV_ITEM_INSET * 5.))
-        .text_size(px(TEXT_SIZE))
-        .line_height(px(TEXT_LINE_H))
+        // 页标题与模式切换共用字号和行高，奇数行盒在栏高内保持整像素居中。
+        .text_size(px(TEXT_SIZE + 1.))
+        .line_height(px(TEXT_LINE_H + 2.))
         .text_color(rgb(colors.panel_label))
         .child("新会话")
 }

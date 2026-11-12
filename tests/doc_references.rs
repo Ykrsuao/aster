@@ -18,7 +18,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// 引用可能指向的代码。vendor 也算:补丁说明会引 vendor 里的回归测试。
-const CODE_ROOTS: [&str; 4] = ["src", "tests", "examples", "vendor/gpui-component/crates"];
+const CODE_ROOTS: [&str; 5] = [
+    "src",
+    "tests",
+    "examples",
+    "vendor/gpui-component/crates",
+    "vendor/gpui-windows/src",
+];
 /// 读其中注释的代码。vendor 的注释是上游写的,不归这里管。
 const COMMENT_ROOTS: [&str; 3] = ["src", "tests", "examples"];
 /// 读全文的 Markdown(目录递归)。

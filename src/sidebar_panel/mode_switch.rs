@@ -198,7 +198,7 @@ fn mode_item(
 }
 
 /// 模式切换器:中性浅槽与白色滑块,滑块跟随选中项。
-/// 宽度与入口行共用 PANEL_GUTTER,不额外叠阴影。
+/// 顶部与左右外边距共用 PANEL_GUTTER,两侧与入口行对齐,不额外叠阴影。
 pub(super) fn mode_switcher(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
@@ -219,7 +219,7 @@ pub(super) fn mode_switcher(
         .h(px(switcher_h))
         .flex_none()
         .mx(px(PANEL_GUTTER))
-        .mt(px(16.))
+        .mt(px(PANEL_GUTTER))
         .bg(rgb(colors.switch_track_bg))
         .rounded(px(radius))
         .p(px(inset))

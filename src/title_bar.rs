@@ -157,6 +157,8 @@ fn window_controls(window: &Window, colors: &'static theme::Palette) -> impl Int
 
 /// 登录文字只陈列入口,右侧箭头独立打开菜单;菜单的焦点与关闭交给组件库。
 fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
+    // 箭头对齐小写字带的视觉中线；上下边距抵消，保持按钮命中区与菜单锚点。
+    let chevron_offset = px(2.);
     h_flex()
         .id("sign-in")
         .debug_selector(|| "sign-in".into())
@@ -164,8 +166,9 @@ fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
         .h_full()
         .flex_none()
         .items_center()
-        .gap(px(NAV_ITEM_INSET * 2.))
-        .mr(px(ICON_INSET))
+        // 文字间隙略宽于箭头内衬，右侧留白扣除内衬以保持窗控间距。
+        .gap(px(NAV_ITEM_INSET * 1.5))
+        .mr(px(ICON_INSET - NAV_ITEM_INSET))
         .cursor_pointer()
         .text_color(rgb(IconSurface::WindowControl.idle(colors)))
         .hover(move |style| style.text_color(rgb(IconSurface::WindowControl.hovered(colors))))
@@ -183,11 +186,14 @@ fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
                 .debug_selector(|| "sign-in-menu".into())
                 .accessibility_label("打开菜单")
                 .text()
-                .w(px(icons::box_px(icons::CHEVRON_DOWN)))
+                .w(px(icons::box_px(icons::CHEVRON_DOWN) + NAV_ITEM_INSET * 2.))
                 .h(px(BAR_SIZE))
                 .child(
                     div()
                         .flex()
+                        .p(px(NAV_ITEM_INSET))
+                        .rounded(px(5.))
+                        .hover(move |style| style.bg(rgb(colors.window_ctrl_hover_bg)))
                         .text_color(rgb(IconSurface::WindowControl.idle(colors)))
                         .group_hover("sign-in", move |style| {
                             style.text_color(rgb(IconSurface::WindowControl.hovered(colors)))
@@ -195,7 +201,9 @@ fn sign_in_button(colors: &'static theme::Palette) -> impl IntoElement {
                         .child(
                             Icon::empty()
                                 .path(icons::CHEVRON_DOWN)
-                                .size(px(icons::box_px(icons::CHEVRON_DOWN))),
+                                .size(px(icons::box_px(icons::CHEVRON_DOWN)))
+                                .mt(chevron_offset)
+                                .mb(-chevron_offset),
                         ),
                 )
                 .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, _| {

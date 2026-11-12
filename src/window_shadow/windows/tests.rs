@@ -2,9 +2,18 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ::windows::{core::PCWSTR, Win32::System::LibraryLoader::GetModuleHandleW};
+use ::windows::{
+    core::{BOOL, PCWSTR},
+    Win32::System::LibraryLoader::GetModuleHandleW,
+};
 
 use super::*;
+
+// 隐藏 Win32 窗口没有 GPUI 渲染器；这里替换合成层入口，保留真实窗口的安装、
+// 区域、消息与销毁路径。DirectComposition 的实际裁剪在平台补丁中独立测试。
+fn install(owner: HWND, border: u32) -> Result<()> {
+    install_with_clip(owner, border, |_| Ok(()))
+}
 
 #[test]
 fn resize_targets_cover_all_eight_directions_without_consuming_the_client_area() {
@@ -160,6 +169,26 @@ fn native_geometry(window: HWND) -> (RECT, POINT, RECT) {
 }
 
 #[test]
+fn native_region_keeps_corner_pixels_for_compositor_antialiasing() {
+    let window = HiddenWindow::new();
+    let owner = window.handle();
+    install(owner, 0x1018_2824).unwrap();
+    let (client, origin, outer) = native_geometry(owner);
+    let mut bounds = RECT::default();
+    unsafe {
+        assert_eq!(
+            GetWindowRgnBox(owner, &mut bounds),
+            SIMPLEREGION,
+            "原生区域只能裁掉经典外框；圆角必须留给支持透明覆盖率的合成层"
+        );
+        assert_eq!(bounds.left, origin.x - outer.left);
+        assert_eq!(bounds.top, origin.y - outer.top);
+        assert_eq!(bounds.right - bounds.left, client.right);
+        assert_eq!(bounds.bottom - bounds.top, client.bottom);
+    }
+}
+
+#[test]
 fn installing_twice_preserves_client_geometry_and_owner_destruction_releases_the_shadow() {
     let mut window = HiddenWindow::new();
     let owner = window.handle();
@@ -174,7 +203,7 @@ fn installing_twice_preserves_client_geometry_and_owner_destruction_releases_the
     let (client, origin, outer) = before;
     let mut region = RECT::default();
     unsafe {
-        assert_eq!(GetWindowRgnBox(owner, &mut region), COMPLEXREGION);
+        assert_eq!(GetWindowRgnBox(owner, &mut region), SIMPLEREGION);
         assert_eq!(
             region,
             RECT {
@@ -212,6 +241,162 @@ fn installing_twice_preserves_client_geometry_and_owner_destruction_releases_the
     unsafe {
         assert!(!IsWindow(Some(shadow)).as_bool());
         assert!(!IsWindow(Some(owner)).as_bool());
+    }
+}
+
+#[test]
+fn unavailable_composition_leaves_native_decorations_untouched() {
+    let window = HiddenWindow::new();
+    let owner = window.handle();
+    let before = native_geometry(owner);
+    let result = install_with_clip(owner, 0x1018_2824, |_| Err(Error::from_hresult(E_NOTIMPL)));
+    assert!(result.is_err());
+    assert!(state_for(owner).is_none());
+    assert_eq!(native_geometry(owner), before);
+    unsafe {
+        let mut region = RECT::default();
+        assert_eq!(GetWindowRgnBox(owner, &mut region), RGN_ERROR);
+    }
+}
+
+#[test]
+fn failed_initial_corner_clip_restores_the_native_window() {
+    let window = HiddenWindow::new();
+    let owner = window.handle();
+    let before = native_geometry(owner);
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let recorded = updates.clone();
+    let result = install_with_clip(owner, 0x1018_2824, move |radius| {
+        recorded.borrow_mut().push(radius);
+        if radius.is_some() {
+            Err(Error::from_hresult(E_FAIL))
+        } else {
+            Ok(())
+        }
+    });
+    assert!(result.is_err());
+    assert!(state_for(owner).is_none());
+    assert_eq!(native_geometry(owner), before);
+    assert_eq!(updates.borrow().as_slice(), &[None, Some(8.), None]);
+    unsafe {
+        // 清除应用区域后，DWM 可重新建立自己的圆角区域；用渲染策略确认回退。
+        let mut enabled = BOOL::default();
+        DwmGetWindowAttribute(
+            owner,
+            DWMWA_NCRENDERING_ENABLED,
+            (&mut enabled as *mut BOOL).cast(),
+            size_of::<BOOL>() as u32,
+        )
+        .unwrap();
+        assert!(enabled.as_bool());
+    }
+}
+
+#[test]
+fn frame_changes_update_compositor_corners_without_recreating_the_shadow() {
+    let window = HiddenWindow::new();
+    let owner = window.handle();
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let recorded = updates.clone();
+    install_with_clip(owner, 0x1018_2824, move |radius| {
+        recorded.borrow_mut().push(radius);
+        Ok(())
+    })
+    .unwrap();
+    let state = state_for(owner).unwrap();
+    let shadow = state.shadow.get();
+    state.sync().unwrap();
+    assert_eq!(updates.borrow().as_slice(), &[None, Some(8.)]);
+    unsafe {
+        let style = GetWindowLongW(owner, GWL_STYLE);
+        SetWindowLongW(owner, GWL_STYLE, style & !(WS_THICKFRAME.0 as i32));
+        assert_eq!(updates.borrow().last(), Some(&Some(0.)));
+        SetWindowLongW(owner, GWL_STYLE, style);
+        assert_eq!(
+            updates.borrow().as_slice(),
+            &[None, Some(8.), Some(0.), Some(8.)]
+        );
+    }
+    assert_eq!(state.shadow.get(), shadow);
+}
+
+#[test]
+fn compositor_radius_tracks_fractional_dpi_and_only_rounds_floating_windows() {
+    let mut frame = Frame {
+        x: 0,
+        y: 0,
+        width: 641,
+        height: 401,
+        offset_x: 8,
+        offset_y: 0,
+        dpi: 96,
+        floating: true,
+    };
+    for (dpi, radius) in [(96, 8.), (120, 10.), (144, 12.), (168, 14.), (192, 16.)] {
+        frame.dpi = dpi;
+        assert_eq!(frame.corner_radius(), radius);
+        frame.floating = false;
+        assert_eq!(frame.corner_radius(), 0.);
+        frame.floating = true;
+    }
+}
+
+#[test]
+fn transient_clip_failure_keeps_the_new_client_region_and_retries_after_paint() {
+    let window = HiddenWindow::new();
+    let owner = window.handle();
+    let reject_clip = Rc::new(Cell::new(false));
+    let reject = reject_clip.clone();
+    install_with_clip(owner, 0x1018_2824, move |_| {
+        if reject.get() {
+            Err(Error::from_hresult(E_FAIL))
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap();
+    let state = state_for(owner).unwrap();
+    reject_clip.set(true);
+    unsafe {
+        // 改变浮动状态和客户区尺寸，让区域与圆角同时需要更新。
+        let style = GetWindowLongW(owner, GWL_STYLE);
+        SetWindowLongW(owner, GWL_STYLE, style & !(WS_THICKFRAME.0 as i32));
+        SetWindowPos(
+            owner,
+            None,
+            0,
+            0,
+            811,
+            623,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .unwrap();
+        let (client, origin, outer) = native_geometry(owner);
+        let mut region = RECT::default();
+        assert_eq!(GetWindowRgnBox(owner, &mut region), SIMPLEREGION);
+        assert_eq!(region.left, origin.x - outer.left);
+        assert_eq!(region.top, origin.y - outer.top);
+        assert_eq!(region.right - region.left, client.right);
+        assert_eq!(region.bottom - region.top, client.bottom);
+        assert!(state.needs_clip_retry.get());
+        assert_eq!(state.corner_radius.get(), Some(8.));
+
+        reject_clip.set(false);
+        SendMessageW(owner, WM_PAINT, None, None);
+        assert!(!state.needs_clip_retry.get());
+        assert!(!state.clip_retry_scheduled.get());
+        assert_eq!(state.corner_radius.get(), Some(0.));
+
+        // 另一轮失败要能重新安排绘制；失败后回到缓存半径也必须完成同步。
+        reject_clip.set(true);
+        SetWindowLongW(owner, GWL_STYLE, style);
+        assert!(state.needs_clip_retry.get());
+        assert!(state.clip_retry_scheduled.get());
+        reject_clip.set(false);
+        SetWindowLongW(owner, GWL_STYLE, style & !(WS_THICKFRAME.0 as i32));
+        assert!(!state.needs_clip_retry.get());
+        assert!(!state.clip_retry_scheduled.get());
+        assert_eq!(state.corner_radius.get(), Some(0.));
     }
 }
 

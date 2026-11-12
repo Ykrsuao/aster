@@ -248,6 +248,8 @@ impl AsterApp {
                                 .min_w_0()
                                 .h_full()
                                 .bg(rgb(colors.panel_side_bg))
+                                // 纸面覆盖栏图标时也遮挡下层点击；边缘手势仍由全窗捕获阶段接收。
+                                .occlude()
                                 .child(self.sidebar_panel.clone())
                                 .child(main_content),
                             ),

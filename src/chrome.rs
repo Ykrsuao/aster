@@ -29,6 +29,9 @@ pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
 /// 左侧会话面板启动即按最小宽度展开,与拖拽下限同源。
 pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
 
+/// 会话面板的外边距；Code 页标题共用顶部留白，与模式切换文字同行居中。
+pub const PANEL_GUTTER: f32 = 12.;
+
 #[derive(Clone, Copy)]
 pub enum SurfaceLevel {
     MiddlePaper,

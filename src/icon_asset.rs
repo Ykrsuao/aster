@@ -60,11 +60,13 @@ macro_rules! catalog {
             PANEL_LEFT_FILLED = "panel-left-filled";
 
             // ── 工作区标题与项目页搜索;镜圈翻转,手柄静止 ──
-            SEARCH = "search";
-            SEARCH_HANDLE = "search-handle" => SearchHandle;
-            SEARCH_LENS = "search-lens" => SearchLens;
+            // 静态图与动效分层共用细描边,避免翻转时镜圈或手柄分量突变。
+            SEARCH = "search" @ 13., 0.9;
+            SEARCH_HANDLE = "search-handle" @ 13., 0.9 => SearchHandle;
+            SEARCH_LENS = "search-lens" @ 13., 0.9 => SearchLens;
             // 三条横线比搜索圆环更铺满绘制盒,缩小一档平衡两枚图标的视觉大小。
-            LIST_SORT_DESCENDING = "list-sort-descending" @ 12., 1.2;
+            // 描边取栅格的中间档,补足横线分量并与搜索圆环协调。
+            LIST_SORT_DESCENDING = "list-sort-descending" @ 12., 1.125;
 
             // ── 聊天项目页(chat_projects.rs) ──
             // 直接沿用组件库的 Lucide 原图，保留曲线与直线的接点和对称中轴。
