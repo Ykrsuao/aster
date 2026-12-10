@@ -295,13 +295,13 @@ fn workspace_header(
                 ))
                 .child(header_action(
                     "workspace-section-sort",
-                    panel_label_icon(icons::LIST_SORT_DESCENDING, "排序", Placement::Top),
+                    panel_label_icon(icons::ARROW_DOWN_UP, "排序", Placement::Top),
                     colors,
                 )),
         )
 }
 
-/// 标题操作与左栏共用命中尺寸,图标在悬停底框内居中。
+/// 标题操作与左栏共用命中尺寸,仅下移图形以对齐标题文字。
 fn header_action(
     key: &'static str,
     icon: impl IntoElement,
@@ -318,7 +318,7 @@ fn header_action(
         .rounded(px(5.))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(colors.row_bg_hover)))
-        .child(icon)
+        .child(div().relative().top(px(1.)).child(icon))
 }
 
 /// 工作区包在滚动视口里;视口本帧露出的范围同时交给边缘手势(见

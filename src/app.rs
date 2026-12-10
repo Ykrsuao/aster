@@ -15,7 +15,7 @@ use crate::sidebar_panel::{ModeSwitch, SidebarPanel};
 use crate::space_budget;
 use crate::status_bar::status_bar;
 use crate::theme;
-use crate::title_bar::{logo_img, title_bar};
+use crate::title_bar::title_bar;
 
 mod main_content;
 
@@ -161,7 +161,7 @@ impl AsterApp {
     }
 
     /// 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——所有栏图标钉死在这张底上:
-    /// 左上角唯一一枚 Logo、顶条(拖拽区+窗控钮)、左柱导航、底条左组。纸(图层2)
+    /// 顶条(拖拽区+窗控钮)、左柱导航、底条左组。纸(图层2)
     /// 盖在上面,三缘垫片推开纸时,露出的就是这张底的对应边缘;图标全程不动、不卸载、不交接。
     fn chrome_layer(&self, window: &Window, cx: &App) -> impl IntoElement {
         let colors = theme::colors(cx);
@@ -169,19 +169,6 @@ impl AsterApp {
             .absolute()
             .inset_0()
             .bg(rgb(colors.chrome_bg))
-            // 左上角:唯一一枚 Logo(31×31 格,两向居中,与左柱图标同一条中轴)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(BAR_SIZE))
-                    .h(px(BAR_SIZE))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(logo_img(colors)),
-            )
             // 顶条:上缘 31px(拖拽区 + 窗控钮)
             .child(
                 div()

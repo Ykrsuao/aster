@@ -1,15 +1,23 @@
 use gpui::*;
-use gpui_component::{v_flex, Placement};
+use gpui_component::{
+    button::{Button, ButtonVariants},
+    menu::DropdownMenu,
+    v_flex, Placement,
+};
 
-use crate::assets::icons;
-use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET};
+use crate::assets::{self, icons};
+use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET, NAV_ITEM_SIZE};
 use crate::page::{Page, Router};
+use crate::{settings, theme};
+
+// 圆底比图标盒略宽，为字母留出空白，并在 31px 左栏中落整像素。
+const RAIL_AVATAR_SIZE: f32 = 17.;
 
 /// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
 /// 无背景无边框——背景/边线都在图层1 整底上,顶部导航图标(Agent /
 /// 工作台 / 知识库 / 定时任务)点击换页、当前页常亮并显示圆角底块;
-/// 导航列末尾的更多入口点击后显示同样的选中底块，保留当前页面内容；底部不放图标。
-/// 顶部不放 Logo 角格——Logo 是唯一一枚,由 app.rs 单独钉在图层1 左上角。
+/// 导航列末尾的更多入口点击后显示同样的选中底块，保留当前页面内容。
+/// 底部头像与底栏的面板开关共用中轴，点击头像在右侧打开菜单。
 ///
 /// **导航只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
 /// 复述一遍。原先三行是逐字写死的 `chrome_nav(icons::…, "…", …)`,加一页得在这里
@@ -23,6 +31,7 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
     let more_selected = router.read(cx).more_selected();
     let mut nav = v_flex()
         .w_full()
+        .flex_1()
         .items_center()
         // 扣掉底块内留白,保持图标原有的目视间距与顶部位置。
         .gap(px(ICON_GAP - NAV_ITEM_INSET * 2.))
@@ -57,8 +66,36 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
         .h_full()
         .flex_none()
         .items_center()
-        // 顶部一格留白:避开图层1 左上角的 Logo 格(同为 BAR_SIZE 见方),
-        // 导航图标从 y=42 开始
+        // 顶部留出一条顶栏的高度，导航从顶栏下方开始。
         .child(div().h(px(BAR_SIZE)))
         .child(nav)
+        // 给底栏开关留一格，头像居中放在它上方的相邻格。
+        .pb(px(BAR_SIZE + (BAR_SIZE - NAV_ITEM_SIZE) / 2.))
+        .child(avatar_menu())
+}
+
+fn avatar_menu() -> impl IntoElement {
+    Button::new("rail-avatar-trigger")
+        .debug_selector(|| "rail-avatar-trigger".into())
+        .accessibility_label("头像菜单")
+        .text()
+        .size(px(NAV_ITEM_SIZE))
+        .child(
+            div()
+                .debug_selector(|| "rail-avatar".into())
+                .size(px(RAIL_AVATAR_SIZE))
+                .flex_none()
+                .rounded_full()
+                .bg(rgb(theme::RAIL_AVATAR_BG))
+                .child(
+                    svg()
+                        .debug_selector(|| "rail-avatar-initial".into())
+                        .path(assets::AVATAR_A)
+                        .size_full()
+                        .text_color(rgb(theme::RAIL_AVATAR_TEXT)),
+                ),
+        )
+        .dropdown_menu_with_anchor(Anchor::LeftCenter, |menu, _, _| {
+            menu.menu("设置", Box::new(settings::OpenSettings))
+        })
 }

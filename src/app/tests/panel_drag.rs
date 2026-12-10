@@ -128,11 +128,14 @@ fn a_dialog_ends_every_drag_phase_without_waiting_for_pointer_motion(cx: &mut Te
         }
         assert_eq!(bounds(&mut cx, "sidepanel").size.width, saved_width);
         let fresh = begin_sidebar_drag(&mut cx);
-        let wider = point(fresh.x + px(124.), fresh.y);
+        // 在剩余空间内加宽，确保验证新一轮拖拽时不会碰到上限。
+        let extra_width = (px(crate::resize_drag::MAX_W) - saved_width) / 2.;
+        assert!(extra_width > px(0.));
+        let wider = point(fresh.x + px(24.) + extra_width, fresh.y);
         cx.simulate_mouse_move(wider, MouseButton::Left, Modifiers::none());
         assert_eq!(
             bounds(&mut cx, "sidepanel").size.width,
-            saved_width + px(100.)
+            saved_width + extra_width
         );
         cx.simulate_mouse_up(wider, MouseButton::Left, Modifiers::none());
     }
@@ -143,13 +146,11 @@ fn a_real_popup_hides_the_grip_and_its_dismissal_press_cannot_start_resizing(
     cx: &mut TestAppContext,
 ) {
     let (_, mut cx) = open_app(cx);
-    for y in [30., 20.] {
-        cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
-    }
+    click_control(&mut cx, "panel-mode-code");
     settle(&mut cx);
     let original_width = bounds(&mut cx, "sidepanel").size.width;
     let start = bounds(&mut cx, "sidepanel-resize-handle").center();
-    let trigger = bounds(&mut cx, "sign-in-menu").center();
+    let trigger = bounds(&mut cx, "code-setup-environment").center();
     cx.update(|window, _| window.activate_window());
     cx.simulate_mouse_move(trigger, None, Modifiers::none());
     cx.simulate_click(trigger, Modifiers::none());
@@ -307,8 +308,10 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
     let limit = px(crate::resize_drag::MAX_W);
     let start = begin_sidebar_drag(&mut cx);
     let overshoot_point = point(start.x + px(800.), start.y);
-    let return_point = point(start.x + px(124.), start.y);
-    let wider_point = point(start.x + px(224.), start.y);
+    // 回到区间内后仍留出加宽空间，不依赖启动宽度到上限的固定距离。
+    let step = (limit - initial_width) / 3.;
+    let return_point = point(start.x + px(24.) + step, start.y);
+    let wider_point = point(return_point.x + step, start.y);
     let mut previous_return_width = None;
 
     for _ in 0..2 {
@@ -328,7 +331,7 @@ fn the_same_held_drag_pins_at_the_limit_and_keeps_net_travel(cx: &mut TestAppCon
         cx.simulate_mouse_move(wider_point, MouseButton::Left, Modifiers::none());
         assert_eq!(
             bounds(&mut cx, "sidepanel").size.width,
-            returned_width + px(100.)
+            returned_width + step
         );
     }
 

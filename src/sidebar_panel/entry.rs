@@ -7,8 +7,8 @@ use gpui_component::{h_flex, v_flex};
 use super::{
     PanelView, SidebarPanel, PANEL_GUTTER, PANEL_ROW_H, PANEL_ROW_PADDING, WORKSPACE_FOLDER_GAP,
 };
-use crate::assets::icons;
-use crate::chrome::{TEXT_LINE_H, TEXT_SIZE};
+use crate::assets::{icons, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG};
+use crate::chrome::{ICON_SIZE, TEXT_LINE_H, TEXT_SIZE};
 use crate::theme;
 
 /// 面板入口行标识:选中项保留底框和深色前景,未选中项保持浅色。
@@ -47,18 +47,18 @@ impl PanelEntry {
         }
     }
 
-    /// 两个入口使用静态 Lucide 原版,尺寸与吸附规则由图标登记表决定。
+    /// 两个入口使用静态 Lucide 原版,新建对话沿用附件加号。
     fn icon(self) -> &'static str {
         match self {
-            Self::NewChat => icons::MESSAGE_SQUARE_PLUS,
+            Self::NewChat => icons::PLUS_ATTACHMENT,
             Self::Projects => icons::COMPUTER,
         }
     }
 
-    /// 两种模式共用入口文案,新建入口统一叫「新聊天」。
+    /// 两种模式共用入口文案,新建入口统一叫「新建对话」。
     fn label(self) -> &'static str {
         match self {
-            Self::NewChat => "新聊天",
+            Self::NewChat => "新建对话",
             Self::Projects => "项目",
         }
     }
@@ -102,6 +102,12 @@ fn panel_entry_row(
 ) -> impl IntoElement {
     let selected = v.mode.selected == Some(entry);
     let path = entry.icon();
+    // 与附件共用原图路径、圆头和缩小后的描边规格。
+    let icon_size = if entry == PanelEntry::NewChat {
+        NEW_CHAT_PLUS_SPEC.box_px
+    } else {
+        icons::box_px(path)
+    };
     let (ink, hover_ink) = if !selected {
         (colors.entry_inactive_ink, colors.entry_inactive_ink)
     } else if entry == PanelEntry::NewChat {
@@ -112,7 +118,13 @@ fn panel_entry_row(
     // 直接给 SVG 着色,悬停首帧就使用深色,不提前捕获整行的常态前景。
     let icon_view = svg()
         .path(path)
-        .size(px(icons::box_px(path)))
+        .when(entry == PanelEntry::NewChat, |icon| {
+            icon.data(NEW_CHAT_PLUS_SVG.as_bytes())
+        })
+        .debug_selector(move || format!("{}-icon", entry.key()))
+        .size(px(icon_size))
+        // 两侧均分绘制尺寸与图标槽的宽度差，让中心和文字列都对齐。
+        .mx(px((ICON_SIZE - icon_size) / 2.))
         .flex_none()
         .text_color(rgb(ink))
         .group_hover(entry.key(), |s| s.text_color(rgb(hover_ink)));
@@ -123,7 +135,7 @@ fn panel_entry_row(
             .group(entry.key())
             .debug_selector(move || entry.key().into())
             .w(px(v.width - 2. * PANEL_GUTTER))
-            // 外侧与切换器对齐,图标仍保持离面板左缘 20px。
+            // 外侧与切换器对齐，图标槽离面板左缘 20px。
             .mx(px(PANEL_GUTTER))
             .mt(px(mt))
             .px(px(PANEL_ROW_PADDING))
@@ -147,7 +159,7 @@ fn panel_entry_row(
         )
 }
 
-/// 入口行组:遍历 [`PanelEntry::ALL`],Work 与 Code 都是两行(新聊天 / 项目)。
+/// 入口行组:遍历 [`PanelEntry::ALL`],Work 与 Code 都是两行(新建对话 / 项目)。
 /// 图标规格与文案都向 entry 自己要(`icon()` / `label()`),这里不再复述一遍。
 pub(super) fn entry_rows(
     v: &PanelView,
@@ -169,6 +181,14 @@ mod tests {
     // 只导纯逻辑项:`use super::*` 会把 gpui 的巨型泛型元素类型一并导入,
     // 撑爆 #[test] 宏展开的递归限制(本文件是元素工厂,几乎全是泛型)。
     use super::{PanelEntry, PANEL_ROW_H, TEXT_LINE_H};
+
+    #[test]
+    fn new_chat_keeps_the_original_attachment_plus() {
+        assert_eq!(
+            PanelEntry::NewChat.icon(),
+            crate::assets::icons::PLUS_ATTACHMENT
+        );
+    }
 
     /// `ALL` 是数组字面量,加变体时编译器**不会**点它;而漏一个的后果不显眼:
     /// 那行直接不出现在界面上。同时钉住 `idx` 是到 `0..COUNT` 的双射,避免首行间距错位。
@@ -198,7 +218,7 @@ mod tests {
         assert_eq!(
             PanelEntry::ALL,
             [PanelEntry::NewChat, PanelEntry::Projects],
-            "面板只排新聊天与项目两行,定时任务在左柱"
+            "面板只排新建对话与项目两行,定时任务在左柱"
         );
         for (i, entry) in PanelEntry::ALL.into_iter().enumerate() {
             assert_eq!(entry.idx(), i, "{entry:?} 的 idx 与屏上位置不一致");

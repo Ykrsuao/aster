@@ -20,7 +20,11 @@ mod pages;
 actions!(settings, [OpenSettings]);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("ctrl-,", OpenSettings, None)]);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        // 某些 Windows 环境会拦截 Ctrl+,，备用键让设置仍可打开。
+        KeyBinding::new("ctrl-alt-s", OpenSettings, None),
+    ]);
     cx.on_action(|_: &OpenSettings, cx| {
         let Some(parent) = cx.active_window() else {
             return;

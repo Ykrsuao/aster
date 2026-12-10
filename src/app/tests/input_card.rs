@@ -2,6 +2,23 @@
 
 use super::*;
 
+#[gpui::test]
+fn attachment_uses_the_new_chat_plus_in_both_modes(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let new_chat = bounds(&mut cx, "panel-entry-new-chat-icon");
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        click_control(&mut cx, mode);
+        settle(&mut cx);
+        let icon = bounds(&mut cx, "attachment-icon");
+        let hit = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
+        assert_eq!(icon.size, new_chat.size);
+        assert_eq!(icon.size, size(px(14.), px(14.)));
+        assert_eq!(hit.size, size(px(26.), px(26.)));
+        assert_eq!(icon.center(), hit.center());
+    }
+}
+
 /// 将真正装载的 SVG 描边轮廓映射到布局位置，避免只验证图标盒却漏掉内部留白。
 fn icon_ink_center_y(icon: Bounds<Pixels>, path: &str) -> Pixels {
     use gpui::AssetSource as _;
@@ -229,7 +246,7 @@ fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestApp
     assert_eq!(
         bounds(&mut cx, "input-card-surface").size.height,
         code_single_height,
-        "发送按钮应清空横排输入区的草稿并恢复单行高度"
+        "暂未接入后端时，Code 发送只清空草稿并恢复单行高度"
     );
     assert_code_card_is_docked(&mut cx);
 }
@@ -400,13 +417,13 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
 /// 标语宽度随系统字体而变,这里不量。
 #[gpui::test]
 fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
-    use crate::wordmark::LOGO_H;
+    use crate::wordmark::{LOGO_H, LOGO_W};
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let wordmark = bounds(&mut cx, "aster-wordmark");
     let logo = bounds(&mut cx, "aster-wordmark-logo");
     let card = bounds(&mut cx, "input-card");
-    assert_eq!(logo.size, size(px(crate::logo::width(LOGO_H)), px(LOGO_H)));
+    assert_eq!(logo.size, size(px(LOGO_W), px(LOGO_H)));
     assert_eq!(wordmark.size.height, px(LOGO_H));
     assert_eq!(card.top() - wordmark.bottom(), px(60.));
     assert_eq!(wordmark.center().x, card.center().x);

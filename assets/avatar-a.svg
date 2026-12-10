@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- 二进制分数坐标避免缩放后左右轮廓出现不同的舍入误差。 -->
+  <path fill="currentColor" fill-rule="evenodd" d="M7.125 3.75H8.875L12.25 12.25H10.5L9.625 10.125H6.375L5.5 12.25H3.75ZM8 5.5L7 8.5H9Z"/>
+</svg>

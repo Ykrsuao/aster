@@ -6,7 +6,7 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    card_icon, refined_tooltip, IconSurface, CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH,
+    attachment_icon, refined_tooltip, IconSurface, CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH,
     NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE,
 };
 use crate::edge_gesture::PointerRegion;
@@ -41,11 +41,9 @@ mod environments;
 /// `app/tests/input_card.rs::the_input_card_stops_at_its_width_cap`;那条测试量到 left≠常量 就说明
 /// 边距那道闸已经接管,该往下收边距而不是继续调这里)。
 ///
-/// 偶数宽会不会落半像素:**不会**,只要主内容也是偶数宽。卡的居中留白为
-/// `(主内容宽度 − CARD_MAX_W) / 2`,两者同为偶数时结果仍是整数。
-/// 主内容宽是奇数(用户把面板拖到奇数宽)时卡会落半像素,那是拖拽的结果,不归这里管。
-/// 所以这里不必为了「整数像素」那条准则强行取奇数——那条讲的是 31px 栏里的居中盒子,
-/// 卡这种「容器与卡都偶数」的居中不适用。
+/// 居中留白为 `(主内容宽度 − CARD_MAX_W) / 2`，两者同为偶数时落在整数像素。
+/// 窗口或面板改变主内容宽度的奇偶性时，居中留白可能含半像素；
+/// 卡片上限独立配置，始终按主内容的可用空间居中。
 pub(crate) const CARD_MAX_W: f32 = 740.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
@@ -272,7 +270,7 @@ impl Render for AiInput {
     ///
     /// 「有内容」在本模块计算,不再由根视图算好下传,与发送动作用
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let mode = self.mode_switch.read(cx).current();
         let has_text = is_sendable(&self.state.read(cx).value());
@@ -341,7 +339,7 @@ impl Render for AiInput {
                         .w_full()
                         .mt(px(-WORDMARK_RAISE))
                         .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
-                        .child(crate::wordmark::wordmark(colors)),
+                        .child(crate::wordmark::wordmark(colors, window)),
                 )
                 .child(card.mt(px(CARD_LOWER)).mb(px(-CARD_LOWER)))
                 .into_any_element(),
@@ -399,7 +397,7 @@ fn input_placeholder(mode: Mode) -> &'static str {
     }
 }
 
-/// 模型尚不可切换,与输入空态共用前景色,不显示下拉或悬停反馈。
+/// 模型仍是占位，与输入空态共用前景色。
 fn model_label(colors: &'static theme::Palette) -> impl IntoElement {
     div()
         .id("model-selector")
@@ -429,7 +427,7 @@ fn is_sendable(draft: &str) -> bool {
     !draft.trim().is_empty()
 }
 
-/// 尚未接入后端:发送 = 清空草稿。Enter 与发送钮共用这条路径。
+/// 尚未接入后端，Enter 与发送钮共用清空有效草稿的路径。
 fn submit_draft(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> bool {
     input.update(cx, |state, cx| {
         if !is_sendable(&state.value()) {
@@ -805,8 +803,8 @@ fn input_card(
         // 透明边只保留布局占位,共边不能在卡面与托盘上各叠一次。
         .border_color(rgba(0))
         .px(px(CARD_HORIZONTAL_PAD));
-    // 附件盒与发送钮同为偶数尺寸,同行居中时不产生半像素取整偏差。
-    let attachment = card_icon(icons::PLUS_ATTACHMENT, "添加附件", Placement::Top);
+    // 附件布局槽与发送钮同为偶数尺寸,同行居中时不产生半像素取整偏差。
+    let attachment = attachment_icon(colors);
     match mode {
         Mode::Work => card
             .pb(px(CARD_BOTTOM_PAD))
@@ -891,7 +889,7 @@ mod tests {
         visual.run_until_parked();
     }
 
-    /// 尚未接入后端:Enter 走发送路径,有内容的草稿被清空,空白草稿原样保留。
+    /// Work 的 Enter 清空有效草稿，空白草稿原样保留。
     #[gpui::test]
     fn enter_clears_only_a_sendable_draft(cx: &mut TestAppContext) {
         let (input, mut visual) = input_card(cx);

@@ -64,13 +64,10 @@ macro_rules! catalog {
             SEARCH = "search" @ 13., 0.9;
             SEARCH_HANDLE = "search-handle" @ 13., 0.9 => SearchHandle;
             SEARCH_LENS = "search-lens" @ 13., 0.9 => SearchLens;
-            // 三条横线比搜索圆环更铺满绘制盒,缩小一档平衡两枚图标的视觉大小。
-            // 描边取栅格的中间档,补足横线分量并与搜索圆环协调。
-            LIST_SORT_DESCENDING = "list-sort-descending" @ 12., 1.125;
 
             // ── 聊天项目页(chat_projects.rs) ──
             // 直接沿用组件库的 Lucide 原图，保留曲线与直线的接点和对称中轴。
-            // 排序沿用栏图标的默认 13px；文件夹使用 20px，其余操作图标使用 16px。
+            // 排序与工作区共用默认 13px；文件夹使用 20px，其余操作图标使用 16px。
             // 两个来源入口复用附件和托盘图标。
             X_PROJECT = "x-project" @ 16. => PreserveGeometry;
             FOLDER_PROJECT = "folder-project" @ 20. => PreserveGeometry;
@@ -105,7 +102,7 @@ macro_rules! catalog {
             USER_ROUND = "user-round";
 
             // ── 输入卡(ai_input.rs) ──
-            // 箭头与附件同用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
+            // 箭头用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
             ARROW_UP = "arrow-up" @ 18., 1.2 => CenteredArrow;
             // 笔记本轮廓较扁，16px 盒补足与文件夹的可见高度差，屏幕圆角仍收在侧边内。
             LAPTOP = "laptop" @ 16.;
@@ -119,18 +116,20 @@ macro_rules! catalog {
 
             // 偶数盒与 26px 工具行同轴;保留几何避免中轴再被吸偏半像素。
             PLUS_ATTACHMENT = "plus-attachment" @ 18. => PreserveGeometry;
+            // 紧凑图文按钮使用小一档加号，描边按显示尺寸独立准备。
+            PLUS_SMALL = "plus-small" @ 16., 1.25 => PreserveGeometry;
+            // 弹窗标题的关闭图标使用较大的盒子，独立于项目列表的行尾操作。
+            X_DIALOG = "x-dialog" @ 20., 1.25 => PreserveGeometry;
             // 三点的 17px 盒也作为目录行尾操作的共用命中尺寸。
             ELLIPSIS = "ellipsis" @ 17. => Dots;
             // 工作文件夹行的新建按钮使用完整原图,保持静态。
             SQUARE_PEN = "square-pen";
 
             // ── 会话面板入口行(sidebar_panel/entry.rs) ──
-            // 新聊天与项目使用静态 Lucide 原版。
-            MESSAGE_SQUARE_PLUS = "message-square-plus";
             COMPUTER = "computer";
 
             // ── 多处共用 ──
-            // 顶栏登录入口的下拉箭头,比 chrome 图标小一号。
+            // 设置与 Code 环境选择共用 12px 下拉箭头。
             CHEVRON_DOWN = "chevron-down" @ 12.;
             // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";
@@ -189,7 +188,7 @@ pub fn spec(path: &str) -> HintSpec {
     definition(path).spec
 }
 
-/// `icons/` 以外的资源(包括 Logo 那枚 SVG)不走图标准备,组件库回退也由应用读取者负责。
+/// `icons/` 以外的资源不走图标准备,组件库回退也由应用读取者负责。
 pub fn is_icon(path: &str) -> bool {
     path.starts_with("icons/") && path.ends_with(".svg")
 }

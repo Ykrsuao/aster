@@ -4,6 +4,7 @@ use super::*;
 use crate::assets::icons;
 use crate::chrome::NAV_ITEM_SIZE;
 use crate::theme;
+use gpui_component::{GlobalState, Theme};
 
 fn reveal_rail(cx: &mut VisualTestContext) {
     for x in [30., 15.] {
@@ -40,6 +41,72 @@ fn colored_cells(cx: &mut VisualTestContext, color: u32) -> Vec<Bounds<Pixels>> 
 
 fn selected_cells(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
     colored_cells(cx, theme::LIGHT.nav_current_bg)
+}
+
+#[gpui::test]
+fn the_avatar_is_centered_above_the_panel_toggle(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_app(cx);
+    reveal_rail(&mut cx);
+    let avatar = bounds(&mut cx, "rail-avatar");
+    let toggle = bounds(&mut cx, "status-panel-toggle");
+    assert_eq!(
+        avatar.size,
+        size(px(17.), px(17.)),
+        "头像应给字母留白，并保持紧凑"
+    );
+    assert_eq!(avatar.center().x, toggle.center().x);
+    assert_eq!(toggle.center().y - avatar.center().y, px(BAR_SIZE));
+    assert_eq!(
+        bounds(&mut cx, "rail-avatar-trigger").center(),
+        avatar.center()
+    );
+    assert_eq!(
+        bounds(&mut cx, "rail-avatar-initial"),
+        avatar,
+        "字母与圆底须使用同一画布，不能按字体行盒补偿偏移"
+    );
+}
+
+#[gpui::test]
+fn the_avatar_menu_keeps_the_rail_visible_and_opens_settings(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    cx.update(|window, _| window.activate_window());
+    reveal_rail(&mut cx);
+    let trigger = bounds(&mut cx, "rail-avatar-trigger");
+    let padding = point(trigger.left() + px(1.), trigger.center().y);
+    cx.simulate_mouse_move(padding, None, Modifiers::none());
+    cx.simulate_click(padding, Modifiers::none());
+    wait(&mut cx, 32);
+
+    let menu = cx.update(|window, cx| {
+        assert!(GlobalState::is_in_deferred_context(cx));
+        let background = Theme::global(cx).popover.into();
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.background == background)
+            .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
+            .find(|panel| {
+                panel.left() >= trigger.right()
+                    && (panel.center().y - trigger.center().y).abs() <= px(1.)
+                    && panel.size.width > trigger.size.width
+            })
+            .expect("菜单应在头像右侧")
+    });
+    cx.simulate_mouse_move(menu.center(), None, Modifiers::none());
+    settle(&mut cx);
+    cx.read(|cx| {
+        assert!(app.read(cx).spacers[Edge::Left.index()]
+            .read(cx)
+            .is_target_open());
+    });
+    cx.simulate_click(menu.center(), Modifiers::none());
+    wait(&mut cx, 32);
+    cx.read(|cx| {
+        assert_eq!(cx.windows().len(), 2, "菜单项应打开设置窗口");
+        assert!(!GlobalState::is_in_deferred_context(cx));
+    });
 }
 
 #[gpui::test]

@@ -267,7 +267,6 @@ fn environment_item(
                 row.child(
                     div()
                         .max_w(px(SUBMENU_W / 2.))
-                        .text_size(px(TEXT_SIZE - 1.))
                         .text_color(rgb(theme::colors(cx).panel_label))
                         .overflow_hidden()
                         .text_ellipsis()

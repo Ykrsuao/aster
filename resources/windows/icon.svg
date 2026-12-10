@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="8 8 240 240">
+  <defs>
+    <linearGradient id="graphite" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#232527"/>
+      <stop offset=".42" stop-color="#1B1B1C"/>
+      <stop offset=".72" stop-color="#101011"/>
+      <stop offset="1" stop-color="#0A0A0B"/>
+    </linearGradient>
+    <radialGradient id="light" cx="73%" cy="18%" r="68%"
+                    gradientTransform="translate(0 .054) scale(1 .7)">
+      <stop stop-color="#717275" stop-opacity=".28"/>
+      <stop offset=".43" stop-color="#717275" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#717275" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="grain-fade" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset=".3" stop-color="#fff" stop-opacity=".85"/>
+      <stop offset=".7" stop-color="#fff" stop-opacity=".12"/>
+      <stop offset=".9" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="grain" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="2" seed="5"/>
+      <feColorMatrix type="matrix" values="
+        0 0 0 0 1
+        0 0 0 0 1
+        0 0 0 0 1
+        1.1 0 0 0 -.61"/>
+      <feComposite in2="SourceAlpha" operator="in"/>
+    </filter>
+    <rect id="plate" x="8" y="8" width="240" height="240" rx="56"/>
+  </defs>
+  <use href="#plate" fill="url(#graphite)"/>
+  <use href="#plate" fill="url(#light)"/>
+  <use href="#plate" fill="url(#grain-fade)" filter="url(#grain)"/>
+  <image id="mark" href="icon-mark.png" x="32" y="20" width="192" height="216" image-rendering="optimizeQuality"/>
+</svg>

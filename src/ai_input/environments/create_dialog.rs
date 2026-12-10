@@ -26,7 +26,7 @@ const FORM_TEXT_SIZE: f32 = TEXT_SIZE + 2.;
 const FORM_LINE_H: f32 = TEXT_LINE_H + 3.;
 const FIELD_HEIGHT: f32 = NAV_ITEM_INSET * 10.;
 const BUTTON_HEIGHT: f32 = NAV_ITEM_INSET * 7.;
-const HEADER_HEIGHT: f32 = NAV_ITEM_INSET * 6.;
+const HEADER_HEIGHT: f32 = FORM_LINE_H;
 // Dialog 与菜单各有一圈边框；菜单表面与表单里的运行位置控件等宽。
 const TARGET_MENU_WIDTH: f32 = FORM_WIDTH - FORM_INSET * 2. - CARD_BORDER_W * 4.;
 
@@ -49,6 +49,7 @@ pub(super) fn open(environments: WeakEntity<Environments>, window: &mut Window, 
             .centered()
             .entrance(DialogEntrance::None)
             .p(px(FORM_INSET))
+            .pt(px(FORM_INSET - NAV_ITEM_INSET))
             .rounded(px(FORM_RADIUS))
             .close_button(false)
             .bg(rgb(colors.content_bg))
@@ -256,15 +257,28 @@ impl EnvironmentForm {
             .unwrap_or_default();
         button("code-environment-target", "运行位置", colors, cx)
             .w_full()
+            .h(px(FIELD_HEIGHT))
+            .px(px(FORM_INSET))
+            .rounded(px(CARD_RADIUS))
             .disabled(self.picking)
             .child(
                 h_flex()
                     .w_full()
+                    .min_w_0()
+                    .gap(px(NAV_ITEM_INSET * 2.))
                     .text_size(px(FORM_TEXT_SIZE))
                     .line_height(px(FORM_LINE_H))
                     .justify_between()
-                    .child(self.target.label())
-                    .child(icon(icons::CHEVRON_DOWN)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(self.target.label()),
+                    )
+                    .child(icon(icons::CHEVRON_RIGHT).rotate(radians(std::f32::consts::FRAC_PI_2))),
             )
             .dropdown_menu(move |menu, _, _| {
                 std::iter::once(ExecutionTarget::Computer)
@@ -313,8 +327,8 @@ impl EnvironmentForm {
                         colors,
                         cx,
                     )
-                    .w(px(HEADER_HEIGHT))
-                    .h(px(HEADER_HEIGHT))
+                    .w(px(HEADER_HEIGHT + NAV_ITEM_INSET))
+                    .h(px(HEADER_HEIGHT + NAV_ITEM_INSET))
                     .p_0()
                     .border_0()
                     .child(icon(icons::CHEVRON_RIGHT).rotate(radians(std::f32::consts::PI))),
@@ -334,11 +348,13 @@ impl EnvironmentForm {
             )
             .child(activate(
                 button("code-environment-close", "关闭", colors, cx)
-                    .w(px(HEADER_HEIGHT))
-                    .h(px(HEADER_HEIGHT))
+                    .w(px(BUTTON_HEIGHT))
+                    .h(px(BUTTON_HEIGHT))
+                    // 关闭热区向外侧留白延伸，图标与标题保持同一中线。
+                    .mr(px(-NAV_ITEM_INSET * 2.))
                     .p_0()
                     .border_0()
-                    .child(icon(icons::X_PROJECT)),
+                    .child(icon(icons::X_DIALOG)),
                 cx.listener(|form, _, window, cx| {
                     form.closed = true;
                     window.close_dialog(cx);
@@ -375,105 +391,115 @@ impl EnvironmentForm {
                                 // Input 的 h 只作用于多行输入；单行用布局约束固定高度。
                                 .min_h(px(FIELD_HEIGHT))
                                 .max_h(px(FIELD_HEIGHT))
-                                .px(px(NAV_ITEM_INSET * 3.))
+                                .px(px(FORM_INSET))
                                 .rounded(px(CARD_RADIUS))
                                 .text_size(px(FORM_TEXT_SIZE))
                                 .line_height(px(FORM_LINE_H))
-                                .border_color(rgba(colors.input_card_border)),
+                                .border_color(rgba(colors.card_border)),
                         ),
                 ),
             )
-            .child(field("运行位置").child(self.target_picker(colors, cx)))
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(NAV_ITEM_INSET * 2.))
+                    .gap(px(NAV_ITEM_INSET * 3.))
+                    .child(field("运行位置").child(self.target_picker(colors, cx)))
                     .child(
-                        h_flex()
+                        v_flex()
                             .w_full()
-                            .justify_between()
-                            .child("文件夹")
-                            .child(activate(
-                                button("code-environment-folder", "添加文件夹", colors, cx)
-                                    .disabled(self.picking)
-                                    .child(
-                                        h_flex()
-                                            .gap(px(NAV_ITEM_INSET))
-                                            .text_size(px(FORM_TEXT_SIZE))
-                                            .line_height(px(FORM_LINE_H))
-                                            .child(icon(icons::PLUS_ATTACHMENT))
-                                            .child(if self.picking {
-                                                "正在选择…"
-                                            } else if self.folder.is_some() {
-                                                "更改"
-                                            } else {
-                                                "添加"
-                                            }),
-                                    ),
-                                cx.listener(|form, _, window, cx| form.pick_folder(window, cx)),
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .min_h(px(FIELD_HEIGHT + NAV_ITEM_INSET))
-                            .px(px(FORM_INSET))
                             .gap(px(NAV_ITEM_INSET * 2.))
-                            .rounded(px(CARD_RADIUS))
-                            .border_1()
-                            .border_color(rgba(colors.card_border))
-                            .when(self.folder.is_none(), |row| row.border_dashed())
-                            .when(self.folder.is_some(), |row| {
-                                row.child(icon(icons::FOLDER_TRAY))
-                            })
                             .child(
-                                div()
-                                    .debug_selector(|| "code-environment-folder-label".into())
-                                    .flex_1()
+                                h_flex().w_full().justify_between().child("文件夹").child(
+                                    activate(
+                                        button("code-environment-folder", "添加文件夹", colors, cx)
+                                            .disabled(self.picking)
+                                            .child(
+                                                h_flex()
+                                                    .gap(px(NAV_ITEM_INSET * 2.))
+                                                    .text_size(px(FORM_TEXT_SIZE))
+                                                    .line_height(px(FORM_LINE_H))
+                                                    .child(icon(icons::PLUS_SMALL))
+                                                    .child(if self.picking {
+                                                        "正在选择…"
+                                                    } else if self.folder.is_some() {
+                                                        "更改"
+                                                    } else {
+                                                        "添加"
+                                                    }),
+                                            ),
+                                        cx.listener(|form, _, window, cx| {
+                                            form.pick_folder(window, cx)
+                                        }),
+                                    ),
+                                ),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis_middle()
-                                    .text_color(rgb(colors.panel_label))
-                                    .child(folder_label),
-                            ),
-                    ),
-            )
-            .child(activate(
-                button("code-environment-variables", "环境变量", colors, cx)
-                    .track_focus(&self.variables_focus)
-                    .disabled(self.picking)
-                    .w_full()
-                    .h(px(FORM_INSET * 4. + CARD_BORDER_W * 2.))
-                    .px(px(FORM_INSET))
-                    .rounded(px(FORM_RADIUS))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
-                            .child(
-                                v_flex()
-                                    .text_left()
-                                    .text_size(px(FORM_TEXT_SIZE))
-                                    .line_height(px(FORM_LINE_H))
-                                    .child("环境变量")
+                                    .min_h(px(FIELD_HEIGHT + NAV_ITEM_INSET * 2.))
+                                    .px(px(FORM_INSET))
+                                    .gap(px(NAV_ITEM_INSET * 2.))
+                                    .rounded(px(CARD_RADIUS))
+                                    .border_1()
+                                    .border_color(rgba(colors.card_border))
+                                    .when(self.folder.is_none(), |row| row.border_dashed())
+                                    .when(self.folder.is_some(), |row| {
+                                        row.child(icon(icons::FOLDER_TRAY))
+                                    })
                                     .child(
                                         div()
-                                            .text_size(px(TEXT_SIZE + 1.))
-                                            .line_height(px(TEXT_LINE_H + 1.))
-                                            .text_color(if variables_invalid {
-                                                cx.theme().danger
-                                            } else {
-                                                rgb(colors.panel_label).into()
+                                            .debug_selector(|| {
+                                                "code-environment-folder-label".into()
                                             })
-                                            .child(variables_summary),
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis_middle()
+                                            .text_color(rgb(colors.panel_label))
+                                            .child(folder_label),
                                     ),
-                            )
-                            .child(icon(icons::CHEVRON_RIGHT).text_color(rgb(colors.panel_label))),
-                    ),
-                cx.listener(|form, _, window, cx| form.edit_variables(window, cx)),
-            ))
+                            ),
+                    )
+                    .child(activate(
+                        button("code-environment-variables", "环境变量", colors, cx)
+                            .track_focus(&self.variables_focus)
+                            .disabled(self.picking)
+                            .w_full()
+                            .h(px(FORM_LINE_H * 2.
+                                + NAV_ITEM_INSET * 7.
+                                + CARD_BORDER_W * 2.))
+                            .px(px(FORM_INSET + NAV_ITEM_INSET))
+                            .rounded(px(FORM_RADIUS))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(
+                                        v_flex()
+                                            .text_left()
+                                            .text_size(px(FORM_TEXT_SIZE))
+                                            .line_height(px(FORM_LINE_H))
+                                            .child("环境变量")
+                                            .child(
+                                                div()
+                                                    .text_color(if variables_invalid {
+                                                        cx.theme().danger
+                                                    } else {
+                                                        rgb(colors.panel_label).into()
+                                                    })
+                                                    .child(variables_summary),
+                                            ),
+                                    )
+                                    .child(
+                                        icon(icons::CHEVRON_RIGHT)
+                                            .text_color(rgb(colors.panel_label)),
+                                    ),
+                            ),
+                        cx.listener(|form, _, window, cx| form.edit_variables(window, cx)),
+                    )),
+            )
     }
 
     fn variable_editor(&self, colors: &'static theme::Palette, cx: &Context<Self>) -> Div {
@@ -482,8 +508,6 @@ impl EnvironmentForm {
             .gap(px(FORM_INSET))
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE + 1.))
-                    .line_height(px(TEXT_LINE_H + 1.))
                     .text_color(rgb(colors.panel_label))
                     .child("设置此环境中使用的变量。"),
             )
@@ -493,7 +517,7 @@ impl EnvironmentForm {
                         .debug_selector(|| "code-environment-variable-editor".into())
                         .w_full()
                         .border_1()
-                        .border_color(rgba(colors.input_card_border))
+                        .border_color(rgba(colors.card_border))
                         .rounded(px(CARD_RADIUS))
                         .overflow_hidden()
                         .child(
@@ -502,15 +526,13 @@ impl EnvironmentForm {
                                 .bordered(false)
                                 .h(px(FORM_INSET * 11.))
                                 .font_family(cx.theme().mono_font_family.clone())
-                                .text_size(px(TEXT_SIZE + 1.))
+                                .text_size(px(FORM_TEXT_SIZE))
                                 .line_height(px(FORM_LINE_H)),
                         ),
                 ),
             )
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE + 1.))
-                    .line_height(px(TEXT_LINE_H + 1.))
                     .text_color(rgb(colors.panel_label))
                     .child("每行填写 NAME=value，值可为空。"),
             )
@@ -531,7 +553,18 @@ impl EnvironmentForm {
             .when(!self.editing_variables, |footer| {
                 footer
                     .child(activate(
-                        button("code-environment-cancel", "取消", colors, cx).child(label("取消")),
+                        button("code-environment-cancel", "取消", colors, cx)
+                            .border_0()
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .color(rgb(colors.project_control_bg).into())
+                                    .foreground(rgb(colors.card_ink).into())
+                                    .hover(rgb(colors.row_bg_hover).into())
+                                    .active(rgb(colors.row_bg_selected).into()),
+                            )
+                            // Custom 会淡化常态底色，次级操作用实色保持层次。
+                            .bg(rgb(colors.project_control_bg))
+                            .child(label("取消")),
                         cx.listener(|form, _, window, cx| {
                             form.closed = true;
                             window.close_dialog(cx);
@@ -579,7 +612,6 @@ impl Render for EnvironmentForm {
                 form.child(
                     div()
                         .debug_selector(|| "code-environment-error".into())
-                        .text_size(px(TEXT_SIZE + 1.))
                         .text_color(cx.theme().danger)
                         .child(error),
                 )
@@ -589,7 +621,7 @@ impl Render for EnvironmentForm {
 }
 
 fn field(label: &'static str) -> Div {
-    v_flex().w_full().gap(px(NAV_ITEM_INSET * 2.)).child(label)
+    v_flex().w_full().gap(px(NAV_ITEM_INSET * 3.)).child(label)
 }
 
 fn icon(path: &'static str) -> Icon {

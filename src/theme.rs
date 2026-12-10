@@ -6,6 +6,10 @@
 use gpui::{rgb, rgba, App, Global, Window, WindowAppearance};
 use gpui_component::{Theme, ThemeMode};
 
+/// 左栏头像在浅色和深色主题中共用暖陶底与米白字。
+pub const RAIL_AVATAR_BG: u32 = 0x9B4D37;
+pub const RAIL_AVATAR_TEXT: u32 = 0xFFF7EB;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeChoice {
     Light,
@@ -61,9 +65,8 @@ pub struct Palette {
     pub send_disabled_fg: u32,
     pub icon: u32,
     pub icon_strong: u32,
-    pub logo_ink: u32,
-    /// 小果点缀独立于主体,深色背景下保留橄榄绿。
-    pub logo_accent_ink: u32,
+    /// 设置页展示的强调色。
+    pub settings_accent: u32,
     pub wordmark_ink: u32,
     pub icon_current: u32,
     /// 更多的小圆点通过黑白强调色提高对比度,保留原有尺寸。
@@ -78,7 +81,7 @@ pub struct Palette {
     pub environment_check: u32,
     /// 卡面按钮与托盘按各自底色补偿,两处保持相同的悬停反差。
     pub card_bg_hover: u32,
-    /// 托盘比侧面板更浅,目录悬停按这张独立底色补偿。
+    /// 托盘底色独立于侧面板,目录悬停按这张底色补偿。
     pub tray_bg: u32,
     pub tray_bg_hover: u32,
     pub text_placeholder: u32,
@@ -107,12 +110,12 @@ pub struct Palette {
 }
 
 // 浅色悬停在各自底色上每通道压暗 14，避免较深的栏底吞掉反馈。
-const LIGHT_CHROME_BG: u32 = 0xECECEC;
-const LIGHT_PANEL_BG: u32 = 0xF6F6F6;
+const LIGHT_CHROME_BG: u32 = 0xF2F2F2;
+const LIGHT_PANEL_BG: u32 = 0xFAFAFA;
 const LIGHT_HOVER_DELTA: u32 = 0x0E0E0E;
 const DARK_ITEM_HOVER_BG: u32 = 0x232323;
 
-/// 浅色保留纯白主内容与输入卡,三层背景的明度台阶为 9 / 10。
+/// 浅色主内容、左面板与三条栏依次为 #FFFFFF、#FAFAFA、#F2F2F2,明度台阶为 5 / 8。
 pub const LIGHT: Palette = Palette {
     window_border: 0x00000026,
     settings_border: 0x10182824,
@@ -147,8 +150,7 @@ pub const LIGHT: Palette = Palette {
     send_disabled_fg: 0x969993,
     icon: 0x666666,
     icon_strong: 0x344054,
-    logo_ink: 0x000000,
-    logo_accent_ink: 0x82916F,
+    settings_accent: 0x82916F,
     wordmark_ink: 0x000000,
     icon_current: 0x101828,
     more_icon_emphasis: 0x000000,
@@ -221,8 +223,7 @@ pub const DARK: Palette = Palette {
     send_disabled_fg: 0x858881,
     icon: 0xA8A8A8,
     icon_strong: 0xDEDEDE,
-    logo_ink: 0xE8E6DF,
-    logo_accent_ink: 0xA9B99B,
+    settings_accent: 0xA9B99B,
     wordmark_ink: 0xE8E6DF,
     icon_current: 0xF4F4F4,
     more_icon_emphasis: 0xFFFFFF,
@@ -377,11 +378,11 @@ mod tests {
         (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05)
     }
 
-    /// 三层纸面由亮到暗;输入卡属于主内容,不再单列为第四档。
+    /// 主内容、左面板与三条栏由亮到暗;输入卡不再单列为第四档。
     const LADDER: [(&str, u32); 3] = [
         ("主内容白纸 LIGHT.content_bg", LIGHT.content_bg),
-        ("中间纸 LIGHT.panel_side_bg", LIGHT.panel_side_bg),
-        ("底层 LIGHT.chrome_bg", LIGHT.chrome_bg),
+        ("左面板 LIGHT.panel_side_bg", LIGHT.panel_side_bg),
+        ("三条栏 LIGHT.chrome_bg", LIGHT.chrome_bg),
     ];
 
     #[test]
@@ -399,17 +400,10 @@ mod tests {
     }
 
     #[test]
-    fn ladder_descends_strictly_by_green_channel() {
-        for pair in LADDER.windows(2) {
-            let (up_name, up) = pair[0];
-            let (down_name, down) = pair[1];
-            assert!(
-                g(up) > g(down),
-                "阶梯必须严格由亮到暗:{up_name}(G={}) 应亮于 {down_name}(G={})",
-                g(up),
-                g(down),
-            );
-        }
+    fn content_panel_and_bars_have_distinct_descending_backgrounds() {
+        assert!(g(LIGHT.content_bg) > g(LIGHT.panel_side_bg));
+        assert!(g(LIGHT.panel_side_bg) > g(LIGHT.chrome_bg));
+        assert_eq!(LIGHT.app_bg, LIGHT.chrome_bg);
     }
 
     #[test]
@@ -418,7 +412,7 @@ mod tests {
         let steps: Vec<i32> = LADDER.windows(2).map(|p| g(p[0].1) - g(p[1].1)).collect();
         assert_eq!(
             steps,
-            vec![9, 10],
+            vec![5, 8],
             "阶梯台阶变了。改档位是可以的,但模块开头的阶梯注释要一起改",
         );
     }
@@ -445,19 +439,23 @@ mod tests {
             );
         }
         // 选中在浅色下加深、深色下提亮，两套主题都比各自悬停更明确。
-        for (colors, card_hover_delta, selected_delta) in [(&LIGHT, 14, 20), (&DARK, -7, -16)] {
-            for (name, background, hovered, selected) in [
+        for (colors, card_hover_delta, nav_selected_delta, row_selected_delta) in
+            [(&LIGHT, 14, 26, 24), (&DARK, -7, -16, -16)]
+        {
+            for (name, background, hovered, selected, selected_delta) in [
                 (
                     "左栏",
                     colors.chrome_bg,
                     colors.bar_bg_hover,
                     colors.nav_current_bg,
+                    nav_selected_delta,
                 ),
                 (
                     "入口行",
                     colors.panel_side_bg,
                     colors.row_bg_hover,
                     colors.row_bg_selected,
+                    row_selected_delta,
                 ),
             ] {
                 assert_eq!(
@@ -630,11 +628,11 @@ mod tests {
 
     #[test]
     fn switch_track_sits_one_step_below_the_panel() {
-        // 模式切换器槽底以面板底记差,保持 14 级中性灰层次。
+        // 模式切换器槽底以面板底记差,保持 18 级中性灰层次。
         assert_eq!(
             g(LIGHT.panel_side_bg) - g(LIGHT.switch_track_bg),
-            14,
-            "槽底相对面板底的 Δ 应为 14,实为 {}",
+            18,
+            "槽底相对面板底的 Δ 应为 18,实为 {}",
             g(LIGHT.panel_side_bg) - g(LIGHT.switch_track_bg),
         );
     }

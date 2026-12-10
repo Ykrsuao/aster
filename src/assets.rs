@@ -1,10 +1,12 @@
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use gpui::{AssetSource, SharedString};
 use rust_embed::RustEmbed;
 
 use crate::icon_asset;
+use crate::icon_hint::{with_stroke_width, HintSpec};
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -14,11 +16,17 @@ pub(crate) struct Embedded;
 ///
 /// 图标的尺寸、描边、吸附与派生规则在 icon_asset,与 svgsim 共用;本模块只负责
 /// Embedded 读取和 GPUI 的资源回退。GPUI 按路径与尺寸缓存栅格,每枚只准备一次。
-/// 同一路径只登记一个绘制尺寸,渲染侧继续从 icons::box_px 取值。
+/// 按路径装载的图标从 icons::box_px 取绘制尺寸;新建对话与附件共用下方的 14px 内联变体。
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((LOGO, side)) = path.split_once('#') {
+            let side = side.parse()?;
+            return Ok(Embedded::get(LOGO).and_then(|file| {
+                ico_png_frame(&file.data, side).map(|frame| Cow::Owned(frame.to_vec()))
+            }));
+        }
         if icons::is_icon(path) {
             if let Some(icon) = icon_asset::load(path, &|source| {
                 Ok(Embedded::get(source).map(|file| file.data))
@@ -45,18 +53,53 @@ impl AssetSource for Assets {
 #[path = "../examples/svgsim/input.rs"]
 mod svgsim_input;
 
-/// 枝叶与小丘 Logo 的墨色主体,顶栏与输入卡上方共用(见 `logo::mark`)。
-/// 不在 `icons/` 下,不走图标准备,原字节交给 GPUI。
-pub const LOGO: &str = "logo.svg";
+/// 顶栏与字标共用的透明标志，按物理像素边长选取 ICO 中的 PNG 帧。
+pub const LOGO: &str = "logo.ico";
 
-/// 小圆果的点缀层,画布与 [`LOGO`] 完全一致,由 `logo::mark` 叠放。
-pub const LOGO_ACCENT: &str = "logo-accent.svg";
+fn ico_png_frame(ico: &[u8], side: u32) -> Option<&[u8]> {
+    if ico.get(..4)? != [0, 0, 1, 0] {
+        return None;
+    }
+    let count = u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?) as usize;
+    let entry = ico
+        .get(6..6 + 16 * count)?
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .filter(|entry| entry[0] == entry[1])
+        .min_by_key(|entry| {
+            let width = if entry[0] == 0 {
+                256
+            } else {
+                u32::from(entry[0])
+            };
+            side.abs_diff(width)
+        })?;
+    let length = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
+    let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
+    ico.get(offset..offset.checked_add(length)?)
+}
 
-/// 生长动效使用同一原图拆出的图层,成熟时恢复完整轮廓。
-pub const LOGO_GROUND: &str = "logo-ground.svg";
-pub const LOGO_STEM: &str = "logo-stem.svg";
-pub const LOGO_LEAVES_NEAR: &str = "logo-leaves-near.svg";
-pub const LOGO_LEAVES_FAR: &str = "logo-leaves-far.svg";
+/// 固定头像字母与圆底共用画布，避免字体留白、基线和小字号彩边造成偏斜。
+pub const AVATAR_A: &str = "avatar-a.svg";
+
+// 偶数盒中轴分摊到相邻像素,补足共用加号的覆盖率以保持深色线条。
+pub const NEW_CHAT_PLUS_SPEC: HintSpec = HintSpec {
+    box_px: 14.,
+    stroke_px: 1.5,
+};
+
+pub static NEW_CHAT_PLUS_SVG: LazyLock<String> = LazyLock::new(|| {
+    let source = Assets
+        .load(icons::PLUS_ATTACHMENT)
+        .expect("附件加号应能加载")
+        .expect("附件加号应已打包");
+    with_stroke_width(
+        std::str::from_utf8(&source).expect("附件加号应为 UTF-8"),
+        NEW_CHAT_PLUS_SPEC,
+    )
+    .expect("附件加号应能校正描边")
+});
 
 /// 图标路径目录:一枚图标一个常量,渲染侧只引名字、不写字符串。
 ///
@@ -136,9 +179,94 @@ pub mod icons {
 #[cfg(test)]
 mod tests {
     use super::{
-        icons, Embedded, LOGO, LOGO_ACCENT, LOGO_GROUND, LOGO_LEAVES_FAR, LOGO_LEAVES_NEAR,
-        LOGO_STEM,
+        ico_png_frame, icons, Embedded, AVATAR_A, LOGO, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG,
     };
+
+    #[test]
+    fn the_shared_small_plus_keeps_dark_stems_and_original_geometry() {
+        use gpui::AssetSource as _;
+
+        let original = super::Assets.load(icons::PLUS_ATTACHMENT).unwrap().unwrap();
+        let restored = crate::icon_hint::with_stroke_width(
+            &NEW_CHAT_PLUS_SVG,
+            crate::icon_asset::spec(icons::PLUS_ATTACHMENT),
+        )
+        .unwrap();
+        assert_eq!(restored.as_bytes(), original.as_ref());
+
+        let side = NEW_CHAT_PLUS_SPEC.box_px as u32;
+        let coverage = raster_coverage(NEW_CHAT_PLUS_SVG.as_bytes(), side);
+        // 与 GPUI 一样做 2× 栅格及降采样,避免只测名义色而漏掉发灰的细线。
+        for (x, y) in [(6, 4), (7, 4), (4, 6), (4, 7)] {
+            let ink = coverage[(y * side + x) as usize];
+            assert!(ink >= 0.7, "加号主线覆盖率过低: {ink}");
+        }
+    }
+
+    #[test]
+    fn the_app_logo_loads_native_transparent_frames() {
+        use gpui::AssetSource as _;
+
+        for (side, expected) in [
+            (19, 19),
+            (24, 24),
+            (28, 28),
+            (30, 28),
+            (34, 34),
+            (38, 38),
+            (50, 50),
+            (75, 75),
+            (100, 100),
+            (150, 150),
+        ] {
+            let data = super::Assets
+                .load(&format!("{LOGO}#{side}"))
+                .unwrap()
+                .expect("缺少标志的图标帧");
+            let frame = resvg::tiny_skia::Pixmap::decode_png(&data).expect("图标帧应为 PNG");
+            assert_eq!((frame.width(), frame.height()), (expected, expected));
+            assert!(frame.pixel(0, 0).unwrap().alpha() <= 1);
+            assert!(frame.pixels().iter().any(|pixel| pixel.alpha() >= 240));
+        }
+    }
+
+    #[test]
+    fn the_system_icon_fills_its_native_frames() {
+        let ico = include_bytes!("../resources/windows/aster.ico");
+        for side in [
+            16, 20, 24, 30, 32, 36, 40, 42, 48, 54, 60, 64, 72, 84, 96, 128, 256,
+        ] {
+            let png = ico_png_frame(ico, side).expect("缺少系统图标帧");
+            let frame = resvg::tiny_skia::Pixmap::decode_png(png).expect("图标帧应为 PNG");
+            assert_eq!((frame.width(), frame.height()), (side, side));
+            let center = side / 2;
+            let last = side - 1;
+            for (x, y) in [(0, center), (last, center), (center, 0), (center, last)] {
+                assert!(
+                    frame.pixel(x, y).unwrap().alpha() >= 240,
+                    "{side}px 图标的底板须贴齐画布直边"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_taskbar_icon_plate_stands_out_on_dark_backgrounds() {
+        let ico = include_bytes!("../resources/windows/aster.ico");
+        let png = ico_png_frame(ico, 24).expect("缺少 24px 任务栏图标帧");
+        let frame = resvg::tiny_skia::Pixmap::decode_png(png).expect("图标帧应为 PNG");
+        // 比较底板边缘的留白，保证上缘在深色任务栏上可辨，底部仍接近黑色。
+        for x in [5, 18] {
+            assert!(
+                frame.pixel(x, 2).unwrap().green() >= 46,
+                "任务栏图标底板的上缘过暗（x={x}）"
+            );
+            assert!(
+                frame.pixel(x, 20).unwrap().green() <= 18,
+                "任务栏图标底板的下缘过亮（x={x}）"
+            );
+        }
+    }
 
     /// 对全部真实资源走 CLI 的文件读取入口,与应用最终交给 GPUI 的字节比较。
     /// 两侧共用 `icon_asset::load`,所以这里抓的是读取者分叉:CLI 读错目录、搜索拆层
@@ -169,14 +297,7 @@ mod tests {
     fn images_and_component_assets_keep_their_original_loading_behavior() {
         use gpui::AssetSource as _;
 
-        for path in [
-            LOGO,
-            LOGO_ACCENT,
-            LOGO_GROUND,
-            LOGO_STEM,
-            LOGO_LEAVES_NEAR,
-            LOGO_LEAVES_FAR,
-        ] {
+        for path in [AVATAR_A, LOGO] {
             assert_eq!(
                 super::Assets.load(path).unwrap().unwrap(),
                 Embedded::get(path).unwrap().data
@@ -226,11 +347,13 @@ mod tests {
         "icons/message-circle.svg",
         // 模式切换器 Chat 项用过的双气泡保留备查。
         "icons/messages-square.svg",
-        // 新聊天入口使用气泡图标,旧 square-pen 拆层保留备查。
+        // 旧新聊天图标的 square-pen 拆层保留备查。
         "icons/square-pen-box.svg",
         "icons/square-pen-nib.svg",
         // 项目入口复用附件加号，普通加号保留备用。
         "icons/plus.svg",
+        // 三横线排序图标保留备查。
+        "icons/list-sort-descending.svg",
         "icons/file-diff.svg",
         "icons/folders.svg",
         "icons/square-browser.svg",
@@ -271,14 +394,7 @@ mod tests {
     /// 图标那一段来自 [`icons::ALL`](宏展开出来的),不再是手抄的第二份清单——
     /// 以前这里 34 行路径与六个渲染点各写一遍,两边漂了没人知道。
     fn registered() -> Vec<&'static str> {
-        let mut all = vec![
-            LOGO,
-            LOGO_ACCENT,
-            LOGO_GROUND,
-            LOGO_STEM,
-            LOGO_LEAVES_NEAR,
-            LOGO_LEAVES_FAR,
-        ];
+        let mut all = vec![AVATAR_A, LOGO];
         all.extend_from_slice(icons::ALL);
         all.extend_from_slice(RESERVED);
         all
@@ -509,6 +625,8 @@ mod tests {
         // 用上游原图验证最终装载结果，源文件和准备策略任一改形都会失败。
         let project_icons = [
             ("icons/x-project.svg", "icons/x.svg"),
+            ("icons/x-dialog.svg", "icons/x.svg"),
+            ("icons/plus-small.svg", "icons/plus.svg"),
             ("icons/folder-project.svg", "icons/folder.svg"),
             ("icons/arrow-down-up.svg", "icons/arrow-down-up.svg"),
             ("icons/chevron-right.svg", "icons/chevron-right.svg"),
@@ -817,6 +935,39 @@ mod tests {
         assert!(total_ink > 1., "圆点不能通过空白图满足居中");
         for weighted in [weighted_x, weighted_y] {
             assert!((weighted / total_ink - size as f32 / 2.).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn the_avatar_initial_is_symmetric_and_centered_at_display_scales() {
+        use gpui::AssetSource as _;
+
+        let data = super::Assets.load(AVATAR_A).unwrap().unwrap();
+        for size in [17, 21, 26, 34] {
+            let coverage = raster_coverage(&data, size);
+            let mut top = size;
+            let mut bottom = 0;
+            let mut total_ink = 0.;
+            let mut weighted_x = 0.;
+            for y in 0..size {
+                for x in 0..size {
+                    let ink = coverage[(y * size + x) as usize];
+                    let mirrored = coverage[(y * size + size - 1 - x) as usize];
+                    assert!(
+                        (ink - mirrored).abs() < 0.02,
+                        "{size}px 头像字母左右轮廓不对称:({x}, {y}), {ink} 与 {mirrored}"
+                    );
+                    total_ink += ink;
+                    weighted_x += ink * (x as f32 + 0.5);
+                    if ink > 0.1 {
+                        top = top.min(y);
+                        bottom = bottom.max(y);
+                    }
+                }
+            }
+            assert!(total_ink > 1., "头像字母不能用空图满足对称");
+            assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
+            assert_eq!(top + bottom + 1, size, "字形上下轮廓应在画布中居中");
         }
     }
 

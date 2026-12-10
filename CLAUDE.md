@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Aster（aster）是用 Rust + GPUI(zed-industries,经 crates.io 的 `gpui-pre` 快照)+ gpui-component(longbridge,仓库现名 gpui-kit)构建的桌面 AI 工作台。**当前只有界面,不接后端**:三栏边缘自动隐藏、左柱四页切换(工作台、知识库与定时任务尚无内容)、会话面板(多工作文件夹、折叠、模式切换)、输入卡(Enter 发送 = 清空草稿)、项目托盘选工作文件夹、自绘窗控钮。**右面板已整体移除、等待重新设计**(2026-10-29 用户决定;旧实现在提交 `404def3` 里,它的图标留在 `assets.rs` 的 `RESERVED` 里)。**Agent 接入暂时拆掉**(2026-10-14 用户决定先把界面做好再接):曾经的 NOOA/ACP 接入(会话、消息视图、进程通信、模型配置及其测试、文档与验收脚本)当时存进了本地分支 `backup/agent-integration`(提交 `0380082`,从未推送),**这条分支已经丢失**(2026-10-28 清理时核实:分支与提交都不在仓库里,也没有可找回的悬空对象),接回 Agent 只能重写。
+Aster（aster）是用 Rust + GPUI（gpui-pre）+ gpui-component 构建的桌面 AI 工作台。当前仅实现界面，暂不接入 aster-agent 或其他后端：Agent 页提供 Work、Code 两种模式与环境和工作文件夹选择，输入提交只清空有效草稿；工作台、知识库与定时任务仍只有界面。三栏边缘自动隐藏、模式切换、项目托盘和自绘窗控沿用现有布局。右面板已整体移除、等待重新设计。
 
 **界面不再对照早期 Pencil 设计稿。** 现由用户即兴决定;用户提供的截图作为当次改动参考,不读取旧 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -24,7 +24,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 - 本 crate 是 binary(无 lib target),跑单测**不要**用 `cargo test --lib`。
 - **UI 改动的真机验收流程**:`cargo check` 零警告 → `cargo run`(后台起窗口)→ `scripts/shot.ps1` 截客户区 → 用 Read 看 `.local/visual-checks/shot.png`(必要时裁切放大到 13px 图标级别)→ 给用户看。脚本只置前 + 截屏,不合成任何点击/键盘;要看某个交互态(悬停、面板展开)得用户自己把界面摆到那个状态再截。产物已 gitignore。
-- **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找左面板与主内容分界处的 x → 左垫片收着时它就是左面板宽度,启动时应等于 `resize_drag::MIN_W`。
+- **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找左面板与主内容分界处的 x → 左垫片收着时它就是左面板宽度,启动时应等于 `chrome::DEFAULT_PANEL_WIDTH`。
 - **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\aster.exe`),不是命令写错:先关掉 aster 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests/`、`reveal/lifecycle_tests.rs`、`row_icon/lifecycle_tests.rs`、`sidebar_panel/mode_switch/lifecycle_tests.rs`、`project/workflow_tests.rs`、`ai_input.rs`。
 - 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
@@ -67,8 +67,8 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 **三条硬规矩(全局,每一页都适用):**
 
-- **chrome 默认使用与底同平面的裸图标**。允许顶栏窗控钮与登录下拉箭头的悬停底色、左柱导航与底栏面板开关的圆角悬停底框,以及左柱当前页的选中底块;悬停与选中规则见 `docs/architecture/chrome-and-gesture.md`,底框均无描边和阴影。**导航与入口行的选中底框保持比悬停更强的对比：浅色加深，深色提亮为深灰；悬停选中项时保留选中底色。** 调整配色时按 `docs/architecture/state-and-assets.md` 的主题约定检查各自背景上的反差。
-- **布局一律 flex,不做像素坐标绝对定位**。`absolute()` 只用在四种形状上:吸满父盒的 `inset_0` 覆盖层(测量 canvas、图标换层、滚动条层,缩放安全);偏移全为 0 的贴边盒(`app.rs` 图层1 的三条栏与 Logo 格);贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽);唯一要算坐标的模式切换器滑块(`sidebar_panel/mode_switch.rs::mode_switcher`,`left` 随 `slider_position` 插值)。新增的绝对定位不属于这四种就改回 flex。
+- **chrome 默认使用与底同平面的裸图标**。允许顶栏窗控钮的悬停底色、左柱导航与底栏面板开关的圆角悬停底框,以及左柱当前页的选中底块;悬停与选中规则见 `docs/architecture/chrome-and-gesture.md`,底框均无描边和阴影。**导航与入口行的选中底框保持比悬停更强的对比：浅色加深，深色提亮为深灰；悬停选中项时保留选中底色。** 调整配色时按 `docs/architecture/state-and-assets.md` 的主题约定检查各自背景上的反差。
+- **布局一律 flex,不做像素坐标绝对定位**。`absolute()` 只用在四种形状上:吸满父盒的 `inset_0` 覆盖层(测量 canvas、图标换层、滚动条层,缩放安全);偏移全为 0 的贴边盒(`app.rs` 图层1 的三条栏);贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽);唯一要算坐标的模式切换器滑块(`sidebar_panel/mode_switch.rs::mode_switcher`,`left` 随 `slider_position` 插值)。新增的绝对定位不属于这四种就改回 flex。
 - **派生尺寸一律从源头算、不抄字面量**:栏体 31、居中内缩 9、相邻目视距 17 由 `chrome.rs` 派生,图标盒 13 与描边来自 `icon_asset.rs`;改一处要跟着重算的地方(令牌阶梯、反馈底色 Δ、对比度)由 `chrome.rs` 与 `theme.rs` 的测试守。
 
 **UI 改动的验收线**:`cargo check` 零警告 + 真机截图(`powershell -File scripts/shot.ps1`);交互只做用户点名要求的,不顺手加。
@@ -89,7 +89,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 ## 仓库现状与约定
 
-- **当前树不接后端**(2026-10-14 起,见「项目概述」):备份分支已丢失,接回 Agent 要重写。原先的做法留作参考:在外部 NOOA 进程上通过 ACP 驱动,不在 Rust 界面内实现 Agent 循环(接入文档 `docs/architecture/agent-integration.md` 随分支一起丢了)。补丁 ⑤(`MessageScroller` 滚动条回调)当前无调用方,是给接回后的消息区留的,别当死补丁删掉。
+- **当前不接入后端**：Code 模式保留环境与工作文件夹选择界面，输入与模型均为占位；发送只清空有效草稿，不启动外部进程或执行代码。补丁 ⑤（MessageScroller 滚动条回调）当前没有调用方，留待未来消息区使用。
 - **仓库历史被刻意清空过**:主干为 `main`,远端以 `git remote -v` 为准。`git log` / `git blame` 查不到清空点之前的代码来由,这部分决策以代码注释为准。
 - **早期那版后端已彻底删除**(2026-09-02):`src/alveus/*`(Alveus 引擎、agent 循环、read/write/edit 工具、权限确认、会话持久化)与一份未完成的 bash/shell 工具工作,曾留在三条从不推送的本地分支上(`history/pre-clean` / `backup/bash-shell-wip` / `master`)。**用户判定那是失败产物**,三条分支连同不可达对象已 `git gc --prune=now` 抹除,reflog 也已清空,不可恢复。远端从未有过这些提交。看到旧文档或旧对话提起它们时,注意那是已经不存在的东西。
 - 提交信息:conventional 前缀(feat/fix/refactor/docs/test/polish/chore/ci)+ **中文**描述。代码注释、文档一律中文。

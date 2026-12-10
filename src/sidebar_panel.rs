@@ -37,7 +37,7 @@ const PANEL_ROW_PADDING: f32 = PANEL_CONTENT_INSET - PANEL_GUTTER;
 pub(crate) const PANEL_ROW_H: f32 = 27.;
 
 /// 会话列表面板(图层2"纸"上的真实面板,非三栏那种透明垫片):
-/// 由底栏 panel-left 点击开合(默认以最小宽度展开),展开时把主区 content 往右挤,
+/// 由底栏 panel-left 点击开合(启动按默认宽度展开),展开时把主区 content 往右挤,
 /// 自带底色 + 发丝右边框(结构面板,非 chrome 上的浮起小控件)。
 ///
 /// **壳各页共用、内容随页变**(2026-09-01):宽度、用户拖出的值、开合动画状态都在

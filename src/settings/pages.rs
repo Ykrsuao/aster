@@ -506,7 +506,7 @@ fn appearance_page(content: PageContent) -> PageContent {
                     "界面重点元素使用的颜色。",
                     h_flex()
                         .gap(px(NAV_ITEM_INSET * 2.))
-                        .child(color_value(colors.logo_accent_ink, colors))
+                        .child(color_value(colors.settings_accent, colors))
                         .child(value("默认", colors)),
                     colors,
                 ))

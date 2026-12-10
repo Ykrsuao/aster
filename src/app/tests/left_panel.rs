@@ -2,6 +2,21 @@
 
 use super::*;
 
+#[gpui::test]
+fn the_new_chat_plus_uses_14_pixels_and_stays_in_the_icon_column(cx: &mut TestAppContext) {
+    use crate::assets::icons;
+
+    let (_, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let plus = bounds(&mut cx, "panel-entry-new-chat-icon");
+    let projects = bounds(&mut cx, "panel-entry-projects-icon");
+    let side = px(14.);
+    assert_eq!(plus.size, size(side, side));
+    assert_eq!(icons::box_px(icons::PLUS_ATTACHMENT), 18.);
+    assert!(plus.size.width < px(icons::box_px(icons::PLUS_ATTACHMENT)));
+    assert_eq!(plus.center().x, projects.center().x);
+}
+
 fn assert_input_fits_inside_content(cx: &mut VisualTestContext) {
     let card = bounds(cx, "input-card");
     let content = bounds(cx, "content");
@@ -282,7 +297,7 @@ fn the_left_panel_takes_its_time_to_close(cx: &mut TestAppContext) {
     );
 }
 
-/// 启动时按最小宽度直接展开，不应重播一次从零展开的动画。
+/// 启动时按默认宽度直接展开，不应重播一次从零展开的动画。
 #[gpui::test]
 fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -298,11 +313,11 @@ fn the_left_panel_is_fully_open_on_the_first_frame(cx: &mut TestAppContext) {
     let app = app.unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let expected = px(crate::resize_drag::MIN_W);
+    let expected = px(240.);
     assert_eq!(
         bounds(&mut cx, "sidepanel").size.width,
         expected,
-        "正常动画模式下，启动首帧就应按最小宽度完全展开"
+        "正常动画模式下，启动首帧就应按默认宽度完全展开"
     );
     wait(&mut cx, 200);
     assert_eq!(

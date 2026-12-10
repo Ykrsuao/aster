@@ -11,7 +11,7 @@
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{tooltip::ManagedTooltipExt as _, Icon, Placement};
 
-use crate::assets::icons;
+use crate::assets::{icons, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG};
 use crate::row_icon::{play_once, row_icon, RowIcon, RowMotion};
 use crate::theme;
 
@@ -26,8 +26,8 @@ pub const BAR_SIZE: f32 = 31.;
 /// 顶栏窗控钮的列宽。
 pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
 
-/// 左侧会话面板启动即按最小宽度展开,与拖拽下限同源。
-pub const DEFAULT_PANEL_WIDTH: f32 = crate::resize_drag::MIN_W;
+/// 左侧会话面板的启动宽度，独立于拖拽下限。
+pub const DEFAULT_PANEL_WIDTH: f32 = 240.;
 
 /// 会话面板的外边距；Code 页标题共用顶部留白，与模式切换文字同行居中。
 pub const PANEL_GUTTER: f32 = 12.;
@@ -245,7 +245,7 @@ impl IconSurface {
 }
 
 /// 图层1 chrome 上的可点图标:静置灰、悬停加深 + 手型 + 同族浮层提示。
-/// 需要选中底框的左柱入口走 [`chrome_nav`]。**图层2 输入卡上那一枚走 [`card_icon`]**
+/// 需要选中底框的左柱入口走 [`chrome_nav`]。**图层2 输入卡上那一枚走 [`attachment_icon`]**
 /// (独立使用卡面前景色)。
 ///
 /// 用图标路径当元素 id:路径本身在同一层里天然唯一,省掉一个只为起名而存在的参数。
@@ -445,17 +445,29 @@ impl RenderOnce for ChromeNav {
     }
 }
 
-/// 输入卡上的可点图标:与 [`chrome_icon`] 共用提示,带按卡面取色的圆角悬停底框。
+/// 输入卡附件:与新建对话共用加号,带按卡面取色的圆角悬停底框。
 /// 附件与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
-pub fn card_icon(
-    path: &'static str,
-    tooltip: &'static str,
-    placement: Placement,
-) -> impl IntoElement {
-    ChromeIcon {
-        surface: IconSurface::Card,
-        ..chrome_icon(path, tooltip, placement)
-    }
+pub fn attachment_icon(colors: &'static theme::Palette) -> impl IntoElement {
+    let side = NEW_CHAT_PLUS_SPEC.box_px;
+    icon_shell_with_content(
+        icons::PLUS_ATTACHMENT,
+        div()
+            .debug_selector(|| "attachment-icon".into())
+            .size(px(side))
+            // 保留 18px 布局槽与 26px 命中盒,只缩小图形,不移动目录中轴。
+            .m(px((icons::box_px(icons::PLUS_ATTACHMENT) - side) / 2.))
+            .flex_none()
+            .child(
+                Icon::empty()
+                    .data(NEW_CHAT_PLUS_SVG.as_bytes())
+                    .size(px(side)),
+            ),
+        "添加附件",
+        Placement::Top,
+        IconSurface::Card,
+        IconEmphasis::Idle,
+        colors,
+    )
 }
 
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。

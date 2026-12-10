@@ -1,4 +1,4 @@
-//! 输入卡上方的品牌组合:枝叶与小丘 Logo 在左、标语「让想法，自然生长」在右。
+//! 输入卡上方的品牌组合：彩色标志在左，标语「让想法，自然生长」在右。
 
 use gpui::*;
 
@@ -9,11 +9,11 @@ use crate::{logo, theme};
 const MOTTO: &str = "让想法，自然生长";
 const MOTTO_SIZE: f32 = 26.;
 
-/// 标志包含留白,30px 画布中的枝叶墨迹与 26px 标语相近;宽度由共同画布比例派生。
+pub(crate) const LOGO_W: f32 = 50.;
 pub(crate) const LOGO_H: f32 = 30.;
 const GAP: f32 = 10.;
 
-pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
+pub fn wordmark(colors: &theme::Palette, window: &Window) -> impl IntoElement {
     div().flex().w_full().justify_center().child(
         div()
             // 测试要量它与输入卡的净距和对齐(见 `app/tests/input_card.rs`)。
@@ -24,7 +24,19 @@ pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
             .gap(px(GAP))
             .text_color(rgb(colors.wordmark_ink))
             .child(
-                logo::growing_mark(LOGO_H, colors).debug_selector(|| "aster-wordmark-logo".into()),
+                div()
+                    .debug_selector(|| "aster-wordmark-logo".into())
+                    .relative()
+                    .flex_none()
+                    .w(px(LOGO_W))
+                    .h(px(LOGO_H))
+                    // 方形图像的透明留白不占用字标行高。
+                    .child(
+                        logo::image(px(LOGO_W), window)
+                            .absolute()
+                            .left_0()
+                            .top(px((LOGO_H - LOGO_W) / 2.)),
+                    ),
             )
             .child(
                 div()
@@ -37,36 +49,4 @@ pub fn wordmark(colors: &theme::Palette) -> impl IntoElement {
                     .child(MOTTO),
             ),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::LOGO_H;
-    use crate::assets::{
-        Embedded, LOGO, LOGO_ACCENT, LOGO_GROUND, LOGO_LEAVES_FAR, LOGO_LEAVES_NEAR, LOGO_STEM,
-    };
-    use crate::logo;
-
-    /// 静态与生长图层共用画布,在字标处缩小后保持比例,不裁切也不互相错位。
-    #[test]
-    fn the_logo_layers_share_a_proportional_canvas() {
-        let sizes = [
-            LOGO,
-            LOGO_ACCENT,
-            LOGO_GROUND,
-            LOGO_STEM,
-            LOGO_LEAVES_NEAR,
-            LOGO_LEAVES_FAR,
-        ]
-        .map(|path| {
-            let file = Embedded::get(path).expect("Logo 资源必须存在");
-            resvg::usvg::Tree::from_data(&file.data, &resvg::usvg::Options::default())
-                .expect("Logo SVG 应可栅格化")
-                .size()
-        });
-        assert!(sizes.iter().all(|size| *size == sizes[0]));
-        let width = logo::width(LOGO_H);
-        assert_eq!(sizes[0].width() * LOGO_H, sizes[0].height() * width);
-        assert!(width.fract() == 0. && LOGO_H.fract() == 0.);
-    }
 }

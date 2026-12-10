@@ -24,7 +24,7 @@ mod panel_drag;
 mod rail;
 mod session_lists;
 mod theme_switch;
-mod title_menu;
+mod title_bar;
 mod workspace;
 
 /// 「面板已经收回完、可以重新拖/重新展开了」要等的时长。
@@ -38,22 +38,10 @@ fn panel_close_ms() -> u64 {
 
 /// 1600×900 的默认窗口,减少动效,画好第一帧。
 fn open_app(cx: &mut TestAppContext) -> (Entity<AsterApp>, VisualTestContext) {
-    cx.update(|cx| {
-        gpui_component::init(cx);
-        crate::settings::init(cx);
-        crate::theme::apply(gpui_component::ThemeMode::Light, cx);
-        cx.set_reduce_motion(true);
-    });
-    let mut app = None;
-    let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
-        let view = cx.new(|cx| AsterApp::new(window, cx));
-        app = Some(view.clone());
-        Root::new(view, window, cx)
-    });
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.run_until_parked();
-    (app.unwrap(), cx)
+    let project = cx.new(|_| Project::new());
+    let (app, visual) = app_with_project(cx, project);
+    visual.run_until_parked();
+    (app, visual)
 }
 
 fn app_with_project(

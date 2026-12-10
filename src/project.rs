@@ -21,7 +21,7 @@ impl Project {
         &self.folders
     }
 
-    /// 当前选中的完整目录。生产侧尚无读者(托盘只要 [`Self::label`]),测试据此核对选择。
+    /// 返回当前完整目录，避免从托盘展示名称反推实际路径。
     #[cfg(test)]
     pub fn folder(&self) -> Option<&Path> {
         self.folder.as_deref()
@@ -37,8 +37,7 @@ impl Project {
     /// 恢复列表与托盘选择。旧配置只有 selected,也会登记到列表里。
     /// 已登记的绝对目录即使暂时离线也保留,避免下一次保存把它误删;离线目录不自动选中。
     ///
-    /// **文件夹列表的跨重启持久化尚未接入**(原先随 Agent 配置一起存,Agent 暂时拆掉,
-    /// 备份分支已丢失),目前只有测试借它批量登记目录。
+    /// 文件夹列表目前不跨重启持久化；批量恢复入口只供测试登记目录。
     #[cfg(test)]
     pub fn restore_folders(
         &mut self,
