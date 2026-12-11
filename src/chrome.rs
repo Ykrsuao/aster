@@ -29,41 +29,12 @@ pub const WINDOW_CONTROL_WIDTH: f32 = 34.;
 /// 左侧会话面板的启动宽度，独立于拖拽下限。
 pub const DEFAULT_PANEL_WIDTH: f32 = 240.;
 
-/// 会话面板的外边距；Code 页标题共用顶部留白，与模式切换文字同行居中。
+/// 会话面板的外边距；Code 页标题共用这档纸面内顶部留白。
 pub const PANEL_GUTTER: f32 = 12.;
-
-#[derive(Clone, Copy)]
-pub enum SurfaceLevel {
-    MiddlePaper,
-}
-
-impl SurfaceLevel {
-    fn shadows(self, colors: &theme::Palette) -> Vec<BoxShadow> {
-        let (near_color, far_color) = match self {
-            Self::MiddlePaper => (colors.surface_shadow_near, colors.surface_shadow_far),
-        };
-        vec![
-            BoxShadow {
-                color: rgba(near_color).into(),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(3.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-            BoxShadow {
-                color: rgba(far_color).into(),
-                offset: point(px(0.), px(2.)),
-                blur_radius: px(8.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-        ]
-    }
-}
-
-pub fn elevated_surface<E: Styled>(element: E, level: SurfaceLevel, colors: &theme::Palette) -> E {
-    element.shadow(level.shadows(colors))
-}
+/// 主内容纸面的上下、右侧留白，露出承托它的中间纸。
+pub const CONTENT_PAPER_GAP: f32 = NAV_ITEM_INSET * 2.;
+/// 主内容纸面共用面板的留白尺度作为圆角半径。
+pub const CONTENT_PAPER_RADIUS: f32 = PANEL_GUTTER;
 
 /// 主内容里 deferred 浮层(输入卡的卡面与托盘)的绘制档;左面板骑线的调宽柄再高一档
 /// (见 `drag_session::STRADDLE_PRIORITY`)。gpui-component 的弹层(100)与提示(200)
@@ -590,8 +561,8 @@ mod tests {
     // 只导常量:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的巨型
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 `sidebar_panel/entry.rs`)。
     use super::{
-        elevated_surface, IconEmphasis, IconSurface, SurfaceLevel, BAR_SIZE, DIVIDER_W, ICON_GAP,
-        ICON_GAP_HALF, ICON_INSET, ICON_SIZE, TEXT_LINE_H,
+        IconEmphasis, IconSurface, BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET,
+        ICON_SIZE, TEXT_LINE_H,
     };
     use crate::icon_asset::ICON_STROKE_PX;
     use crate::theme::{DARK, LIGHT};
@@ -614,40 +585,6 @@ mod tests {
                 TooltipDefaults::new().grace_period()
             );
         });
-    }
-
-    #[test]
-    fn paper_shadow_stays_close_to_the_edge() {
-        for shadow in [&LIGHT, &DARK]
-            .into_iter()
-            .flat_map(|colors| SurfaceLevel::MiddlePaper.shadows(colors))
-        {
-            assert!(shadow.blur_radius <= gpui::px(8.));
-            assert!(shadow.offset.y <= gpui::px(2.));
-            assert_eq!(shadow.spread_radius, gpui::px(0.));
-            assert!(!shadow.inset);
-        }
-    }
-
-    #[test]
-    fn elevation_does_not_add_gaps_or_rounded_corners() {
-        let style = elevated_surface(
-            gpui::StyleRefinement::default(),
-            SurfaceLevel::MiddlePaper,
-            &LIGHT,
-        );
-        assert!(style.corner_radii.top_left.is_none());
-        assert!(style.corner_radii.top_right.is_none());
-        assert!(style.corner_radii.bottom_left.is_none());
-        assert!(style.corner_radii.bottom_right.is_none());
-        assert!(style.padding.top.is_none());
-        assert!(style.padding.right.is_none());
-        assert!(style.padding.bottom.is_none());
-        assert!(style.padding.left.is_none());
-        assert!(style.margin.top.is_none());
-        assert!(style.margin.right.is_none());
-        assert!(style.margin.bottom.is_none());
-        assert!(style.margin.left.is_none());
     }
 
     /// 悬停加强前景对比度,当前页的强调档始终高于普通悬停。

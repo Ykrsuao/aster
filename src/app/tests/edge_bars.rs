@@ -13,13 +13,17 @@ fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     let model_row = bounds(&mut cx, "code-model-row");
     let model = bounds(&mut cx, "model-selector");
     let laptop = bounds(&mut cx, "code-laptop-icon");
+    let content = bounds(&mut cx, "primary-body");
     let window_bottom = cx.update(|window, _| window.viewport_size().height);
-    assert_eq!(window_bottom - card.bottom(), px(8.));
+    assert_eq!(
+        content.bottom() - card.bottom(),
+        px(crate::ai_input::CODE_CARD_BOTTOM_GAP)
+    );
     for control in [laptop, model] {
         for y in [
             model_row.top() + px(1.),
             model_row.bottom() - px(1.),
-            window_bottom - px(7.),
+            content.bottom() - px(1.),
         ] {
             cx.simulate_mouse_move(point(control.center().x, y), None, Modifiers::none());
             cx.read(|cx| {
@@ -35,18 +39,16 @@ fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     settle(&mut cx);
     assert_eq!(bounds(&mut cx, "input-card"), card);
 
-    // 继续向下进入窗口最底部 6px,仍可主动唤出底栏。
-    cx.simulate_mouse_move(
-        point(model.center().x, window_bottom - px(6.)),
-        None,
-        Modifiers::none(),
-    );
+    // 从纸内继续向下推动到纸外留白，仍可主动唤出底栏。
+    for y in [content.bottom() - px(7.), window_bottom - px(1.)] {
+        cx.simulate_mouse_move(point(model.center().x, y), None, Modifiers::none());
+    }
     cx.read(|cx| {
         assert!(
             app.read(cx).spacers[Edge::Bottom.index()]
                 .read(cx)
                 .is_target_open(),
-            "Code 输入列下方仍须保留可达的窄底缘入口"
+            "Code 输入列下方的纸外留白仍须保留可达的底缘入口"
         );
     });
     settle(&mut cx);
@@ -66,18 +68,23 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
         cx.simulate_resize(size(px(width), px(height)));
         settle(&mut cx);
         let card = bounds(&mut cx, "input-card");
+        let content_bottom = bounds(&mut cx, "content").bottom();
         for x in [card.left() + px(1.), card.right() - px(1.)] {
             cx.read(|cx| {
                 assert_eq!(
                     app.read(cx)
                         .main_content
-                        .pointer_region(point(x, px(height - 7.)), cx),
+                        .pointer_region(point(x, content_bottom - px(7.)), cx),
                     PointerRegion::CodeInput,
                     "当前挂载的 Code 输入列应提供窄底缘保护"
                 );
             });
             for distance in [30., 20., 7.] {
-                cx.simulate_mouse_move(point(x, px(height - distance)), None, Modifiers::none());
+                cx.simulate_mouse_move(
+                    point(x, content_bottom - px(distance)),
+                    None,
+                    Modifiers::none(),
+                );
             }
             cx.read(|cx| {
                 assert!(!app.read(cx).spacers[Edge::Bottom.index()]
@@ -90,6 +97,7 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
     let card = bounds(&mut cx, "input-card");
     let input_x = card.center().x;
     let outside_x = card.right() + px(16.);
+    let input_y = bounds(&mut cx, "content").bottom() - px(7.);
     let router = cx.read(|cx| app.read(cx).router.clone());
     for (x, mode, page) in [
         (outside_x, None, Page::Agent),
@@ -106,7 +114,7 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
             assert_eq!(
                 app.read(cx)
                     .main_content
-                    .pointer_region(point(x, px(593.)), cx),
+                    .pointer_region(point(x, input_y), cx),
                 PointerRegion::Normal,
                 "路由通知还没触发重画时，主区也不能继续使用隐藏输入卡的几何"
             );

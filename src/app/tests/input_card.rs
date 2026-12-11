@@ -34,7 +34,7 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     let card = bounds(cx, "input-card");
     let surface = bounds(cx, "input-card-surface");
     let model = bounds(cx, "model-selector");
-    let content = bounds(cx, "content");
+    let content = bounds(cx, "primary-body");
     assert!(cx.debug_bounds("project-tray").is_none());
     assert!(cx.debug_bounds("project-picker").is_none());
     assert_eq!(card.origin, surface.origin);

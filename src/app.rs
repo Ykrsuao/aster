@@ -2,7 +2,7 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex, WindowExt as _};
 
 use crate::chat_projects::ChatProjects;
-use crate::chrome::{elevated_surface, SurfaceLevel, BAR_SIZE};
+use crate::chrome::{BAR_SIZE, CONTENT_PAPER_GAP, CONTENT_PAPER_RADIUS};
 use crate::drag_session;
 use crate::edge_gesture::{Edge, EdgeAction, EdgeGesture, EdgeLifecycle, EdgeSet, PointerRegion};
 use crate::edge_spacer::EdgeSpacer;
@@ -226,19 +226,18 @@ impl AsterApp {
                             .min_w_0()
                             .h_full()
                             .child(
-                                elevated_surface(
-                                    h_flex().id("middle-paper"),
-                                    SurfaceLevel::MiddlePaper,
-                                    colors,
-                                )
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .bg(rgb(colors.panel_side_bg))
-                                // 纸面覆盖栏图标时也遮挡下层点击；边缘手势仍由全窗捕获阶段接收。
-                                .occlude()
-                                .child(self.sidebar_panel.clone())
-                                .child(main_content),
+                                h_flex()
+                                    .id("middle-paper")
+                                    .debug_selector(|| "middle-paper".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .items_stretch()
+                                    .bg(rgb(colors.panel_side_bg))
+                                    // 纸面覆盖栏图标时也遮挡下层点击；边缘手势仍由全窗捕获阶段接收。
+                                    .occlude()
+                                    .child(self.sidebar_panel.clone())
+                                    .child(main_content),
                             ),
                     ),
             )
@@ -247,17 +246,20 @@ impl AsterApp {
 
     /// 主内容白纸:量宽度的 canvas,以及这一页纸上的内容。
     fn content_surface(&self, page: Page, colors: &theme::Palette, cx: &App) -> Stateful<Div> {
-        // 主内容白纸不投影:与左面板的分界只靠色差
-        // (2026-10-28 用户「分界线阴影不要了」)。
-        // 上下右三边仍有中间纸的投影。
+        // 主内容白纸用轻描边区分边缘，中间纸与白纸均不投影。
         div()
             .id("content")
             .debug_selector(|| "content".into())
             .relative()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .my(px(CONTENT_PAPER_GAP))
+            .mr(px(CONTENT_PAPER_GAP))
+            .rounded(px(CONTENT_PAPER_RADIUS))
             .bg(rgb(colors.content_bg))
+            .border_1()
+            .border_color(rgba(colors.card_border))
             .flex()
             .child(self.content_bounds(page))
             .child(

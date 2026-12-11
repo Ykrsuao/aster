@@ -32,7 +32,7 @@ pub(super) fn header(colors: &'static theme::Palette) -> impl IntoElement {
         .w_full()
         .h(px(BAR_SIZE))
         .flex_none()
-        // 与模式切换共用顶部留白，两处文字的行盒保持同一水平中线。
+        // 页内顶部留白复用面板的间距尺度。
         .mt(px(PANEL_GUTTER))
         .px(px(NAV_ITEM_INSET * 5.))
         // 页标题与模式切换共用字号和行高，奇数行盒在栏高内保持整像素居中。

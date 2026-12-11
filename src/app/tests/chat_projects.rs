@@ -258,11 +258,12 @@ fn project_dialog_blocks_edge_reveals_and_hidden_code_bounds_are_ignored(cx: &mu
     let (app, mut cx) = open_project_app(cx);
     click(&mut cx, "panel-mode-code");
     let input_x = bounds(&mut cx, "input-card").center().x;
+    let input_y = bounds(&mut cx, "content").bottom() - px(7.);
     cx.read(|cx| {
         assert_eq!(
             app.read(cx)
                 .main_content
-                .pointer_region(point(input_x, px(893.)), cx),
+                .pointer_region(point(input_x, input_y), cx),
             PointerRegion::CodeInput
         );
     });
@@ -273,7 +274,7 @@ fn project_dialog_blocks_edge_reveals_and_hidden_code_bounds_are_ignored(cx: &mu
         assert_eq!(
             app.read(cx)
                 .main_content
-                .pointer_region(point(input_x, px(893.)), cx),
+                .pointer_region(point(input_x, input_y), cx),
             PointerRegion::Normal,
             "项目页挂载后，输入卡的旧范围立即失效"
         );

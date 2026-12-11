@@ -21,6 +21,7 @@ mod edge_bars;
 mod input_card;
 mod left_panel;
 mod panel_drag;
+mod paper;
 mod rail;
 mod session_lists;
 mod theme_switch;

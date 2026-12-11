@@ -55,8 +55,6 @@ pub struct Palette {
     // 阴影几何属于各绘制模块,这里仅决定墨色与透明度。
     pub card_shadow_near: u32,
     pub card_shadow_far: u32,
-    pub surface_shadow_near: u32,
-    pub surface_shadow_far: u32,
     pub send_bg: u32,
     pub send_bg_hover: u32,
     pub send_bg_active: u32,
@@ -140,8 +138,6 @@ pub const LIGHT: Palette = Palette {
     input_card_shadow: 0x10182814,
     card_shadow_near: 0x1018280D,
     card_shadow_far: 0x1018280F,
-    surface_shadow_near: 0x10182818,
-    surface_shadow_far: 0x10182810,
     send_bg: 0x262626,
     send_bg_hover: 0x111111,
     send_bg_active: 0x000000,
@@ -213,8 +209,6 @@ pub const DARK: Palette = Palette {
     input_card_shadow: 0x00000033,
     card_shadow_near: 0x00000033,
     card_shadow_far: 0x00000040,
-    surface_shadow_near: 0x00000040,
-    surface_shadow_far: 0x00000030,
     send_bg: 0xE1E2DD,
     send_bg_hover: 0xF2F3EE,
     send_bg_active: 0xC4C6BE,
@@ -384,15 +378,6 @@ mod tests {
         ("左面板 LIGHT.panel_side_bg", LIGHT.panel_side_bg),
         ("三条栏 LIGHT.chrome_bg", LIGHT.chrome_bg),
     ];
-
-    #[test]
-    fn surface_shadows_remain_light_and_share_the_card_ink() {
-        for color in [LIGHT.surface_shadow_near, LIGHT.surface_shadow_far] {
-            assert_eq!(color >> 8, LIGHT.card_shadow_near >> 8);
-            let alpha = color & 0xFF;
-            assert!(alpha > 0 && alpha <= 0x20);
-        }
-    }
 
     #[test]
     fn top_content_paper_is_pure_white() {
