@@ -13,8 +13,16 @@ fn reveal_top(cx: &mut VisualTestContext) {
 }
 
 fn appearance_window(cx: &mut VisualTestContext) -> VisualTestContext {
-    let window = cx.update(|window, cx| crate::settings::open(window, cx).unwrap());
-    let mut settings = VisualTestContext::from_window(window.into(), cx);
+    let main = cx.update(|window, _| window.window_handle());
+    cx.update(|window, cx| crate::settings::open(window, cx));
+    cx.run_until_parked();
+    let window = cx.read(|cx| {
+        cx.windows()
+            .into_iter()
+            .find(|handle| *handle != main)
+            .expect("设置窗口应已打开")
+    });
+    let mut settings = VisualTestContext::from_window(window, cx);
     settings.update(|window, cx| window.draw(cx).clear(cx));
     click_control(&mut settings, "settings-nav-appearance");
     wait(&mut settings, 32);

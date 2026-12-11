@@ -28,12 +28,15 @@ fn colored_cells(cx: &mut VisualTestContext, color: u32) -> Vec<Bounds<Pixels>> 
             .painted_quads()
             .into_iter()
             .filter(|quad| quad.background == background)
-            .map(|quad| {
-                quad.bounds
-                    .intersect(&quad.content_mask.bounds)
-                    .map(|value| px(value.0 / scale))
+            .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
+            .fold(Vec::<Bounds<Pixels>>::new(), |mut cells, bounds| {
+                if !cells.contains(&bounds) {
+                    cells.push(bounds);
+                }
+                cells
             })
             // 只统计实际导航格内的色块,不把面板里的同色反馈混进来。
+            .into_iter()
             .filter(|bounds| cells.contains(bounds))
             .collect()
     })

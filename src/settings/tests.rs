@@ -28,6 +28,14 @@ fn frame(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+fn settings_handle(cx: &TestAppContext, main: WindowHandle<Root>) -> WindowHandle<Root> {
+    cx.windows()
+        .into_iter()
+        .find(|window| *window != main.into())
+        .and_then(|window| window.downcast::<Root>())
+        .expect("设置窗口应已打开")
+}
+
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("缺少控件：{selector}"))
@@ -106,7 +114,9 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     });
     let mut main_cx = VisualTestContext::from_window(main.into(), cx);
     main_cx.update(|window, cx| window.draw(cx).clear(cx));
-    let window = main_cx.update(|window, cx| open(window, cx).unwrap());
+    main_cx.update(|window, cx| open(window, cx));
+    main_cx.run_until_parked();
+    let window = settings_handle(cx, main);
     let view = cx.read(|cx| {
         window
             .read(cx)
@@ -139,7 +149,9 @@ fn reopening_reuses_the_window_and_closing_only_removes_settings(cx: &mut TestAp
     assert!(initial.center().y < parent_bounds.center().y);
     click(&mut f.cx, SettingsPage::Appearance.id());
     f.main_cx.simulate_resize(size(px(1200.), px(800.)));
-    let repeated = f.main_cx.update(|window, cx| open(window, cx).unwrap());
+    f.main_cx.update(|window, cx| open(window, cx));
+    f.main_cx.run_until_parked();
+    let repeated = settings_handle(cx, f.main);
     assert_eq!(repeated, f.window);
     assert_eq!(f.cx.update(|window, _| window.bounds()), initial);
     cx.read(|cx| {
@@ -155,7 +167,12 @@ fn reopening_reuses_the_window_and_closing_only_removes_settings(cx: &mut TestAp
     });
     assert_eq!(f.main.root(cx).unwrap(), main_root);
 
-    let reopened = f.main_cx.update(|window, cx| open(window, cx).unwrap());
+    f.main_cx.update(|window, cx| {
+        open(window, cx);
+        open(window, cx);
+    });
+    f.main_cx.run_until_parked();
+    let reopened = settings_handle(cx, f.main);
     assert_ne!(reopened, f.window);
     let parent_bounds = f.main_cx.update(|window, _| window.bounds());
     let reopened_bounds = reopened.update(cx, |_, window, _| window.bounds()).unwrap();
@@ -597,7 +614,9 @@ fn system_theme_updates_both_windows_and_remains_selected_after_settings_close(
         assert_eq!(Theme::global(cx).mode, ThemeMode::Light);
     });
 
-    let reopened = f.main_cx.update(|window, cx| open(window, cx).unwrap());
+    f.main_cx.update(|window, cx| open(window, cx));
+    f.main_cx.run_until_parked();
+    let reopened = settings_handle(cx, f.main);
     let mut reopened = VisualTestContext::from_window(reopened.into(), cx);
     reopened.update(|window, cx| window.draw(cx).clear(cx));
     frame(&mut reopened);

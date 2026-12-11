@@ -64,7 +64,7 @@ fn main() {
             let view = cx.new(|cx| app::AsterApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
-        .expect("Failed to open window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

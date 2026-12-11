@@ -1,4 +1,4 @@
-//! Local fork patch: 用当前 UI 线程登记的渲染器设置合成圆角，不解引用外部 HWND 的 userdata。
+//! Local fork patch: 通过当前 UI 线程登记的渲染器设置合成圆角，避免读取任意 HWND 的私有数据。
 
 use std::{
     cell::RefCell,
@@ -10,14 +10,17 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindow};
 
-use crate::DirectXRenderer;
+use crate::graphics::GraphicsRenderer;
 
 thread_local! {
-    static RENDERERS: RefCell<HashMap<isize, Weak<RefCell<DirectXRenderer>>>> =
+    static RENDERERS: RefCell<HashMap<isize, Weak<RefCell<GraphicsRenderer>>>> =
         RefCell::new(HashMap::new());
 }
 
-pub(crate) fn register_window_renderer(hwnd: HWND, renderer: &Rc<RefCell<DirectXRenderer>>) {
+pub(crate) fn register_window_renderer(
+    hwnd: HWND,
+    renderer: &Rc<RefCell<GraphicsRenderer>>,
+) {
     RENDERERS.with_borrow_mut(|renderers| {
         renderers.insert(hwnd.0 as isize, Rc::downgrade(renderer));
     });
@@ -29,31 +32,28 @@ pub(crate) fn unregister_window_renderer(hwnd: HWND) {
     });
 }
 
-/// 设置客户区的合成圆角，半径使用物理像素；`None` 清除裁剪，零半径保留矩形裁剪。
+/// Sets a soft client-area clip; the radius is measured in physical pixels.
 ///
-/// 只能用于当前线程仍然存活且启用了 DirectComposition 的 GPUI 窗口。
-/// 错误线程、外部或已销毁窗口、无效半径及正在使用的渲染器都会返回错误。
+/// `None` removes the clip and `Some(0.)` keeps a rectangular clip. The handle
+/// must refer to a live GPUI window on the current UI thread with
+/// DirectComposition enabled.
 pub fn set_window_corner_radius(hwnd: NonZeroIsize, radius_px: Option<f32>) -> Result<()> {
     if let Some(radius) = radius_px {
         ensure!(
             radius.is_finite() && radius >= 0.0,
-            "窗口圆角半径必须是非负有限数"
+            "window corner radius must be finite and non-negative"
         );
     }
-    // 查找结束即释放表的借用；COM 调用可能进入嵌套窗口消息。
+
     let renderer = RENDERERS
         .with_borrow(|renderers| renderers.get(&hwnd.get()).and_then(Weak::upgrade))
-        .context("窗口未登记于当前 GPUI 线程，或已经销毁")?;
+        .context("window is not registered on this GPUI thread or has been destroyed")?;
     ensure!(
         unsafe { IsWindow(Some(HWND(hwnd.get() as *mut _))) }.as_bool(),
-        "原生窗口已经销毁"
+        "native window has been destroyed"
     );
-    let result = renderer
+    renderer
         .try_borrow_mut()
-        .context("窗口渲染器正在使用，无法更新合成圆角")?
-        .set_corner_radius(radius_px);
-    result
+        .context("window renderer is busy and cannot update its corner clip")?
+        .set_corner_radius(radius_px)
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

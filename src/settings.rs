@@ -37,9 +37,7 @@ pub fn init(cx: &mut App) {
                     .expect("组件库必须注册关闭弹层的动作");
                 window.dispatch_action(cancel, cx);
                 window.defer(cx, |window, cx| {
-                    if let Err(error) = open(window, cx) {
-                        eprintln!("打开设置失败: {error}");
-                    }
+                    open(window, cx);
                 });
             });
         });
@@ -60,23 +58,28 @@ const SETTING_LINE_H: f32 = TEXT_LINE_H + 1.;
 const CONTROL_H: f32 = INSET * 1.75;
 
 #[derive(Default)]
-struct SettingsWindowHandle(Option<WindowHandle<Root>>);
+struct SettingsWindowHandle {
+    window: Option<WindowHandle<Root>>,
+    opening: bool,
+}
 
 impl Global for SettingsWindowHandle {}
 
 /// 有效句柄只激活原窗口；已关闭的句柄不再有效，重新打开从常规页开始。
-pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>> {
-    if let Some(handle) = cx
-        .try_global::<SettingsWindowHandle>()
-        .and_then(|state| state.0)
-    {
-        // 在设置窗口自身按快捷键时，当前窗口正在借用中，无需重复激活。
-        if parent.window_handle() == handle.into()
-            || handle
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-        {
-            return Ok(handle);
+pub fn open(parent: &Window, cx: &mut App) {
+    if let Some(state) = cx.try_global::<SettingsWindowHandle>() {
+        if state.opening {
+            return;
+        }
+        if let Some(handle) = state.window {
+            // 在设置窗口自身按快捷键时，当前窗口正在借用中，无需重复激活。
+            if parent.window_handle() == handle.into()
+                || handle
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_ok()
+            {
+                return;
+            }
         }
     }
 
@@ -96,13 +99,26 @@ pub fn open(parent: &Window, cx: &mut App) -> anyhow::Result<WindowHandle<Root>>
         window_min_size: Some(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H))),
         ..Default::default()
     };
-    let handle = cx.open_window(options, |window, cx| {
+    let task = cx.open_window(options, |window, cx| {
         crate::window_shadow::install(window, theme::colors(cx).window_border);
         let view = cx.new(|cx| SettingsWindow::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
-    })?;
-    cx.set_global(SettingsWindowHandle(Some(handle)));
-    Ok(handle)
+    });
+    cx.set_global(SettingsWindowHandle {
+        window: None,
+        opening: true,
+    });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            cx.set_global(SettingsWindowHandle {
+                window: result.as_ref().ok().copied(),
+                opening: false,
+            });
+        });
+        result.map(|_| ())
+    })
+    .detach_and_log_err(cx);
 }
 
 /// 相对主窗口水平居中，上方只分配四分之一的剩余空间；屏幕边缘以可用工作区兜底。

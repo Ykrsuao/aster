@@ -81,7 +81,7 @@ fn install_with_clip(
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-            return Err(Error::from_win32());
+            return Err(Error::from_thread());
         }
         // owned 窗口始终在主人之上，故位图正文必须透明。LAYERED + TRANSPARENT
         // 使整张影窗穿透鼠标；NOACTIVATE / TOOLWINDOW 避免焦点与任务栏入口。
@@ -103,7 +103,7 @@ fn install_with_clip(
         let data = Rc::into_raw(state.clone()) as usize;
         if !SetWindowSubclass(owner, Some(owner_proc), SUBCLASS_ID, data).as_bool() {
             drop(Rc::from_raw(data as *const ShadowState));
-            return Err(Error::from_win32());
+            return Err(Error::from_thread());
         }
         let result = set_nc_policy(owner, DWMNCRP_DISABLED).and_then(|_| state.sync());
         if let Err(error) = result {
@@ -587,10 +587,10 @@ impl RegionKey {
             // 再裁一次整数圆角，否则已经平滑的弧线仍会被截成台阶。
             let region = CreateRectRgn(self.x, self.y, self.x + self.width, self.y + self.height);
             if region.is_invalid() {
-                return Err(Error::from_win32());
+                return Err(Error::from_thread());
             }
             if SetWindowRgn(owner, Some(region), true) == 0 {
-                let error = Error::from_win32();
+                let error = Error::from_thread();
                 let _ = DeleteObject(region.into());
                 return Err(error);
             }
@@ -645,7 +645,7 @@ impl Bitmap {
         unsafe {
             let dc = CreateCompatibleDC(None);
             if dc.is_invalid() {
-                return Err(Error::from_win32());
+                return Err(Error::from_thread());
             }
             let mut bitmap = Self {
                 dc,
@@ -672,7 +672,7 @@ impl Bitmap {
             bitmap.previous = SelectObject(dc, bitmap.bitmap.into());
             if bitmap.previous.is_invalid() || bitmap.previous.0 as isize == -1 {
                 bitmap.previous = HGDIOBJ::default();
-                return Err(Error::from_win32());
+                return Err(Error::from_thread());
             }
             std::ptr::copy_nonoverlapping(
                 raster.bgra.as_ptr(),

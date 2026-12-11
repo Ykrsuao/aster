@@ -188,7 +188,10 @@ fn menu_surface(
             .collect();
         let panel = candidates
             .iter()
-            .map(|(_, _, visible)| *visible)
+            // `quad.bounds` stores the surface layout. GPUI 0.3.16's content mask
+            // insets rounded popovers, so its rectangular intersection is not
+            // the menu's width or anchor bounds.
+            .map(|(raw, _, _)| *raw)
             .filter(|panel| {
                 // contains 按命中点排除右下边界；矩形恰好贴边仍属于完整可见。
                 panel.left() <= content.left()

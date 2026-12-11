@@ -10,6 +10,7 @@ extern crate gpui_fast_platform as gpui_platform;
 #[path = "../../../shared/palette.rs"]
 mod palette;
 
+use gpui::TaskExt as _;
 use gpui::{
     App, AppContext as _, Context, InteractiveElement as _, IntoElement, ListAlignment, ListState,
     MouseButton, ParentElement as _, Pixels, PlatformInput, Point, Render, ScrollDelta,
@@ -152,7 +153,7 @@ fn main() {
         .detach();
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(900.), px(650.)), cx)),
+                window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(650.)), cx)),
                 ..Default::default()
             },
             |_, cx| {
@@ -165,7 +166,7 @@ fn main() {
                 })
             },
         )
-        .expect("open scroll bounce example");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

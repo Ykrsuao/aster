@@ -96,7 +96,7 @@ impl HiddenWindow {
                 lpszClassName: PCWSTR(class_name.as_ptr()),
                 ..Default::default()
             };
-            assert_ne!(RegisterClassW(&class), 0, "{:?}", Error::from_win32());
+            assert_ne!(RegisterClassW(&class), 0, "{:?}", Error::from_thread());
             let mut window = Self {
                 hwnd: None,
                 class_name,

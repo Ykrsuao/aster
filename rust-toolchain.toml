@@ -1,7 +1,6 @@
 [toolchain]
-# 跟 zed 在 gpui-pre 0.3.6 对应提交(bcf6582,2026-09-21)上钉的版本走;上游 gpui-kit
-# 也按它测。此前钉 1.95.0(gpui 用到 1.95 才稳的 `cold_path`),2026-09-21 随两个上游一起升。
-channel = "1.98.1"
+# gpui-kit v0.13.0 要求 Rust 1.100;GPUI、组件库与工具链按同一上游快照升级。
+channel = "1.100.1"
 # profile = "minimal" 不含 clippy 与 rustfmt,而本仓库的验收线(零警告 + fmt 干净)
 # 全靠这两个。不显式列出来的话,换机 rustup 装完就少工具,CI 也会在第一步失败。
 profile = "minimal"

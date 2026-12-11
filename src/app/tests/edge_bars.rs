@@ -178,11 +178,7 @@ fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
         assert!(
             window.painted_quads().into_iter().any(|quad| {
                 quad.background == background
-                    && quad
-                        .bounds
-                        .intersect(&quad.content_mask.bounds)
-                        .map(|value| px(value.0 / scale))
-                        == toggle
+                    && quad.bounds.map(|value| px(value.0 / scale)) == toggle
             }),
             "指针位于开关外圈留白时也应绘制完整悬停底框"
         );
