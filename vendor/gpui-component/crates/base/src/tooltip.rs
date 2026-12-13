@@ -593,6 +593,59 @@ mod tests {
         });
     }
 
+    // Leaving a trigger dismisses the tooltip immediately, keeps the grace period open
+    // without the show delay, and closes the re-open window once it expires.
+    #[gpui::test]
+    fn hover_out_dismisses_at_once_and_keeps_the_reopen_window(cx: &mut gpui::TestAppContext) {
+        let (state, cx) = cx.add_window_view(|_, _| TooltipOverlay::new());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let request = || {
+            TooltipRequest::new(bounds(0., 0., 20., 20.), |_, cx| {
+                cx.new(|_| gpui::Empty).into()
+            })
+        };
+        let grace = TooltipDefaults::new().grace_period();
+        let show = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                state.update(cx, |tooltip, cx| {
+                    tooltip.request_show(request(), window, cx)
+                })
+            });
+        };
+        let hide = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                state.update(cx, |tooltip, cx| tooltip.request_hide(window, cx))
+            });
+        };
+
+        show(cx);
+        cx.executor()
+            .advance_clock(TooltipDefaults::new().show_delay());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(state.read(cx).content.is_some()));
+
+        hide(cx);
+        cx.update(|_, cx| {
+            let tooltip = state.read(cx);
+            assert!(tooltip.content.is_none(), "hover-out must not linger");
+            assert!(tooltip.had_recent_tooltip);
+        });
+
+        // Inside the grace period the next trigger opens immediately.
+        cx.executor().advance_clock(grace / 2);
+        cx.run_until_parked();
+        show(cx);
+        cx.update(|_, cx| assert!(state.read(cx).content.is_some()));
+
+        // After the grace period expires, a new trigger waits for the show delay again.
+        hide(cx);
+        cx.executor().advance_clock(grace);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!state.read(cx).had_recent_tooltip));
+        show(cx);
+        cx.update(|_, cx| assert!(state.read(cx).content.is_none()));
+    }
+
     #[test]
     fn tooltip_priority_exceeds_popup_layer() {
         assert!(TOOLTIP_PRIORITY > crate::POPUP_PRIORITY);

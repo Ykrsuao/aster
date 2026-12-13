@@ -92,7 +92,10 @@ fn contents(
         })
         .map(|(index, profile)| (index, profile.clone()))
         .collect();
-    let show_local = matches_query(&query, &["此电脑", "本地", "This computer", "Local"]);
+    let show_local = matches_query(
+        &query,
+        &["此计算机", "此电脑", "本地", "This computer", "Local"],
+    );
     let show_wsl = query.is_empty() || !distributions.is_empty() || "wsl".contains(&query);
     let wsl_message = if let Some(error) = state.discovery_error.clone() {
         Some(error)
@@ -139,8 +142,8 @@ fn contents(
     if show_local {
         menu = menu.label("本地").item(environment_item(
             "code-environment-local".into(),
-            "此电脑".into(),
-            Some(icons::LAPTOP),
+            "此计算机".into(),
+            Some(icons::MONITOR),
             EnvironmentSelection::Computer,
             &selected,
             environments,
@@ -312,7 +315,7 @@ fn row(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
 
 fn menu_icon(path: &'static str) -> impl IntoElement {
     h_flex()
-        .size(px(icons::box_px(icons::LAPTOP)))
+        .size(px(icons::box_px(icons::MONITOR)))
         .justify_center()
         .flex_none()
         .child(Icon::empty().path(path).size(px(icons::box_px(path))))

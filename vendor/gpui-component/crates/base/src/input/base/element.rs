@@ -1495,7 +1495,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             )
         };
 
-        let cursor_height = 0.85 * line_height;
+        let (cursor_top, cursor_height) = {
+            let (font, font_size) = state.display_map.font();
+            let text_system = cx.text_system();
+            let font_id = text_system.resolve_font(font);
+            caret_vertical_span(
+                line_height,
+                text_system.ascent(font_id, font_size),
+                text_system.descent(font_id, font_size).abs(),
+                text_system.cap_height(font_id, font_size),
+            )
+        };
 
         for selection in state.selections.iter() {
             let is_active = selection.id == active_id;
@@ -1575,10 +1585,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let cursor_x = bounds.left() + cursor_pos.x + last_layout.text_origin_x;
             cursor_infos.push(CursorRenderInfo {
                 bounds: Bounds::new(
-                    point(
-                        cursor_x,
-                        bounds.top() + cursor_pos.y + ((line_height - cursor_height) / 2.),
-                    ),
+                    point(cursor_x, bounds.top() + cursor_pos.y + cursor_top),
                     size(CURSOR_WIDTH, cursor_height),
                 ),
                 is_active,
@@ -3682,6 +3689,34 @@ impl PrepaintState {
     }
 }
 
+/// Local fork patch: center the caret on the font's visible glyph body instead
+/// of `0.85 * line_height` in the raw row box.
+///
+/// GPUI centers `ascent + descent` inside `line_height`, so fonts with extra
+/// top internal leading (such as Windows' Segoe UI) push the baseline — and
+/// both placeholder and typed glyphs above it — below the row midpoint.
+fn caret_vertical_span(
+    line_height: Pixels,
+    ascent: Pixels,
+    descent: Pixels,
+    cap_height: Pixels,
+) -> (Pixels, Pixels) {
+    let fallback_height = 0.85 * line_height;
+    if line_height <= px(0.) || ascent <= px(0.) || cap_height <= px(0.) {
+        return ((line_height - fallback_height) / 2., fallback_height);
+    }
+    let baseline = (line_height - ascent - descent) / 2. + ascent;
+    // CJK ideographs extend slightly below the Latin baseline while lowercase
+    // Latin sits below cap_height, so the shared optical midpoint sits at
+    // `baseline - 0.45 * cap_height`; `0.75 * descent` overhangs keep both
+    // symmetric on whole pixels without inflating the caret with line_height.
+    let pad = (descent * 0.75).max(cap_height * 0.2);
+    let height = (cap_height + pad * 2.).min(line_height).max(px(1.));
+    let center = baseline - cap_height * 0.45;
+    let top = (center - height / 2.).clamp(px(0.), (line_height - height).max(px(0.)));
+    (top, height)
+}
+
 /// Align a caret to whole device pixels.
 ///
 /// Text positions are fractional, and a one-pixel caret at a fractional x is
@@ -3689,8 +3724,11 @@ impl PrepaintState {
 /// thin. Rounding its edges to the device grid keeps every caret crisp.
 fn snap_caret_to_device_pixels(bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
     let x = (bounds.origin.x * scale_factor).round() / scale_factor;
+    let y = (bounds.origin.y * scale_factor).round() / scale_factor;
     let width = (bounds.size.width * scale_factor).round().max(px(1.)) / scale_factor;
-    Bounds::new(point(x, bounds.origin.y), size(width, bounds.size.height))
+    let bottom = (bounds.bottom() * scale_factor).round() / scale_factor;
+    let height = (bottom - y).max(px(1.) / scale_factor);
+    Bounds::new(point(x, y), size(width, height))
 }
 
 /// A debug function to print points as SVG path.
@@ -10514,5 +10552,38 @@ mod tests {
         assert!(offset >= 8, "{hit:?}");
         assert_eq!(selected, offset..offset);
         cx.update(|_, cx| assert_eq!(editor.read(cx).context_menu_offset(), Some(offset)));
+    }
+
+    #[test]
+    fn caret_vertical_span_centers_on_glyph_body_and_clamps_to_row() {
+        // Chinese Windows `.SystemUIFont` (`Microsoft YaHei UI` 14px in a 23px
+        // row): snapped caret spans `4..20` (16px tall, center 12px), giving
+        // exact 2px above and 2px below 12px CJK glyphs (`6..18`) across all
+        // standard DPI scales.
+        let line_height = px(23.);
+        let ascent = px(14.2188);
+        let descent = px(3.5615);
+        let cap_height = px(10.5889);
+        let (top, height) = caret_vertical_span(line_height, ascent, descent, cap_height);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let snapped = snap_caret_to_device_pixels(
+                Bounds::new(point(px(0.), top), size(CURSOR_WIDTH, height)),
+                scale,
+            );
+            assert_eq!(snapped.top(), px(4.), "scale {scale}");
+            assert_eq!(snapped.bottom(), px(20.), "scale {scale}");
+            assert_eq!(snapped.size.height, px(16.), "scale {scale}");
+        }
+        assert!(top >= px(0.) && top + height <= line_height);
+
+        // Tight rows clamp cleanly inside [0, line_height].
+        let (tight_top, tight_height) = caret_vertical_span(px(14.), ascent, descent, cap_height);
+        assert_eq!(tight_top, px(0.));
+        assert_eq!(tight_height, px(14.));
+
+        // Degenerate metrics fall back to 0.85 * line_height centered.
+        let (fb_top, fb_height) = caret_vertical_span(px(20.), px(0.), px(0.), px(0.));
+        assert_eq!(fb_height, px(17.));
+        assert_eq!(fb_top, px(1.5));
     }
 }

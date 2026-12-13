@@ -26,14 +26,14 @@ pub(super) enum ExecutionTarget {
 impl ExecutionTarget {
     pub(super) fn label(&self) -> SharedString {
         match self {
-            Self::Computer => "此电脑".into(),
+            Self::Computer => "此计算机".into(),
             Self::Wsl(name) => name.clone(),
         }
     }
 
     pub(super) fn icon(&self) -> &'static str {
         match self {
-            Self::Computer => icons::LAPTOP,
+            Self::Computer => icons::MONITOR,
             Self::Wsl(_) => icons::SQUARE_TERMINAL,
         }
     }
@@ -79,7 +79,7 @@ impl Environments {
 
     pub(super) fn label(&self) -> SharedString {
         match &self.selected {
-            EnvironmentSelection::Computer => "此电脑".into(),
+            EnvironmentSelection::Computer => "此计算机".into(),
             EnvironmentSelection::Wsl(name) => name.clone(),
             EnvironmentSelection::Profile(index) => self.profiles[*index].name.clone(),
         }

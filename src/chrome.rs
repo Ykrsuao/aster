@@ -72,7 +72,7 @@ pub const ICON_GAP: f32 = ICON_GAP_HALF * 2. + DIVIDER_W;
 /// 并排时文字压过图标;也不把图标放大到 15 去配 13px 字。输入卡正文(14)与模式切换器(13)
 /// 各是自己的一档,不跟这里。
 pub const TEXT_SIZE: f32 = 12.;
-/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘目录区 39),
+/// 与图标同行居中的文字行高。取奇数:这些行都是奇数高(入口行 27、托盘目录区 43),
 /// 行盒居中才落整像素;偶数行盒坐在半像素上,文字发虚、与图标错半格。
 pub const TEXT_LINE_H: f32 = 17.;
 
@@ -180,15 +180,17 @@ impl IconEmphasis {
 /// `docs/architecture/layers.md` 里 `EdgeSpacer::new(axis, key)` 那个坑的形状(两个同类型
 /// 参数调换编译照过)。
 ///
-/// 卡面与托盘共用实墨色,栏图标与窗控钮各自使用独立前景档位。
+/// 卡面、托盘、栏图标与窗控钮各自使用独立前景档位。
 #[derive(Clone, Copy)]
 pub enum IconSurface {
     /// 图层1 左柱与底栏的中性背景。
     Bar,
     /// 顶栏窗控钮,非关闭按钮悬停加强前景对比度。
     WindowControl,
-    /// 图层2 输入卡与卡底托盘,静置与悬停分别使用卡面令牌。
+    /// 图层2 输入卡,静置与悬停分别使用卡面令牌。
     Card,
+    /// 输入卡托盘的辅助图文，共用静置与悬停前景。
+    Tray,
     /// 工作区标题旁的图标与标题同色,悬停时也保持一致。
     PanelLabel,
 }
@@ -200,6 +202,7 @@ impl IconSurface {
             Self::Bar => colors.icon,
             Self::WindowControl => colors.window_ctrl_ink,
             Self::Card => colors.card_ink,
+            Self::Tray => colors.tray_ink,
             Self::PanelLabel => colors.panel_label,
         }
     }
@@ -210,6 +213,7 @@ impl IconSurface {
             Self::Bar => colors.icon_strong,
             Self::WindowControl => colors.window_ctrl_ink_hover,
             Self::Card => colors.card_ink_hover,
+            Self::Tray => colors.tray_ink_hover,
             Self::PanelLabel => colors.panel_label,
         }
     }
@@ -416,8 +420,8 @@ impl RenderOnce for ChromeNav {
     }
 }
 
-/// 输入卡附件:与新建对话共用加号,带按卡面取色的圆角悬停底框。
-/// 附件与项目托盘共用实墨色与悬停加深色,防止同一行的前景各自漂移。
+/// 输入卡附件:与新建对话共用加号,带按卡面取色的圆形悬停底框。
+/// 附件使用卡面前景，托盘图文使用更柔和的独立配色。
 pub fn attachment_icon(colors: &'static theme::Palette) -> impl IntoElement {
     let side = NEW_CHAT_PLUS_SPEC.box_px;
     icon_shell_with_content(
@@ -439,6 +443,7 @@ pub fn attachment_icon(colors: &'static theme::Palette) -> impl IntoElement {
         IconEmphasis::Idle,
         colors,
     )
+    .rounded_full()
 }
 
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
@@ -596,6 +601,7 @@ mod tests {
                 IconSurface::Bar,
                 IconSurface::WindowControl,
                 IconSurface::Card,
+                IconSurface::Tray,
                 IconSurface::PanelLabel,
             ] {
                 for emphasis in [
@@ -626,6 +632,7 @@ mod tests {
                 IconSurface::Bar,
                 IconSurface::WindowControl,
                 IconSurface::Card,
+                IconSurface::Tray,
             ] {
                 assert!(
                     direction * (g(surface.hovered(colors)) - g(surface.idle(colors))) > 0,

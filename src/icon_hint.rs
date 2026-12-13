@@ -232,12 +232,6 @@ pub fn hint_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     shape_ring_edges(&result, spec)
 }
 
-/// 偶数像素盒沿用同一圆环分量,保留圆心、半径和内部符号的原始几何。
-pub fn preserve_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
-    let result = with_stroke_width(svg, spec)?;
-    shape_ring_edges(&result, spec)
-}
-
 fn shape_ring_edges(svg: &str, spec: HintSpec) -> Result<String, HintError> {
     let grid = viewbox_size(svg)?;
     let k = spec.box_px / grid;

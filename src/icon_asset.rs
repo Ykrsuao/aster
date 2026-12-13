@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
     center_arrow, hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges,
-    preserve_ring_edges, with_stroke_width, HintSpec,
+    with_stroke_width, HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -104,11 +104,9 @@ macro_rules! catalog {
             // ── 输入卡(ai_input.rs) ──
             // 箭头用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
             ARROW_UP = "arrow-up" @ 18., 1.2 => CenteredArrow;
-            // 笔记本轮廓较扁，16px 盒补足与文件夹的可见高度差，屏幕圆角仍收在侧边内。
-            LAPTOP = "laptop" @ 16.;
+            // 显示器带居中竖杆，沿用 13px 奇数盒才能让支架落在像素中心并保持左右对称。
+            MONITOR = "monitor";
             CHECK = "check" @ 16.;
-            // 信息圆环与定时任务共用边缘分量,14px 盒内保留圆心和 i 的原始几何。
-            INFO_TRAY = "info-tray" @ 14. => PreserveRingEdges;
 
             // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
             LIST_TODO = "list-todo";
@@ -129,7 +127,7 @@ macro_rules! catalog {
             COMPUTER = "computer";
 
             // ── 多处共用 ──
-            // 设置与 Code 环境选择共用 12px 下拉箭头。
+            // 设置、Code 环境选择与 Work 托盘共用 12px 下拉箭头。
             CHEVRON_DOWN = "chevron-down" @ 12.;
             // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";
@@ -149,7 +147,6 @@ enum Recipe {
     CenteredDots,
     CloseCross,
     RingEdges,
-    PreserveRingEdges,
     PreserveGeometry,
     CenteredArrow,
     SearchHandle,
@@ -239,7 +236,6 @@ pub fn load<B: AsRef<[u8]>>(
             Recipe::CenteredDots => hint_centered_dots(svg, prepared.spec),
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
-            Recipe::PreserveRingEdges => preserve_ring_edges(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),
             Recipe::CenteredArrow => center_arrow(svg, prepared.spec),
             _ => hint(svg, prepared.spec),

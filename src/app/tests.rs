@@ -101,6 +101,9 @@ fn begin_sidebar_drag(cx: &mut VisualTestContext) -> Point<Pixels> {
     start
 }
 
+/// 默认 1600 宽窗口下落在输入列右侧空白处的横坐标，用于测试普通底缘手势。
+const BOTTOM_EDGE_X: f32 = 1500.;
+
 fn push_bottom(cx: &mut VisualTestContext, x: f32) {
     for y in [870., 880.] {
         cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::none());
@@ -109,7 +112,7 @@ fn push_bottom(cx: &mut VisualTestContext, x: f32) {
 
 /// 用底栏开关收起左面板,等收回动画走完、确认已卸载,再重新打开。
 fn reopen_left_panel(cx: &mut VisualTestContext) {
-    push_bottom(cx, 800.);
+    push_bottom(cx, BOTTOM_EDGE_X);
     click_control(cx, "status-panel-toggle");
     cx.executor()
         .advance_clock(Duration::from_millis(panel_close_ms()));
@@ -117,7 +120,7 @@ fn reopen_left_panel(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("sidepanel").is_none());
 
-    push_bottom(cx, 800.);
+    push_bottom(cx, BOTTOM_EDGE_X);
     click_control(cx, "status-panel-toggle");
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));

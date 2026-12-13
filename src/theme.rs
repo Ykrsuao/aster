@@ -48,9 +48,8 @@ pub struct Palette {
     pub resize_grip: u32,
     pub resize_grip_active: u32,
     pub card_border: u32,
-    /// 卡面与托盘共边分开绘制,底边用更强的透明度以免被阴影吞掉。
+    /// 卡面与托盘各自绘制完整外框，卡面使用更清楚的边框透明度。
     pub input_card_border: u32,
-    pub input_card_bottom_border: u32,
     pub input_card_shadow: u32,
     // 阴影几何属于各绘制模块,这里仅决定墨色与透明度。
     pub card_shadow_near: u32,
@@ -75,12 +74,16 @@ pub struct Palette {
     pub nav_current_bg: u32,
     pub card_ink: u32,
     pub card_ink_hover: u32,
+    /// 托盘图文共用前景，常态比输入卡控件柔和，悬停时同步加强。
+    pub tray_ink: u32,
+    pub tray_ink_hover: u32,
     /// 环境菜单以蓝色标示当前选择，深色下提高亮度。
     pub environment_check: u32,
-    /// 卡面按钮与托盘按各自底色补偿,两处保持相同的悬停反差。
+    /// 卡面附件按钮的悬停底色。
     pub card_bg_hover: u32,
-    /// 托盘底色独立于侧面板,目录悬停按这张底色补偿。
+    /// 输入卡托盘底色：浅色取略深于左面板的 #F9F9F9，深色与左面板一致。
     pub tray_bg: u32,
+    /// 次级操作按钮的悬停底色。
     pub tray_bg_hover: u32,
     pub text_placeholder: u32,
     pub input_bg: u32,
@@ -134,7 +137,6 @@ pub const LIGHT: Palette = Palette {
     resize_grip_active: 0xADADAD,
     card_border: 0x10182812,
     input_card_border: 0x10182824,
-    input_card_bottom_border: 0x10182833,
     input_card_shadow: 0x10182814,
     card_shadow_near: 0x1018280D,
     card_shadow_far: 0x1018280F,
@@ -154,9 +156,11 @@ pub const LIGHT: Palette = Palette {
     nav_current_bg: 0xD8D8D8,
     card_ink: 0x303030,
     card_ink_hover: 0x101010,
+    tray_ink: 0x727272,
+    tray_ink_hover: 0x555555,
     environment_check: 0x367CB3,
     card_bg_hover: 0xF1F1F1,
-    tray_bg: 0xFAFAFA,
+    tray_bg: 0xF9F9F9,
     tray_bg_hover: 0xECECEC,
     text_placeholder: 0xB4BCC8,
     input_bg: 0xFFFFFF,
@@ -205,7 +209,6 @@ pub const DARK: Palette = Palette {
     resize_grip_active: 0x858585,
     card_border: 0xFFFFFF18,
     input_card_border: 0xFFFFFF24,
-    input_card_bottom_border: 0xFFFFFF33,
     input_card_shadow: 0x00000033,
     card_shadow_near: 0x00000033,
     card_shadow_far: 0x00000040,
@@ -225,9 +228,11 @@ pub const DARK: Palette = Palette {
     nav_current_bg: 0x282828,
     card_ink: 0xDDDDDD,
     card_ink_hover: 0xF4F4F4,
+    tray_ink: 0xC4C4C4,
+    tray_ink_hover: 0xE3E3E3,
     environment_check: 0x70B9EC,
     card_bg_hover: 0x343434,
-    tray_bg: 0x292929,
+    tray_bg: 0x202020,
     tray_bg_hover: 0x303030,
     text_placeholder: 0x989898,
     input_bg: 0x2D2D2D,
@@ -453,16 +458,11 @@ mod tests {
                     "{name}: 选中信号必须比悬停更明确"
                 );
             }
-            for (name, background, hovered) in [
-                ("附件", colors.input_bg, colors.card_bg_hover),
-                ("目录", colors.tray_bg, colors.tray_bg_hover),
-            ] {
-                assert_eq!(
-                    g(background) - g(hovered),
-                    card_hover_delta,
-                    "{name}: 卡面与托盘的悬停反差应保持一致"
-                );
-            }
+            assert_eq!(
+                g(colors.input_bg) - g(colors.card_bg_hover),
+                card_hover_delta,
+                "附件: 卡面悬停反差应保持一致"
+            );
         }
     }
 
@@ -521,8 +521,8 @@ mod tests {
                 ("悬停入口", colors.panel_text, colors.row_bg_hover),
                 ("选中入口", colors.panel_text, colors.row_bg_selected),
                 ("输入文字与图标", colors.card_ink, colors.input_bg),
-                ("托盘文字与图标", colors.card_ink, colors.tray_bg),
-                ("托盘悬停", colors.card_ink_hover, colors.tray_bg_hover),
+                ("托盘图文", colors.tray_ink, colors.tray_bg),
+                ("托盘悬停", colors.tray_ink_hover, colors.row_bg_hover),
                 ("标语", colors.wordmark_ink, colors.content_bg),
                 ("提示", colors.tooltip_text, colors.tooltip_bg),
                 ("设置正文", colors.panel_text, colors.content_bg),
@@ -535,6 +535,11 @@ mod tests {
                 let ratio = contrast(foreground, background);
                 assert!(ratio >= 4.5, "{name} 文字对比度 {ratio:.2}:1 低于 4.5:1");
             }
+            assert!(
+                contrast(colors.tray_ink, colors.tray_bg)
+                    < contrast(colors.card_ink, colors.tray_bg),
+                "托盘辅助图文应比输入卡控件柔和"
+            );
         }
     }
 
@@ -544,7 +549,6 @@ mod tests {
             DARK.chrome_bg,
             DARK.panel_side_bg,
             DARK.content_bg,
-            DARK.tray_bg,
             DARK.input_bg,
         ];
         for color in surfaces {
@@ -578,7 +582,8 @@ mod tests {
                 LIGHT.window_ctrl_ink,
                 LIGHT.window_ctrl_ink_hover,
             ),
-            ("卡面与托盘", LIGHT.card_ink, LIGHT.card_ink_hover),
+            ("卡面", LIGHT.card_ink, LIGHT.card_ink_hover),
+            ("托盘", LIGHT.tray_ink, LIGHT.tray_ink_hover),
             ("面板图标", LIGHT.panel_icon, LIGHT.panel_icon_hover),
             ("新聊天图标", LIGHT.new_chat_icon, LIGHT.new_chat_icon_hover),
         ] {

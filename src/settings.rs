@@ -110,15 +110,17 @@ pub fn open(parent: &Window, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let result = task.await;
+        if let Err(error) = &result {
+            eprintln!("打开设置失败: {error:#}");
+        }
         cx.update(|cx| {
             cx.set_global(SettingsWindowHandle {
-                window: result.as_ref().ok().copied(),
+                window: result.ok(),
                 opening: false,
             });
         });
-        result.map(|_| ())
     })
-    .detach_and_log_err(cx);
+    .detach();
 }
 
 /// 相对主窗口水平居中，上方只分配四分之一的剩余空间；屏幕边缘以可用工作区兜底。

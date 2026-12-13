@@ -122,8 +122,8 @@ pub enum PointerRegion {
     Normal,
     /// 整个会话滚动视口，包括留白与滚动条；只收窄底栏的展开入口。
     SessionList,
-    /// Code 输入列,包括模型栏与底部留白；操作输入区时不触发普通底栏入口。
-    CodeInput,
+    /// 输入列,包括底部控件与底边留白；操作输入区时不触发普通底栏入口。
+    InputColumn,
     /// 弹出菜单占用交互期间保持栏体位置,关闭后再接受边缘手势。
     Popup,
 }
@@ -216,7 +216,7 @@ impl EdgeGesture {
                 (edge, region),
                 (
                     Edge::Bottom,
-                    PointerRegion::SessionList | PointerRegion::CodeInput
+                    PointerRegion::SessionList | PointerRegion::InputColumn
                 )
             );
             let distance = edge.distance(pos, viewport_h);
@@ -969,7 +969,7 @@ mod tests {
         for region in [
             PointerRegion::Normal,
             PointerRegion::SessionList,
-            PointerRegion::CodeInput,
+            PointerRegion::InputColumn,
         ] {
             for &lifecycle in &lifecycles {
                 for &start in &positions {

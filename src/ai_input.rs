@@ -44,19 +44,16 @@ mod environments;
 /// 居中留白为 `(主内容宽度 − CARD_MAX_W) / 2`，两者同为偶数时落在整数像素。
 /// 窗口或面板改变主内容宽度的奇偶性时，居中留白可能含半像素；
 /// 卡片上限独立配置，始终按主内容的可用空间居中。
-pub(crate) const CARD_MAX_W: f32 = 740.;
+pub(crate) const CARD_MAX_W: f32 = 800.;
 /// 卡与纸边的恒定边距。纸更窄时卡收窄而不是被裁,小窗也不显霸屏;
 /// 窗口尺寸下限保证「面板默认展开时卡仍至少有 400px 宽」(见 [`MIN_WINDOW_W`])。
 const CARD_MARGIN: f32 = 48.;
 /// 输入卡与卡外工具栏共用 8px 底部留白,避开底栏最底部的 6px 触发带。
 pub(crate) const CODE_CARD_BOTTOM_GAP: f32 = NAV_ITEM_INSET * 2.;
-const WORDMARK_CARD_GAP: f32 = 28.;
-// 上下边距等量补偿，只抬高字标，保持输入卡和整体居中占位不变。
-const WORDMARK_RAISE: f32 = 16.;
-// 卡片单独下移，上下边距相抵，字标的位置不随整体居中重新计算。
-const CARD_LOWER: f32 = 16.;
-// 字标与卡片整组下移,同样上下边距相抵:占位不变,整组落在纸面正中偏下。
-const GROUP_LOWER: f32 = 32.;
+/// Work 输入卡与托盘整体距纸面底边保留 16px 留白，配合输入列 6px 窄底缘保护。
+pub(crate) const WORK_CARD_BOTTOM_GAP: f32 = NAV_ITEM_INSET * 4.;
+// Work 字标在上方弹性区内略微下沉，保持原有中上部视觉重心。
+const WORK_WORDMARK_LOWER: f32 = 2.;
 /// Work 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
 pub(crate) const CARD_MIN_W: f32 = 240.;
 /// 主内容至少要给输入区留下的宽度,含卡片两侧边距;放不下时左面板让位(`space_budget.rs`)。
@@ -81,11 +78,24 @@ pub(crate) const CARD_HORIZONTAL_PAD: f32 = 14.;
 const CARD_CONTROL_GAP: f32 = 16.;
 /// 命中区内衬独立于托盘外侧留白,图标对齐时仍保留宽松的悬停框。
 pub(crate) const TRAY_HIT_HORIZONTAL_PAD: f32 = 12.;
+/// 胶囊比原有 25px 命中区略高，保留更圆润的悬停轮廓。
+const TRAY_HIT_H: f32 = TEXT_LINE_H + NAV_ITEM_INSET * 2. + 2.;
+/// 高度的一半作为圆角半径，绘制完整半圆端头。
+const TRAY_HIT_RADIUS: f32 = TRAY_HIT_H / 2.;
+/// 托盘电脑与文件夹统一使用紧凑的图文间距。
+const TRAY_LABEL_GAP: f32 = 6.;
 const CARD_BORDER_W: f32 = 1.;
+// GPUI 将描边吸附到整设备像素，降低透明度可减轻轮廓而不改变布局占位。
+const INPUT_BORDER_OPACITY: f32 = 0.75;
 const CARD_RADIUS: f32 = 8.;
-const TRAY_RADIUS: f32 = 10.;
-/// 托盘底部目录区独立于栏高;奇数高度配合奇数行盒,居中仍落整像素。
-pub(crate) const TRAY_BOTTOM_H: f32 = 39.;
+/// 输入卡本体圆角；复用 `card_surface` 的小卡与表单维持 `CARD_RADIUS`。
+const INPUT_CARD_RADIUS: f32 = 19.;
+/// 白卡在浅灰托盘左右与底部的内缩，外框圆角按同心规则顺加。
+pub(crate) const TRAY_INSET: f32 = 4.;
+const TRAY_RADIUS: f32 = INPUT_CARD_RADIUS + TRAY_INSET;
+/// 托盘顶部目录区独立于栏高;奇数高度配合奇数行盒,居中仍落整像素，
+/// 同时让 27px 悬停胶囊上下各有 8px 留白。
+pub(crate) const TRAY_BOTTOM_H: f32 = 43.;
 
 /// 卡内容区的竖向节奏(自上而下,px)。托盘总高 = 上下 1px 描边 + 这几段 + 底部空间。
 ///
@@ -95,7 +105,7 @@ pub(crate) const TRAY_BOTTOM_H: f32 = 39.;
 /// 竖向却一直裸着——同一个几何两个待遇,这次补齐。
 ///
 /// 总高由 `app/tests/input_card.rs::the_input_card_height_follows_its_rhythm` 按同一套加法量。
-pub(crate) const CARD_TOP_PAD: f32 = 14.;
+pub(crate) const CARD_TOP_PAD: f32 = 10.;
 /// 文本行高。引擎默认 1.25rem=20,会让卡矮 3px,所以显式钉 23。
 pub(crate) const CARD_LINE_H: f32 = 23.;
 /// **Work 模式文本行下方的留白——卡片唯一的弹性段。**
@@ -117,9 +127,9 @@ pub(crate) const CARD_LINE_H: f32 = 23.;
 ///
 /// 2026-10-28 用户「高一些」,没给数,照「矮一点点」那次的步幅反向走 8:29 → **37**,
 /// 总高 135 → 143。同日「再高一些」,同步幅 37 → **45**,总高 143 → 151。
-pub(crate) const CARD_TEXT_SLACK: f32 = 45.;
+pub(crate) const CARD_TEXT_SLACK: f32 = 14.;
 /// 底部图标行到卡底之间的留白。
-pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
+pub(crate) const CARD_BOTTOM_PAD: f32 = 7.;
 
 /// Work 空白聊天时用户点名的**托盘总高**(px,含输入卡描边与底部空间)。
 /// 输入卡在托盘内,底部为工作文件夹入口留出空间。
@@ -137,7 +147,7 @@ pub(crate) const CARD_BOTTOM_PAD: f32 = 10.;
 /// `the_input_card_height_follows_its_rhythm` 守;渲染出来是不是这个数,由
 /// `app/tests/input_card.rs::the_input_card_stays_the_height_the_user_asked_for` 守。
 /// 三层缺一不可:少了编译期那条,把行高从 23 改成 30 会让成分与总高一起漂而测试全绿。
-pub(crate) const CARD_TOTAL_H: f32 = 159.;
+pub(crate) const CARD_TOTAL_H: f32 = 131.;
 /// 底部图标行的高度 = 圆角正方形发送按钮的边长,整行由它撑起来。
 ///
 /// 与发送钮共用同一个常量(而不是两处各写 26):它是本行最高的元素,悄悄改钮的大小
@@ -156,8 +166,10 @@ const _: () = assert!(
         + CARD_TEXT_SLACK
         + CARD_ICON_ROW_H
         + CARD_BOTTOM_PAD
-        + 2.
+        + CARD_BORDER_W * 2.
         + TRAY_BOTTOM_H
+        + TRAY_INSET
+        + CARD_BORDER_W * 2.
         == CARD_TOTAL_H,
     "竖向节奏的成分之和与 CARD_TOTAL_H 对不上:改了某一段就要同步改总高(或反之)"
 );
@@ -190,8 +202,8 @@ pub struct AiInput {
     mode_switch: Entity<ModeSwitch>,
     /// 环境配置与选中项由中央入口和卡外工具栏共用。
     environments: Entity<environments::Environments>,
-    /// 本帧 Code 输入列的可见范围,包括模型栏下方留白,由正常布局测量。
-    code_column_bounds: Option<Bounds<Pixels>>,
+    /// 本帧输入列的可见范围,包括卡片底部留白,由正常布局测量。
+    input_column_bounds: Option<Bounds<Pixels>>,
 }
 
 impl AiInput {
@@ -245,19 +257,18 @@ impl AiInput {
             project,
             mode_switch,
             environments,
-            code_column_bounds: None,
+            input_column_bounds: None,
         }
     }
 
-    /// 输入列与底部留白共用窄底缘入口,避免移到模型栏时把整个输入区顶走。
-    /// 主区内容只在挂载输入卡时查询这里；卡内只判断模式与实际可见范围。
-    pub(crate) fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
-        if self.mode_switch.read(cx).current() == Mode::Code
-            && self
-                .code_column_bounds
-                .is_some_and(|bounds| bounds.contains(&position))
+    /// 输入列与底部留白共用窄底缘入口,避免操作底部按钮或模型栏时把输入区顶走。
+    /// 主区内容只在挂载输入卡时查询这里；卡内只判断实际可见范围。
+    pub(crate) fn pointer_region(&self, position: Point<Pixels>) -> PointerRegion {
+        if self
+            .input_column_bounds
+            .is_some_and(|bounds| bounds.contains(&position))
         {
-            PointerRegion::CodeInput
+            PointerRegion::InputColumn
         } else {
             PointerRegion::Normal
         }
@@ -286,10 +297,7 @@ impl Render for AiInput {
             Mode::Code => v_flex()
                 .w_full()
                 // 独立卡面自行画完整边框,模型入口在卡面外另占一行。
-                .child(
-                    input_card(&self.state, has_text, Mode::Code, colors)
-                        .border_color(rgba(colors.input_card_border)),
-                )
+                .child(input_card(&self.state, has_text, Mode::Code, colors))
                 .child(code_page::context_bar(
                     &self.project,
                     &self.environments,
@@ -325,45 +333,57 @@ impl Render for AiInput {
             // 整体在主内容浮层档,提示在 gpui-component 的 200 层,仍在最上。
             .child(deferred(surface).with_priority(CONTENT_FLOAT_PRIORITY));
 
+        let measure = cx.entity();
         let column = v_flex()
+            .relative()
             .flex_1()
             .min_w_0()
+            .h_full()
+            .min_h_0()
             .max_w(px(CARD_MAX_W))
-            .mx(px(CARD_MARGIN));
-        match mode {
-            Mode::Work => column
-                .mt(px(GROUP_LOWER))
-                .mb(px(-GROUP_LOWER))
-                .child(
-                    div()
-                        .w_full()
-                        .mt(px(-WORDMARK_RAISE))
-                        .mb(px(WORDMARK_CARD_GAP + WORDMARK_RAISE))
-                        .child(crate::wordmark::wordmark(colors, window)),
+            .mx(px(CARD_MARGIN))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let visible = bounds.intersect(&window.content_mask().bounds);
+                        // 只记本帧范围,不发 notify,避免测量触发额外布局。
+                        measure.update(cx, |input, _| input.input_column_bounds = Some(visible));
+                    },
+                    |_, _, _, _| {},
                 )
-                .child(card.mt(px(CARD_LOWER)).mb(px(-CARD_LOWER)))
+                .absolute()
+                .inset_0(),
+            );
+        match mode {
+            Mode::Work => h_flex()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .justify_center()
+                .child(
+                    column
+                        .pb(px(WORK_CARD_BOTTOM_GAP))
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .flex_1()
+                                .min_h_0()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .mt(px(WORK_WORDMARK_LOWER))
+                                        .mb(px(-WORK_WORDMARK_LOWER))
+                                        .child(crate::wordmark::wordmark(colors, window)),
+                                ),
+                        )
+                        .child(card),
+                )
                 .into_any_element(),
             Mode::Code => {
-                let measure = cx.entity();
                 let column = column
-                    .relative()
-                    .h_full()
-                    .min_h_0()
                     .pb(px(CODE_CARD_BOTTOM_GAP))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                let visible = bounds.intersect(&window.content_mask().bounds);
-                                // 只记本帧范围,不发 notify,避免测量触发额外布局。
-                                measure.update(cx, |input, _| {
-                                    input.code_column_bounds = Some(visible)
-                                });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
                     .child(code_page::setup(
                         &self.project,
                         &self.environments,
@@ -451,7 +471,7 @@ fn send_button(
         // 边长即底部图标行的高度(见 `CARD_ICON_ROW_H`),不再各写一份 26。
         .size(px(CARD_ICON_ROW_H))
         .flex_none()
-        .rounded(px(5.))
+        .rounded_full()
         .flex()
         .items_center()
         .justify_center()
@@ -489,8 +509,8 @@ fn send_button(
         })
 }
 
-/// 托盘是整张输入卡的底托,底部留出目录选择与信息图标的空间。
-/// 共用一张底色,输入卡底部圆角后方也属于托盘,两侧接缝才不会露出纸底。
+/// 托盘四周包住内缩后的输入卡,顶部留出电脑标识与目录选择的空间。
+/// 白卡与托盘不再共边，双方各自绘制完整轮廓与同心圆角。
 fn project_tray(
     input: &Entity<TextareaState>,
     has_text: bool,
@@ -503,93 +523,16 @@ fn project_tray(
         .w_full()
         .items_start()
         .bg(rgb(colors.tray_bg))
-        .rounded_t(px(CARD_RADIUS))
-        .rounded_b(px(TRAY_RADIUS))
-        .relative()
-        .child(input_card(input, has_text, Mode::Work, colors))
+        .rounded(px(TRAY_RADIUS))
+        .border(px(CARD_BORDER_W))
+        .border_color(rgba(colors.card_border).opacity(INPUT_BORDER_OPACITY))
+        .px(px(TRAY_INSET))
+        .pb(px(TRAY_INSET))
         .child(project_picker(project, project_label, colors))
-        .child(tray_outline(colors))
+        .child(input_card(input, has_text, Mode::Work, colors))
 }
 
-/// 共边按所在区域使用卡面或托盘的描边;卡面的底弧在外框内侧补齐,不叠加。
-/// 绘制层不占布局,卡面的透明边继续保留原有尺寸与内容位置。
-fn tray_outline(colors: &'static theme::Palette) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let scale = window.scale_factor();
-            // 对齐 GPUI 的设备像素边界:正坐标恰好半格时向零取整。
-            let snap = |value: Pixels| px((f32::from(value) * scale - 0.5).ceil() / scale);
-            let tray = Bounds::from_corners(
-                point(snap(bounds.left()), snap(bounds.top())),
-                point(snap(bounds.right()), snap(bounds.bottom())),
-            );
-            let card = Bounds::from_corners(
-                tray.origin,
-                point(tray.right(), snap(bounds.bottom() - px(TRAY_BOTTOM_H))),
-            );
-            let border = px(CARD_BORDER_W);
-            let epsilon = px(0.01 / scale);
-            // 外框按卡面与托盘的露出区域分开着色,共边仍只画一层。
-            let upper =
-                Bounds::from_corners(tray.origin, point(tray.right(), card.bottom() - epsilon));
-            let lower = Bounds::from_corners(
-                point(tray.left(), card.bottom() + epsilon),
-                point(tray.right(), tray.bottom()),
-            );
-            for (region, color) in [
-                (upper, colors.input_card_border),
-                (lower, colors.card_border),
-            ] {
-                window.with_content_mask(Some(ContentMask { bounds: region }), |window| {
-                    window.paint_quad(quad(
-                        tray,
-                        Corners {
-                            top_left: px(CARD_RADIUS),
-                            top_right: px(CARD_RADIUS),
-                            bottom_left: px(TRAY_RADIUS),
-                            bottom_right: px(TRAY_RADIUS),
-                        },
-                        rgba(0),
-                        border,
-                        rgba(color),
-                        BorderStyle::default(),
-                    ));
-                });
-            }
-            // 底边紧邻卡面阴影，独立加深保持轮廓清楚；裁切仍避免与外框重复叠色。
-            // 裁切边界与外框占用的设备像素分开;微量内缩避免缩放浮点误差
-            // 被 ContentMask 的向外取整扩回共边。
-            let stroke = px((CARD_BORDER_W * scale - 0.5).ceil().max(1.) / scale);
-            let inner_bottom = Bounds::from_corners(
-                point(
-                    card.left() + stroke + epsilon,
-                    card.bottom() - px(CARD_RADIUS) - border,
-                ),
-                point(card.right() - stroke - epsilon, card.bottom()),
-            );
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: inner_bottom,
-                }),
-                |window| {
-                    window.paint_quad(quad(
-                        card,
-                        px(CARD_RADIUS),
-                        rgba(0),
-                        border,
-                        rgba(colors.input_card_bottom_border),
-                        BorderStyle::default(),
-                    ));
-                },
-            );
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// 工作文件夹入口与信息图标共用托盘底行,只有文件夹与文字组可点。
+/// 电脑标识与工作文件夹入口在托盘顶行垂直居中，共用胶囊悬停反馈，只有目录组可点。
 /// 图标与文字着色路径不同,悬停联动用 group + 子元素带 id。
 fn project_picker(
     project: &Entity<Project>,
@@ -600,13 +543,12 @@ fn project_picker(
     // 已选文件夹 → 只显示文件夹名称,悬停图标变 × 可清掉;
     // 未选 → 静态文件夹与默认引导语;点击(除 ×)都弹文件夹选择框。
     let has_project = project_label.is_some();
-    let label = project_label.unwrap_or_else(|| "选择工作文件夹".into());
-    // 两枚图标宽度不同,按中心线对齐;附件热区的横向内衬与负边距已相抵。
-    let horizontal_pad = CARD_BORDER_W
-        + CARD_HORIZONTAL_PAD
-        + (icons::box_px(icons::PLUS_ATTACHMENT) - icons::box_px(icons::FOLDER_TRAY)) / 2.
-        - TRAY_HIT_HORIZONTAL_PAD;
-    // 点击组可以收窄,右侧信息位保持固定宽度;长名称只在两者之间的可用空间内截断。
+    let label = project_label.unwrap_or_else(|| "选择文件夹".into());
+    // 电脑图标与 Code 共用半宽补偿，整列与下方附件中心对齐。
+    let horizontal_pad = CARD_BORDER_W + CARD_HORIZONTAL_PAD - TRAY_HIT_HORIZONTAL_PAD;
+    let computer = environments::ExecutionTarget::Computer;
+    let ink = IconSurface::Tray;
+    // 电脑标识保持固定宽度，目录名称在右侧剩余空间内截断。
     h_flex()
         .debug_selector(|| "project-picker".into())
         .w_full()
@@ -614,48 +556,110 @@ fn project_picker(
         .flex_none()
         .pl(px(horizontal_pad))
         .pr(px(CARD_BORDER_W + CARD_HORIZONTAL_PAD))
-        .gap(px(NAV_ITEM_INSET * 2.))
         .items_center()
-        .justify_between()
-        .child(project_picker_hit(project, has_project, label, colors))
         .child(
             h_flex()
-                .debug_selector(|| "project-tray-info".into())
+                .id("project-tray-computer")
+                .debug_selector(|| "project-tray-computer".into())
+                .group("project-tray-computer")
                 .flex_none()
-                // 与发送按钮共用横向占位,信息图标位于它的正下方。
-                .w(px(CARD_ICON_ROW_H))
-                .justify_center()
-                .text_color(rgb(IconSurface::PanelLabel.idle(colors)))
+                .h(px(TRAY_HIT_H))
+                .px(px(TRAY_HIT_HORIZONTAL_PAD))
+                .gap(px(TRAY_LABEL_GAP))
+                .rounded(px(TRAY_HIT_RADIUS))
+                .hover(|style| style.bg(rgb(colors.row_bg_hover)))
+                .relative()
+                .text_size(px(TEXT_SIZE))
+                .line_height(px(TEXT_LINE_H))
+                .text_color(rgb(ink.idle(colors)))
                 .child(
-                    Icon::empty()
-                        .path(icons::INFO_TRAY)
-                        .size(px(icons::box_px(icons::INFO_TRAY))),
+                    environment_icon("project-tray-computer-icon", computer.icon())
+                        .id("project-tray-computer-icon")
+                        .text_color(rgb(ink.idle(colors)))
+                        .group_hover("project-tray-computer", move |style| {
+                            style.text_color(rgb(ink.hovered(colors)))
+                        }),
+                )
+                .child(
+                    div()
+                        .id("project-tray-computer-text")
+                        .debug_selector(|| "project-tray-computer-text".into())
+                        .whitespace_nowrap()
+                        .group_hover("project-tray-computer", move |style| {
+                            style.text_color(rgb(ink.hovered(colors)))
+                        })
+                        .child(computer.label()),
+                )
+                .child(
+                    tray_chevron("project-tray-computer-chevron")
+                        .id("project-tray-computer-chevron")
+                        .text_color(rgb(ink.idle(colors)))
+                        .group_hover("project-tray-computer", move |style| {
+                            style.text_color(rgb(ink.hovered(colors)))
+                        }),
                 ),
+        )
+        .child(project_picker_hit(project, has_project, label, colors))
+}
+
+/// 两种模式共用电脑图标的尺寸与附件中轴补偿，垂直位置由所在行决定。
+fn environment_icon(selector: &'static str, path: &'static str) -> Div {
+    h_flex()
+        .debug_selector(move || selector.into())
+        .flex_none()
+        .w(px(icons::box_px(icons::MONITOR)))
+        .justify_center()
+        .ml(px((icons::box_px(icons::PLUS_ATTACHMENT)
+            - icons::box_px(icons::MONITOR))
+            / 2.))
+        .child(
+            Icon::empty()
+                .path(path)
+                .size(px(icons::box_px(path)))
+                .flex_none(),
         )
 }
 
-/// 目录选择入口的点击组:图标与名称共用悬停底框,长名称收窄并在中段打点。
+/// 托盘名称后的轻量下拉提示，与托盘文字同色并保留固定宽度。
+fn tray_chevron(selector: &'static str) -> Div {
+    h_flex()
+        .debug_selector(move || selector.into())
+        .size(px(icons::box_px(icons::CHEVRON_DOWN)))
+        // 箭头盒内自带留白，外侧间距收至 4px，使可见轮廓贴近名称。
+        .ml(px(NAV_ITEM_INSET - TRAY_LABEL_GAP))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::empty()
+                .path(icons::CHEVRON_DOWN)
+                .size(px(icons::box_px(icons::CHEVRON_DOWN))),
+        )
+}
+
+/// 目录选择入口的点击组:图标与名称共用胶囊悬停底框,长名称收窄并在中段打点。
 fn project_picker_hit(
     project: Entity<Project>,
     has_project: bool,
     label: SharedString,
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
-    let ink = IconSurface::Card;
+    let ink = IconSurface::Tray;
     h_flex()
         .id("project-tray-hit")
         .debug_selector(|| "project-tray-hit".into())
         .group("project-tray-hit")
-        .h(px(TEXT_LINE_H + NAV_ITEM_INSET * 2.))
+        .h(px(TRAY_HIT_H))
         .px(px(TRAY_HIT_HORIZONTAL_PAD))
         // 允许整组收窄到托盘内容宽:flex 子项默认 min-width=内容宽,
         // 不放开的话长路径会把组撑出托盘右缘,后面的截断无从生效
         .min_w_0()
         .items_center()
-        .gap(px(8.))
-        .rounded(px(5.))
+        .gap(px(TRAY_LABEL_GAP))
+        .rounded(px(TRAY_HIT_RADIUS))
+        .hover(|style| style.bg(rgb(colors.row_bg_hover)))
+        .relative()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(colors.tray_bg_hover)))
         .on_click({
             let project = project.clone();
             move |_, window, cx| {
@@ -671,9 +675,10 @@ fn project_picker_hit(
                 .debug_selector(|| "project-tray-icon".into())
                 .flex()
                 .items_center()
-                .relative()
-                .top(px(1.))
-                // 图标与文字共用卡面前景,悬停只加深,不改变文件夹几何。
+                // 14px 文件夹在 27px 奇数胶囊内居中会偏高半像素，且 SVG 上下留白不均（上 1px、下 2px）；
+                // 顶部补 1px 让图标盒落在整像素，可见轮廓与显示器和文字齐平。
+                .mt(px(1.))
+                // 图标与文字共用托盘前景，悬停时与下拉箭头同步加强。
                 .text_color(rgb(ink.idle(colors)))
                 .group_hover("project-tray-hit", move |s| {
                     s.text_color(rgb(ink.hovered(colors)))
@@ -733,11 +738,19 @@ fn project_picker_hit(
                 // 快捷入口同一轮改);行高钉 17,与奇数高的目录区配合居中落整像素。
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(TEXT_LINE_H))
+                .text_color(rgb(colors.tray_ink))
+                .group_hover("project-tray-hit", move |s| {
+                    s.text_color(rgb(colors.tray_ink_hover))
+                })
+                .child(label),
+        )
+        .child(
+            tray_chevron("project-tray-folder-chevron")
+                .id("project-tray-folder-chevron")
                 .text_color(rgb(ink.idle(colors)))
                 .group_hover("project-tray-hit", move |s| {
                     s.text_color(rgb(ink.hovered(colors)))
-                })
-                .child(label),
+                }),
         )
 }
 
@@ -769,7 +782,7 @@ fn card_surface(colors: &'static theme::Palette) -> Div {
 }
 
 /// 输入卡共用卡面、描边、轻影与编辑状态,宽度由外层约束。
-/// 在托盘内时描边由共享绘制层补齐;独立卡面由调用方设置边色。
+/// 卡面与托盘各自绘制完整轮廓，共用描边透明度。
 /// Work 的文字与工具栏分行,Code 将文字放在附件与发送按钮之间。
 fn input_card(
     input: &Entity<TextareaState>,
@@ -800,13 +813,21 @@ fn input_card(
         });
     let card = card_surface(colors)
         .debug_selector(|| "input-card-surface".into())
-        // 透明边只保留布局占位,共边不能在卡面与托盘上各叠一次。
-        .border_color(rgba(0))
+        .rounded(px(INPUT_CARD_RADIUS))
+        .border_color(rgba(colors.input_card_border).opacity(INPUT_BORDER_OPACITY))
         .px(px(CARD_HORIZONTAL_PAD));
     // 附件布局槽与发送钮同为偶数尺寸,同行居中时不产生半像素取整偏差。
     let attachment = attachment_icon(colors);
     match mode {
         Mode::Work => card
+            // 内嵌在浅灰托盘内只保留贴边轻影，避免远影溢出托盘外框。
+            .shadow(vec![BoxShadow {
+                color: rgba(colors.input_card_shadow).into(),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .pb(px(CARD_BOTTOM_PAD))
             .child(editor.pt(px(CARD_TOP_PAD)).pb(px(CARD_TEXT_SLACK)))
             .child(
@@ -820,8 +841,8 @@ fn input_card(
                     .child(send_button(input, has_text, colors)),
             ),
         Mode::Code => {
-            // 卡内上下留白等量分配,让单行控件落在卡面中线,同时保留总高。
-            let vertical_pad = (CARD_TOP_PAD + CARD_BOTTOM_PAD) / 2.;
+            // Code 单行卡上下各留 12px（连同 26px 图标行与 2px 描边共 52px），独立于 Work 底部图标行下沉。
+            let vertical_pad = 12.;
             let editor_pad = (CARD_ICON_ROW_H - CARD_LINE_H) / 2.;
             card.py(px(vertical_pad)).child(
                 h_flex()

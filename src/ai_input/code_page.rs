@@ -11,7 +11,8 @@ use gpui_component::{
 
 use super::environments::{environment_menu, Environments};
 use super::{
-    card_surface, model_label, CARD_BORDER_W, CARD_HORIZONTAL_PAD, CARD_ICON_ROW_H, CARD_RADIUS,
+    card_surface, environment_icon, model_label, CARD_BORDER_W, CARD_HORIZONTAL_PAD,
+    CARD_ICON_ROW_H, CARD_RADIUS,
 };
 use crate::assets::icons;
 use crate::chrome::{BAR_SIZE, NAV_ITEM_INSET, PANEL_GUTTER, TEXT_LINE_H, TEXT_SIZE};
@@ -23,8 +24,9 @@ const SETUP_ROW_H: f32 = TEXT_LINE_H + NAV_ITEM_INSET * 6.;
 // 按钮外缘贴合卡面；卡面色边框让悬停底色再内缩一档，形成同心圆角。
 const SETUP_CONTROL_RADIUS: f32 = CARD_RADIUS - CARD_BORDER_W;
 const CONTROL_LABEL_GAP: f32 = NAV_ITEM_INSET * 2.;
-// 笔记本与文件夹的 SVG 留白不同，图标盒居中后，笔记本轮廓仍低一像素。
-const LAPTOP_OPTICAL_RISE: f32 = 1.;
+// 13px 奇数显示器与 14px 文件夹在 26px 偶数行居中时会差半像素并向下取整，
+// Code 工具栏单独上移 1px 让可见轮廓落到同一行像素，同时保持布局占位。
+const MONITOR_OPTICAL_RISE: f32 = 1.;
 
 pub(super) fn header(colors: &'static theme::Palette) -> impl IntoElement {
     h_flex()
@@ -109,7 +111,7 @@ pub(super) fn setup(
                 .child(setup_card(colors).child(setup_control(
                     folder_button(
                         "code-setup-folder",
-                        "选择工作文件夹".into(),
+                        "选择文件夹".into(),
                         None,
                         folder_hint,
                         project,
@@ -176,7 +178,7 @@ pub(super) fn context_bar(
     cx: &App,
 ) -> impl IntoElement {
     let environment_label = environments.read(cx).label();
-    let environment_icon = environments.read(cx).target().icon();
+    let environment_path = environments.read(cx).target().icon();
     let environment = control("code-environment-picker", "选择环境", colors, cx)
         .accessibility_label(environment_label.clone())
         .flex_none()
@@ -186,21 +188,13 @@ pub(super) fn context_bar(
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(TEXT_LINE_H))
                 .child(
-                    h_flex()
-                        .debug_selector(|| "code-laptop-icon".into())
-                        .flex_none()
-                        .w(px(icons::box_px(icons::LAPTOP)))
-                        .justify_center()
-                        // 只在左侧补足附件的半宽差，图标右侧直接使用共用图文间距。
-                        .ml(px((icons::box_px(icons::PLUS_ATTACHMENT)
-                            - icons::box_px(icons::LAPTOP))
-                            / 2.))
-                        // 上下边距抵消，只校准轮廓，不改变工具栏和文字的位置。
-                        .when(environment_icon == icons::LAPTOP, |icon| {
-                            icon.mt(px(-LAPTOP_OPTICAL_RISE))
-                                .mb(px(LAPTOP_OPTICAL_RISE))
-                        })
-                        .child(icon(environment_icon)),
+                    environment_icon("code-monitor-icon", environment_path).when(
+                        environment_path == icons::MONITOR,
+                        |icon| {
+                            icon.mt(px(-MONITOR_OPTICAL_RISE))
+                                .mb(px(MONITOR_OPTICAL_RISE))
+                        },
+                    ),
                 )
                 .child(
                     div()
@@ -214,7 +208,7 @@ pub(super) fn context_bar(
     let label = project
         .read(cx)
         .label()
-        .unwrap_or_else(|| "选择文件夹…".into());
+        .unwrap_or_else(|| "选择文件夹".into());
     h_flex()
         .debug_selector(|| "code-model-row".into())
         .w_full()
@@ -292,7 +286,7 @@ fn folder_button(
     cx: &App,
 ) -> Button {
     let project = project.clone();
-    control(id, "选择工作文件夹", colors, cx)
+    control(id, "选择文件夹", colors, cx)
         .child(
             h_flex()
                 .w_full()

@@ -3,6 +3,60 @@
 
 use super::*;
 
+/// Work 输入卡落到纸面底部后，操作底行按钮与卡底留白不能把底栏推开并顶走输入区。
+#[gpui::test]
+fn work_card_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let card = bounds(&mut cx, "input-card");
+    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
+    let model = bounds(&mut cx, "model-selector");
+    let send = bounds(&mut cx, "send-button");
+    let content = bounds(&mut cx, "primary-body");
+    let window_bottom = cx.update(|window, _| window.viewport_size().height);
+    assert_eq!(
+        content.bottom() - card.bottom(),
+        px(crate::ai_input::WORK_CARD_BOTTOM_GAP)
+    );
+    for control in [attachment, model, send] {
+        for y in [
+            control.center().y,
+            card.bottom() - px(1.),
+            content.bottom() - px(1.),
+        ] {
+            cx.simulate_mouse_move(point(control.center().x, y), None, Modifiers::none());
+            cx.read(|cx| {
+                assert!(
+                    !app.read(cx).spacers[Edge::Bottom.index()]
+                        .read(cx)
+                        .is_target_open(),
+                    "移到 Work 底部按钮、托盘底边及其下方留白不应打开底栏"
+                );
+            });
+        }
+    }
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "input-card"), card);
+
+    // 从纸内继续向下推动到纸外留白，仍可主动唤出底栏。
+    for y in [content.bottom() - px(7.), window_bottom - px(1.)] {
+        cx.simulate_mouse_move(point(send.center().x, y), None, Modifiers::none());
+    }
+    cx.read(|cx| {
+        assert!(
+            app.read(cx).spacers[Edge::Bottom.index()]
+                .read(cx)
+                .is_target_open(),
+            "Work 输入列下方的纸外留白仍须保留可达的底缘入口"
+        );
+    });
+    settle(&mut cx);
+    let editor = bounds(&mut cx, "input-card-editor");
+    cx.simulate_mouse_move(editor.center(), None, Modifiers::none());
+    settle(&mut cx);
+    assert_eq!(bounds(&mut cx, "input-card"), card);
+}
+
 /// 左侧图标与模型一起下移后,移到控件下沿及留白不能把底栏推开并顶走输入区。
 #[gpui::test]
 fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
@@ -12,14 +66,14 @@ fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     let card = bounds(&mut cx, "input-card");
     let model_row = bounds(&mut cx, "code-model-row");
     let model = bounds(&mut cx, "model-selector");
-    let laptop = bounds(&mut cx, "code-laptop-icon");
+    let monitor = bounds(&mut cx, "code-monitor-icon");
     let content = bounds(&mut cx, "primary-body");
     let window_bottom = cx.update(|window, _| window.viewport_size().height);
     assert_eq!(
         content.bottom() - card.bottom(),
         px(crate::ai_input::CODE_CARD_BOTTOM_GAP)
     );
-    for control in [laptop, model] {
+    for control in [monitor, model] {
         for y in [
             model_row.top() + px(1.),
             model_row.bottom() - px(1.),
@@ -58,39 +112,41 @@ fn code_model_controls_do_not_open_the_bottom_bar(cx: &mut TestAppContext) {
     assert_eq!(bounds(&mut cx, "input-card"), card);
 }
 
-/// 保护范围跟随窗口布局;卡片两侧、Work 模式和未挂载输入区的页面仍按普通规则展开。
+/// 保护范围跟随窗口布局;Work 与 Code 输入列共用窄底缘保护，卡片两侧和未挂载输入区的页面仍按普通规则展开。
 #[gpui::test]
 fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
-    click_control(&mut cx, "panel-mode-code");
-    settle(&mut cx);
-    for (width, height) in [(1600., 900.), (1200., 700.), (800., 600.)] {
-        cx.simulate_resize(size(px(width), px(height)));
+    for mode in ["panel-mode-work", "panel-mode-code"] {
+        click_control(&mut cx, mode);
         settle(&mut cx);
-        let card = bounds(&mut cx, "input-card");
-        let content_bottom = bounds(&mut cx, "content").bottom();
-        for x in [card.left() + px(1.), card.right() - px(1.)] {
-            cx.read(|cx| {
-                assert_eq!(
-                    app.read(cx)
-                        .main_content
-                        .pointer_region(point(x, content_bottom - px(7.)), cx),
-                    PointerRegion::CodeInput,
-                    "当前挂载的 Code 输入列应提供窄底缘保护"
-                );
-            });
-            for distance in [30., 20., 7.] {
-                cx.simulate_mouse_move(
-                    point(x, content_bottom - px(distance)),
-                    None,
-                    Modifiers::none(),
-                );
+        for (width, height) in [(1600., 900.), (1200., 700.), (800., 600.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            settle(&mut cx);
+            let card = bounds(&mut cx, "input-card");
+            let content_bottom = bounds(&mut cx, "content").bottom();
+            for x in [card.left() + px(1.), card.right() - px(1.)] {
+                cx.read(|cx| {
+                    assert_eq!(
+                        app.read(cx)
+                            .main_content
+                            .pointer_region(point(x, content_bottom - px(7.)), cx),
+                        PointerRegion::InputColumn,
+                        "当前挂载的输入列应提供窄底缘保护: 模式 {mode}"
+                    );
+                });
+                for distance in [30., 20., 7.] {
+                    cx.simulate_mouse_move(
+                        point(x, content_bottom - px(distance)),
+                        None,
+                        Modifiers::none(),
+                    );
+                }
+                cx.read(|cx| {
+                    assert!(!app.read(cx).spacers[Edge::Bottom.index()]
+                        .read(cx)
+                        .is_target_open());
+                });
             }
-            cx.read(|cx| {
-                assert!(!app.read(cx).spacers[Edge::Bottom.index()]
-                    .read(cx)
-                    .is_target_open());
-            });
         }
     }
 
@@ -100,8 +156,8 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
     let input_y = bounds(&mut cx, "content").bottom() - px(7.);
     let router = cx.read(|cx| app.read(cx).router.clone());
     for (x, mode, page) in [
-        (outside_x, None, Page::Agent),
-        (input_x, Some("panel-mode-work"), Page::Agent),
+        (outside_x, Some("panel-mode-work"), Page::Agent),
+        (outside_x, Some("panel-mode-code"), Page::Agent),
         (input_x, Some("panel-mode-code"), Page::Workbench),
         (input_x, None, Page::Library),
         (input_x, None, Page::Schedule),
@@ -141,7 +197,7 @@ fn code_input_bottom_rules_follow_layout_and_end_when_hidden(cx: &mut TestAppCon
 #[gpui::test]
 fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
-    push_bottom(&mut cx, 800.);
+    push_bottom(&mut cx, BOTTOM_EDGE_X);
     cx.read(|cx| {
         assert!(app.read(cx).spacers[Edge::Bottom.index()]
             .read(cx)
@@ -201,8 +257,8 @@ fn bottom_bar_expands_below_main_content(cx: &mut TestAppContext) {
 #[gpui::test]
 fn bottom_bar_collapses_past_the_release_line(cx: &mut TestAppContext) {
     let (app, mut cx) = open_app(cx);
-    push_bottom(&mut cx, 800.);
-    cx.simulate_mouse_move(point(px(800.), px(820.)), None, Modifiers::none());
+    push_bottom(&mut cx, BOTTOM_EDGE_X);
+    cx.simulate_mouse_move(point(px(BOTTOM_EDGE_X), px(820.)), None, Modifiers::none());
     cx.read(|cx| {
         assert!(!app.read(cx).spacers[Edge::Bottom.index()]
             .read(cx)

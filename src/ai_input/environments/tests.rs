@@ -278,7 +278,7 @@ fn searching_environments_preserves_the_draft_and_reopening_resets_the_query(
         assert_eq!(fixture.input.read(cx).state, draft);
         assert_eq!(draft.read(cx).value(), "Keep this draft unchanged");
         assert_eq!(draft.read(cx).selected_range(), selection);
-        assert_eq!(fixture.environments.read(cx).label(), "此电脑");
+        assert_eq!(fixture.environments.read(cx).label(), "此计算机");
     });
 }
 
@@ -356,7 +356,7 @@ fn both_entries_share_wsl_selection_and_submenu_keyboard_navigation(cx: &mut Tes
         submenu_focus,
         "Left 应将键盘焦点从 WSL 子菜单交回主菜单"
     );
-    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此电脑"));
+    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此计算机"));
     keys(visual, "right enter");
     assert_closed(visual);
     visual.read(|cx| {
@@ -388,7 +388,7 @@ fn both_entries_share_wsl_selection_and_submenu_keyboard_navigation(cx: &mut Tes
     click(visual, "code-setup-environment");
     click(visual, "code-environment-local");
     assert_closed(visual);
-    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此电脑"));
+    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此计算机"));
 }
 
 #[gpui::test]
@@ -602,7 +602,7 @@ fn cancelling_a_new_environment_keeps_the_current_environment_and_draft(cx: &mut
         assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
         assert_closed(visual);
         visual.read(|cx| {
-            assert_eq!(fixture.environments.read(cx).label(), "此电脑");
+            assert_eq!(fixture.environments.read(cx).label(), "此计算机");
             assert_eq!(
                 fixture.input.read(cx).state.read(cx).value(),
                 "先保留这段任务"
@@ -673,7 +673,7 @@ fn submitting_a_new_environment_selects_a_reusable_profile_and_preserves_the_dra
     click(visual, "code-environment-picker");
     click(visual, "code-environment-local");
     assert_closed(visual);
-    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此电脑"));
+    visual.read(|cx| assert_eq!(fixture.environments.read(cx).label(), "此计算机"));
     click(visual, "code-setup-environment");
     click(visual, "code-environment-profile-0");
     assert_closed(visual);

@@ -123,7 +123,7 @@ fn a_dialog_ends_every_drag_phase_without_waiting_for_pointer_motion(cx: &mut Te
         cx.simulate_mouse_up(continued, MouseButton::Left, Modifiers::none());
 
         if matches!(phase, Phase::Collapsed) {
-            push_bottom(&mut cx, 800.);
+            push_bottom(&mut cx, BOTTOM_EDGE_X);
             click_control(&mut cx, "status-panel-toggle");
         }
         assert_eq!(bounds(&mut cx, "sidepanel").size.width, saved_width);
@@ -260,7 +260,7 @@ fn releasing_the_collapsed_panel_commits_the_close(cx: &mut TestAppContext) {
         );
         cx.simulate_mouse_up(reopened, MouseButton::Left, Modifiers::none());
 
-        push_bottom(&mut cx, 800.);
+        push_bottom(&mut cx, BOTTOM_EDGE_X);
         click_control(&mut cx, "status-panel-toggle");
         assert_eq!(bounds(&mut cx, "sidepanel").size.width, initial_width);
         let fresh_start = begin_sidebar_drag(&mut cx);

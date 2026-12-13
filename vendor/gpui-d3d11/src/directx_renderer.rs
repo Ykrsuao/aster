@@ -1939,3 +1939,6 @@ pub(crate) mod shader_resources {
         Ok(bytes)
     }
 }
+
+#[cfg(test)]
+mod corner_clip_tests;

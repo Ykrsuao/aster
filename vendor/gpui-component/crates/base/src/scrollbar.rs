@@ -2705,6 +2705,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn scaled_thumb_offsets_round_trip_at_top_middle_and_bottom() {
+        let close = |actual: Pixels, expected: f32| {
+            assert!((f32::from(actual) - expected).abs() < 0.001);
+        };
+        let geometry = ThumbGeometry::new(
+            px(20.),
+            px(400.),
+            px(400.),
+            px(800.),
+            px(16.),
+            px(4.),
+            px(48.),
+            0.6,
+        );
+        // track 400 - 16 = 384, logical 384 * 0.5 * 0.6 = 115.2, minus 2 * 4 inset.
+        close(geometry.length, 107.2);
+        let grab = px(12.);
+        for (offset, expected_start) in [(0., 24.), (-200., 158.4), (-400., 292.8)] {
+            let start = geometry.start(px(offset));
+            close(start, expected_start);
+            // Scaling leaves float residue; the top can even map back to -0px.
+            close(geometry.offset(start + grab, grab), offset);
+            for axis in [Axis::Horizontal, Axis::Vertical] {
+                let actual = geometry.drag_offset(
+                    axis,
+                    point(start + grab, start + grab),
+                    point(grab, grab),
+                    point(px(-7.), px(-11.)),
+                );
+                let expected = if axis.is_vertical() {
+                    point(-7., offset)
+                } else {
+                    point(offset, -11.)
+                };
+                close(actual.x, expected.x);
+                close(actual.y, expected.y);
+            }
+        }
+    }
+
     #[gpui::test]
     fn the_full_width_is_the_track_or_an_active_thumb_reaching_further(cx: &mut TestAppContext) {
         cx.update(|cx| {

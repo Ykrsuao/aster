@@ -1,4 +1,4 @@
-//! `vendor/gpui-component/` 十处本地补丁的存在性护栏。
+//! `vendor/gpui-component/` 十一处本地补丁的存在性护栏。
 //!
 //! 整目录刷新会静默覆盖本地补丁；标记数量和行为特征共同守住这些修改。
 
@@ -31,11 +31,10 @@ const PATCHES: &[(&str, &str, &[&str])] = &[
     (
         "base/src/tooltip.rs",
         "tooltip 离开时立即隐藏内容",
+        // 前三行在上游 `hide()` 里本来就有，必须连同 `had_recent_tooltip = true` 成段匹配。
         &[
-            "self.content = None;",
-            "self.previous_bounds = None;",
-            "self.is_switching = false;",
-            "self.had_recent_tooltip = true;",
+            "        self.content = None;\n        self.previous_bounds = None;\n        \
+          self.is_switching = false;\n        self.had_recent_tooltip = true;",
         ],
     ),
     (
@@ -80,6 +79,14 @@ const PATCHES: &[(&str, &str, &[&str])] = &[
         "component/src/menu/popup_menu.rs",
         "GPUI 0.3.16 菜单测试使用前台执行器",
         &["cx.foreground_executor().block_test(window).unwrap();"],
+    ),
+    (
+        "base/src/input/base/element.rs",
+        "光标按字体基线与字形高度居中对齐文字",
+        &[
+            "fn caret_vertical_span(",
+            "let (cursor_top, cursor_height) = {",
+        ],
     ),
 ];
 
@@ -129,12 +136,10 @@ fn vendor_patch_count_is_pinned() {
 
 #[test]
 fn vendor_tests_use_the_foreground_executor_for_block_test() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(VENDOR)
-        .join("component");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(VENDOR);
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).expect("vendor 组件目录读不到") {
+        for entry in fs::read_dir(&dir).expect("vendor 目录读不到") {
             let path = entry.expect("vendor 组件目录项读不到").path();
             if path.is_dir() {
                 stack.push(path);

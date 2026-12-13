@@ -264,7 +264,7 @@ fn project_dialog_blocks_edge_reveals_and_hidden_code_bounds_are_ignored(cx: &mu
             app.read(cx)
                 .main_content
                 .pointer_region(point(input_x, input_y), cx),
-            PointerRegion::CodeInput
+            PointerRegion::InputColumn
         );
     });
     click(&mut cx, "panel-entry-projects");

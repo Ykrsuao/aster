@@ -352,6 +352,8 @@ mod tests {
         "icons/square-pen-nib.svg",
         // 项目入口复用附件加号，普通加号保留备用。
         "icons/plus.svg",
+        // 托盘不显示右侧信息图标，原图留作备用。
+        "icons/info-tray.svg",
         // 三横线排序图标保留备查。
         "icons/list-sort-descending.svg",
         "icons/file-diff.svg",
@@ -631,7 +633,6 @@ mod tests {
             ("icons/arrow-down-up.svg", "icons/arrow-down-up.svg"),
             ("icons/chevron-right.svg", "icons/chevron-right.svg"),
             ("icons/info.svg", "icons/info.svg"),
-            ("icons/info-tray.svg", "icons/info.svg"),
             ("icons/brain.svg", "icons/brain.svg"),
             ("icons/blocks.svg", "icons/blocks.svg"),
         ];
@@ -674,16 +675,11 @@ mod tests {
                     geometry(&original),
                     "{path}:源文件偏离 Lucide 原图"
                 );
-                if path == icons::INFO_TRAY {
-                    // 信息圆环单独校正边缘覆盖率,内部 i 仍须保留原图路径。
-                    assert_eq!(path_data(&hinted), path_data(&original));
-                } else {
-                    assert_eq!(
-                        geometry(&hinted),
-                        geometry(&original),
-                        "{path}:装载改变了原版轮廓"
-                    );
-                }
+                assert_eq!(
+                    geometry(&hinted),
+                    geometry(&original),
+                    "{path}:装载改变了原版轮廓"
+                );
                 continue;
             }
             let k = box_px / 24.;
@@ -700,30 +696,6 @@ mod tests {
                         coordinate * k
                     );
                 }
-            }
-        }
-    }
-
-    /// 圆角应向屏幕内部收拢，不能在已经清晰的两条侧边外鼓出灰色像素。
-    #[test]
-    fn the_laptop_screen_corners_stay_inside_its_sides() {
-        use gpui::AssetSource as _;
-
-        let data = super::Assets.load(icons::LAPTOP).unwrap().unwrap();
-        let size = icons::box_px(icons::LAPTOP) as usize;
-        let coverage = raster_coverage(&data, size as u32);
-        let middle = size / 2;
-        let screen_row = &coverage[middle * size..(middle + 1) * size];
-        let left = screen_row.iter().position(|&ink| ink > 0.85).unwrap();
-        let right = screen_row.iter().rposition(|&ink| ink > 0.85).unwrap();
-        assert!(left < middle && right > middle, "屏幕应保留两条清晰的侧边");
-        for y in 0..middle {
-            for x in (0..left).chain(right + 1..size) {
-                let ink = coverage[y * size + x];
-                assert!(
-                    ink <= 0.02,
-                    "屏幕圆角在侧边外鼓出灰边:({x}, {y}) 的覆盖率为 {ink}"
-                );
             }
         }
     }
@@ -799,69 +771,6 @@ mod tests {
         }
     }
 
-    /// 按周长比较实际墨量,同时守住偶数盒里的圆心和内部符号。
-    #[test]
-    fn the_info_ring_matches_clock_weight_without_moving_its_glyph() {
-        use gpui::AssetSource as _;
-
-        let size = icons::box_px(icons::INFO_TRAY) as u32;
-        let source = Embedded::get(icons::INFO_TRAY).unwrap();
-        let original = crate::icon_hint::with_stroke_width(
-            std::str::from_utf8(&source.data).unwrap(),
-            crate::icon_asset::spec(icons::INFO_TRAY),
-        )
-        .unwrap();
-        let original = raster_coverage(original.as_bytes(), size);
-        let actual = raster_coverage(
-            &super::Assets.load(icons::INFO_TRAY).unwrap().unwrap(),
-            size,
-        );
-        let clock_size = icons::box_px(icons::CLOCK_DIAL) as u32;
-        let clock = raster_coverage(
-            &super::Assets.load(icons::CLOCK_DIAL).unwrap().unwrap(),
-            clock_size,
-        );
-        let in_ring = |x: u32, y: u32, size: u32| {
-            let center = size as f32 / 2.;
-            (x as f32 + 0.5 - center).hypot(y as f32 + 0.5 - center) >= 4.
-        };
-        let thickness = |coverage: &[f32], size: u32, radius: f32| {
-            let ink: f32 = coverage
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &alpha)| {
-                    in_ring(i as u32 % size, i as u32 / size, size).then_some(alpha)
-                })
-                .sum();
-            ink / (std::f32::consts::TAU * radius)
-        };
-        // 两枚原图的圆半径都是 10/24 盒宽;定时圆环吸附到整数半径,info 保留原半径。
-        let info_weight = thickness(&actual, size, size as f32 * 10. / 24.);
-        let clock_weight = thickness(&clock, clock_size, (clock_size as f32 * 10. / 24.).round());
-        assert!(
-            (info_weight - clock_weight).abs() < 0.05,
-            "info 与定时外圈粗细不一致:info {info_weight:.3},定时 {clock_weight:.3}",
-        );
-        for y in 0..size {
-            for x in 0..size {
-                let i = (y * size + x) as usize;
-                if in_ring(x, y, size) {
-                    for mirror in [y * size + size - 1 - x, (size - 1 - y) * size + x] {
-                        assert!(
-                            (actual[i] - actual[mirror as usize]).abs() < 0.01,
-                            "info 外圈在 ({x},{y}) 偏离中心",
-                        );
-                    }
-                } else {
-                    assert!(
-                        (actual[i] - original[i]).abs() < 0.01,
-                        "圆环校正改动了内部 i ({x},{y})",
-                    );
-                }
-            }
-        }
-    }
-
     /// 从实际资源入口取图,复现 GPUI 的 2 倍栅格化与降采样,守住圆钮内箭头的左右对称。
     /// 只量布局盒抓不到这个问题:偶数像素盒的箭杆被吸到右半边会破坏墨量对称。
     #[test]
@@ -904,6 +813,34 @@ mod tests {
             }
         }
         assert!(total_ink > 1., "箭头不能通过空白图满足对称");
+        assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
+    }
+
+    /// 显示器带居中竖杆，必须在真实资源入口的 2 倍栅格降采样下保持左右对称与中心对齐。
+    #[test]
+    fn the_monitor_icon_is_horizontally_symmetric() {
+        use gpui::AssetSource as _;
+
+        let data = super::Assets.load(icons::MONITOR).unwrap().unwrap();
+        let size = icons::box_px(icons::MONITOR) as u32;
+        let coverage = raster_coverage(&data, size);
+        let mut total_ink = 0.;
+        let mut weighted_x = 0.;
+        for y in 0..size {
+            // 屏框圆角在 tiny-skia 2 倍栅格下存在轻微拐角采样差，支架与底座必须严格对称。
+            let tolerance = if y >= size - 3 { 0.02 } else { 0.12 };
+            for x in 0..size {
+                let ink = coverage[(y * size + x) as usize];
+                let mirrored = coverage[(y * size + size - 1 - x) as usize];
+                assert!(
+                    (ink - mirrored).abs() < tolerance,
+                    "显示器左右墨量不对称:({x},{y}) 为 {ink},镜像侧为 {mirrored}"
+                );
+                total_ink += ink;
+                weighted_x += ink * (x as f32 + 0.5);
+            }
+        }
+        assert!(total_ink > 1., "显示器不能通过空白图满足对称");
         assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
     }
 

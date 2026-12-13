@@ -50,8 +50,8 @@ fn main() {
             app_id: Some(env!("CARGO_PKG_NAME").into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(120.), px(80.)),
-                // 默认窗口为主区留出更宽裕的空间；布局测试使用独立的窗口尺寸。
-                size: size(px(1600.), px(900.)),
+                // 默认窗口尺寸；布局测试使用独立的窗口尺寸。
+                size: size(px(1400.), px(900.)),
             })),
             // 最小尺寸兜底:宽度下限与它的依据(面板默认开时卡仍有舒适宽度)在
             // `ai_input::MIN_WINDOW_W`,关系由那边的编译期断言守;高度 600 只需常态可用。
@@ -59,12 +59,22 @@ fn main() {
             ..Default::default()
         };
 
-        cx.open_window(window_options, |window, cx| {
+        let opening = cx.open_window(window_options, |window, cx| {
             window_shadow::install(window, theme::colors(cx).window_border);
             let view = cx.new(|cx| app::AsterApp::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
+        });
+        // 本应用不装日志后端；主窗口建不成时消息循环不会自行退出，须报错并退出。
+        cx.spawn(async move |cx| {
+            let result = opening.await;
+            cx.update(|cx| match result {
+                Ok(_) => cx.activate(true),
+                Err(error) => {
+                    eprintln!("打开主窗口失败: {error:#}");
+                    cx.quit();
+                }
+            });
         })
-        .detach_and_log_err(cx);
-        cx.activate(true);
+        .detach();
     });
 }

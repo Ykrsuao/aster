@@ -57,3 +57,6 @@ pub fn set_window_corner_radius(hwnd: NonZeroIsize, radius_px: Option<f32>) -> R
         .context("window renderer is busy and cannot update its corner clip")?
         .set_corner_radius(radius_px)
 }
+
+#[cfg(test)]
+mod tests;

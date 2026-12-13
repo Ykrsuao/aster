@@ -65,7 +65,7 @@ impl MainContent {
 
     pub(super) fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
         match self.active(cx) {
-            ActiveContent::Input(input) => input.read(cx).pointer_region(position, cx),
+            ActiveContent::Input(input) => input.read(cx).pointer_region(position),
             ActiveContent::Projects(_) | ActiveContent::Blank => PointerRegion::Normal,
         }
     }

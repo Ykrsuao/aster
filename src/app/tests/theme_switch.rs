@@ -35,14 +35,16 @@ fn select_theme(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 fn assert_palette_is_painted(cx: &mut VisualTestContext, colors: &theme::Palette) {
+    let tray = bounds(cx, "project-tray");
+    let card = bounds(cx, "input-card-surface");
     cx.update(|window, _| {
+        let scale = window.scale_factor();
         let quads = window.painted_quads();
         for color in [
             colors.chrome_bg,
             colors.panel_side_bg,
             colors.content_bg,
             colors.input_bg,
-            colors.tray_bg,
         ] {
             assert!(
                 quads
@@ -52,11 +54,20 @@ fn assert_palette_is_painted(cx: &mut VisualTestContext, colors: &theme::Palette
             );
         }
         assert!(
-            quads
-                .iter()
-                .any(|quad| quad.border_color == rgba(colors.input_card_bottom_border).into()),
-            "输入卡底边须跟随主题更新"
+            quads.iter().any(|quad| {
+                quad.bounds == tray.scale(scale) && quad.background == rgb(colors.tray_bg).into()
+            }),
+            "输入卡托盘须按当前主题绘制托盘底色"
         );
+        for (surface, color) in [(card, colors.input_card_border), (tray, colors.card_border)] {
+            assert!(
+                quads.iter().any(|quad| {
+                    quad.bounds == surface.scale(scale)
+                        && quad.border_color == rgba(color).opacity(0.75).into()
+                }),
+                "输入卡与托盘须按当前主题绘制减轻后的描边"
+            );
+        }
     });
 }
 

@@ -8,6 +8,9 @@ fn attachment_uses_the_new_chat_plus_in_both_modes(cx: &mut TestAppContext) {
     settle(&mut cx);
     let new_chat = bounds(&mut cx, "panel-entry-new-chat-icon");
     for mode in ["panel-mode-work", "panel-mode-code"] {
+        let blank = bounds(&mut cx, "primary-body").center();
+        cx.simulate_mouse_move(blank, None, Modifiers::none());
+        settle(&mut cx);
         click_control(&mut cx, mode);
         settle(&mut cx);
         let icon = bounds(&mut cx, "attachment-icon");
@@ -16,7 +19,135 @@ fn attachment_uses_the_new_chat_plus_in_both_modes(cx: &mut TestAppContext) {
         assert_eq!(icon.size, size(px(14.), px(14.)));
         assert_eq!(hit.size, size(px(26.), px(26.)));
         assert_eq!(icon.center(), hit.center());
+        let send = bounds(&mut cx, "send-button");
+        assert_eq!(send.size, hit.size);
+        cx.simulate_mouse_move(hit.center(), None, Modifiers::none());
+        wait(&mut cx, 32);
+        let hit = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
+        let send = bounds(&mut cx, "send-button");
+        cx.update(|window, cx| {
+            let colors = crate::theme::colors(cx);
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            for (control, background) in
+                [(hit, colors.card_bg_hover), (send, colors.send_disabled_bg)]
+            {
+                let quad = quads
+                    .iter()
+                    .find(|quad| {
+                        quad.bounds == control.scale(scale)
+                            && quad.background == gpui::rgb(background).into()
+                            && quad.corner_radii.top_left > px(0.).scale(scale)
+                    })
+                    .expect("附件悬停与发送按钮应绘制各自的底色");
+                for radius in [
+                    quad.corner_radii.top_left,
+                    quad.corner_radii.top_right,
+                    quad.corner_radii.bottom_left,
+                    quad.corner_radii.bottom_right,
+                ] {
+                    assert_eq!(
+                        radius,
+                        (control.size.width / 2.).scale(scale),
+                        "附件悬停与发送按钮应绘制成完整圆形"
+                    );
+                }
+            }
+        });
     }
+}
+
+/// 图标、名称、箭头和内衬都触发整组胶囊；移开后恢复透明，反馈不改变布局。
+#[gpui::test]
+fn tray_controls_show_capsules_only_while_hovered(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let controls = [
+        (
+            "project-tray-computer",
+            [
+                "project-tray-computer-icon",
+                "project-tray-computer-text",
+                "project-tray-computer-chevron",
+            ],
+        ),
+        (
+            "project-tray-hit",
+            [
+                "project-tray-icon",
+                "project-tray-text",
+                "project-tray-folder-chevron",
+            ],
+        ),
+    ];
+    let initial_bounds = controls.map(|(selector, _)| bounds(&mut cx, selector));
+    assert!(initial_bounds[0].right() <= initial_bounds[1].left());
+    for (selector, children) in controls {
+        let hit = bounds(&mut cx, selector);
+        let mut targets = children
+            .map(|child| bounds(&mut cx, child).center())
+            .to_vec();
+        targets.push(point(hit.left() + px(2.), hit.center().y));
+        targets.push(point(hit.right() - px(2.), hit.center().y));
+        for target in targets {
+            cx.simulate_mouse_move(target, None, Modifiers::none());
+            wait(&mut cx, 32);
+            cx.update(|window, cx| {
+                let scale = window.scale_factor();
+                let colors = crate::theme::colors(cx);
+                let quads = window.painted_quads();
+                for (index, (control, _)) in controls.into_iter().enumerate() {
+                    let radius = (initial_bounds[index].size.height / 2.).scale(scale);
+                    let quad = quads.iter().find(|quad| {
+                        quad.bounds == initial_bounds[index].scale(scale)
+                            && quad.background == gpui::rgb(colors.row_bg_hover).into()
+                            && [
+                                quad.corner_radii.top_left,
+                                quad.corner_radii.top_right,
+                                quad.corner_radii.bottom_left,
+                                quad.corner_radii.bottom_right,
+                            ]
+                            .into_iter()
+                            .all(|actual| actual == radius)
+                    });
+                    if control == selector {
+                        let quad = quad.expect("悬停图标、文字、箭头或内衬时都应绘制胶囊底框");
+                        assert_eq!(
+                            quad.corner_radii.top_left,
+                            radius,
+                            "胶囊两端应为完整半圆: {selector} at {target:?}, hit {hit:?}, quad {quad:?}"
+                        );
+                    } else {
+                        assert!(quad.is_none(), "悬停反馈只属于当前入口");
+                    }
+                }
+            });
+        }
+    }
+    let blank = bounds(&mut cx, "primary-body").center();
+    cx.simulate_mouse_move(blank, None, Modifiers::none());
+    wait(&mut cx, 32);
+    for (index, (selector, _)) in controls.into_iter().enumerate() {
+        assert_eq!(bounds(&mut cx, selector), initial_bounds[index]);
+    }
+    cx.update(|window, cx| {
+        let colors = crate::theme::colors(cx);
+        let scale = window.scale_factor();
+        assert!(window.painted_quads().iter().all(|quad| {
+            !initial_bounds.iter().any(|hit| {
+                quad.bounds == hit.scale(scale)
+                    && quad.background == gpui::rgb(colors.row_bg_hover).into()
+                    && [
+                        quad.corner_radii.top_left,
+                        quad.corner_radii.top_right,
+                        quad.corner_radii.bottom_left,
+                        quad.corner_radii.bottom_right,
+                    ]
+                    .into_iter()
+                    .all(|actual| actual == (hit.size.height / 2.).scale(scale))
+            })
+        }));
+    });
 }
 
 /// 将真正装载的 SVG 描边轮廓映射到布局位置，避免只验证图标盒却漏掉内部留白。
@@ -46,7 +177,7 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     let model_row = bounds(cx, "code-model-row");
     let editor = bounds(cx, "input-card-editor");
     let attachment = bounds(cx, crate::assets::icons::PLUS_ATTACHMENT);
-    let laptop = bounds(cx, "code-laptop-icon");
+    let monitor = bounds(cx, "code-monitor-icon");
     let environment = bounds(cx, "code-environment-picker");
     let folder = bounds(cx, "code-folder-picker");
     let send = bounds(cx, "send-button");
@@ -54,21 +185,32 @@ fn assert_code_card_is_docked(cx: &mut VisualTestContext) {
     assert_eq!(model.right(), send.right());
     assert!(environment.right() <= folder.left());
     assert!(folder.right() < model.left(), "目录入口不能挤进模型文字");
-    assert!(laptop.top() > surface.bottom(), "Laptop 应放在卡面外下方");
-    assert_eq!(
-        laptop.center().x,
-        attachment.center().x,
-        "Laptop 应位于附件按钮正下方"
+    assert!(
+        monitor.top() > surface.bottom(),
+        "显示器图标应放在卡面外下方"
     );
-    let laptop_ink = icon_ink_center_y(laptop, crate::assets::icons::LAPTOP);
+    assert_eq!(
+        monitor.center().x,
+        attachment.center().x,
+        "显示器图标应位于附件按钮正下方"
+    );
+    assert_eq!(
+        monitor.size,
+        size(
+            px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+            px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+        ),
+        "Code 显示器图标应按登记的 13px 奇数盒绘制"
+    );
+    let monitor_ink = icon_ink_center_y(monitor, crate::assets::icons::MONITOR);
     let folder_ink = icon_ink_center_y(
         bounds(cx, "code-folder-picker-icon"),
         crate::assets::icons::FOLDER_TRAY,
     );
     // 比较可见轮廓，允许栅格与布局取整带来的半像素差。
     assert!(
-        (laptop_ink - folder_ink).abs() <= px(0.5),
-        "电脑与文件夹的可见轮廓应对齐:电脑 {laptop_ink:?},文件夹 {folder_ink:?}"
+        (monitor_ink - folder_ink).abs() <= px(0.5),
+        "显示器与文件夹的可见轮廓应对齐:显示器 {monitor_ink:?},文件夹 {folder_ink:?}"
     );
     assert!(editor.left() > attachment.right());
     assert!(editor.right() < send.left());
@@ -92,14 +234,20 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     settle(&mut cx);
     let work_card = bounds(&mut cx, "input-card");
     let work_surface = bounds(&mut cx, "input-card-surface");
+    let work_computer = bounds(&mut cx, "project-tray-computer-icon");
+    let work_computer_text = bounds(&mut cx, "project-tray-computer-text");
     let wordmark = bounds(&mut cx, "aster-wordmark");
-    assert!(cx.debug_bounds("code-laptop-icon").is_none());
+    assert!(cx.debug_bounds("code-monitor-icon").is_none());
 
     click_control(&mut cx, "panel-mode-code");
     wait(&mut cx, 32);
     assert_code_card_is_docked(&mut cx);
     let code_card = bounds(&mut cx, "input-card");
-    assert_eq!(code_card.size.width, work_surface.size.width);
+    assert_eq!(code_card.size.width, work_card.size.width);
+    let code_computer = bounds(&mut cx, "code-monitor-icon");
+    let code_computer_text = bounds(&mut cx, "code-current-environment");
+    assert_eq!(work_computer.size, code_computer.size);
+    assert_eq!(work_computer_text.size, code_computer_text.size);
     assert_eq!(
         bounds(&mut cx, "input-card-surface").size.height,
         px(52.),
@@ -115,7 +263,10 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
         let surface = surface.scale(window.scale_factor());
         assert!(
             window.painted_quads().iter().any(|quad| {
-                quad.border_color == gpui::rgba(crate::theme::LIGHT.input_card_border).into()
+                quad.border_color
+                    == gpui::rgba(crate::theme::LIGHT.input_card_border)
+                        .opacity(0.75)
+                        .into()
                     // 中央入口共用描边色，必须核对底部输入卡本身。
                     && quad.bounds == surface
             }),
@@ -130,7 +281,7 @@ fn code_mode_docks_the_card_without_a_tray_and_restores_work(cx: &mut TestAppCon
     assert_eq!(bounds(&mut cx, "aster-wordmark"), wordmark);
     assert!(bounds(&mut cx, "model-selector").bottom() < work_surface.bottom());
     assert!(cx.debug_bounds("code-model-row").is_none());
-    assert!(cx.debug_bounds("code-laptop-icon").is_none());
+    assert!(cx.debug_bounds("code-monitor-icon").is_none());
     assert!(cx.debug_bounds("code-setup").is_none());
     assert!(cx.debug_bounds("code-page-header").is_none());
 }
@@ -301,7 +452,8 @@ fn the_input_card_stops_at_its_width_cap(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     use crate::ai_input::{
-        CARD_BOTTOM_PAD, CARD_ICON_ROW_H, CARD_LINE_H, CARD_TEXT_SLACK, CARD_TOP_PAD, TRAY_BOTTOM_H,
+        CARD_BOTTOM_PAD, CARD_ICON_ROW_H, CARD_LINE_H, CARD_TEXT_SLACK, CARD_TOP_PAD,
+        TRAY_BOTTOM_H, TRAY_INSET,
     };
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
@@ -312,7 +464,9 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
         + CARD_ICON_ROW_H
         + CARD_BOTTOM_PAD
         + 2.
-        + TRAY_BOTTOM_H;
+        + TRAY_BOTTOM_H
+        + TRAY_INSET
+        + 2.;
     assert_eq!(
         card.size.height,
         px(expected),
@@ -320,30 +474,98 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
         f32::from(card.size.height),
         expected
     );
-    // 托盘包住整个卡面,目录选择入口直接占用底部留出的空间。
+    // 托盘四周包住内缩后的卡面,目录选择入口直接占用顶部留出的空间。
     let tray = bounds(&mut cx, "project-tray");
     let surface = bounds(&mut cx, "input-card-surface");
     let picker = bounds(&mut cx, "project-picker");
     let hit = bounds(&mut cx, "project-tray-hit");
     let folder = bounds(&mut cx, "project-tray-icon");
+    let computer = bounds(&mut cx, "project-tray-computer-icon");
+    let computer_text = bounds(&mut cx, "project-tray-computer-text");
+    let folder_text = bounds(&mut cx, "project-tray-text");
+    let computer_chevron = bounds(&mut cx, "project-tray-computer-chevron");
+    let folder_chevron = bounds(&mut cx, "project-tray-folder-chevron");
     let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
+    // 4px 内缩再加托盘的 1px 描边占位，左右与底部保持相同间距。
+    let rim = px(5.);
     assert_eq!(tray, card);
-    assert_eq!(surface.origin, tray.origin);
-    assert_eq!(surface.size.width, tray.size.width);
+    assert_eq!(picker.top(), tray.top() + px(1.));
+    assert_eq!(surface.top(), picker.bottom());
+    assert_eq!(tray.bottom() - surface.bottom(), rim);
+    assert_eq!(surface.left() - tray.left(), rim);
+    assert_eq!(tray.right() - surface.right(), rim);
     assert!(picker.left() >= tray.left());
     assert!(picker.right() <= tray.right());
-    assert_eq!(picker.top(), surface.bottom());
-    assert_eq!(picker.bottom(), tray.bottom());
-    assert_eq!(picker.size.height, px(TRAY_BOTTOM_H));
-    assert_eq!(tray.size.height, surface.size.height + picker.size.height);
+    assert_eq!(picker.size.height, px(43.), "托盘顶部目录区应为 43px 高");
+    assert_eq!(hit.size.height, px(27.), "悬停胶囊应比原高度略高");
+    assert_eq!(
+        tray.size.height,
+        surface.size.height + picker.size.height + px(TRAY_INSET + 2.)
+    );
     assert_eq!(hit.center().y, picker.center().y);
+    assert_eq!(computer_text.center().y, picker.center().y);
+    assert_eq!(folder_text.center().y, picker.center().y);
+    let computer_ink = icon_ink_center_y(computer, crate::assets::icons::MONITOR);
+    let folder_ink = icon_ink_center_y(folder, crate::assets::icons::FOLDER_TRAY);
+    assert!(
+        (computer_ink - folder_ink).abs() <= px(0.05),
+        "托盘显示器与文件夹的可见轮廓应在同一水平线上:显示器 {computer_ink:?},文件夹 {folder_ink:?}"
+    );
+    for (icon, path, ink_center) in [
+        (computer, crate::assets::icons::MONITOR, computer_ink),
+        (folder, crate::assets::icons::FOLDER_TRAY, folder_ink),
+    ] {
+        assert!(
+            (icon.center().y - picker.center().y).abs() <= px(0.5),
+            "图标在托盘顶行居中时，只允许布局取整带来的半像素差"
+        );
+        assert!(
+            // SVG 解析含浮点误差，留 0.05px 数值余量。
+            (ink_center - picker.center().y).abs() <= px(0.05),
+            "托盘图标应在顶行垂直居中: {path}, 图形中线 {ink_center:?}, 顶行中线 {:?}",
+            picker.center().y
+        );
+    }
+    assert!(cx.debug_bounds("project-tray-info").is_none());
     assert!(hit.top() > picker.top());
     assert!(hit.bottom() < picker.bottom());
     assert_eq!(
-        folder.center().x,
+        computer.center().x,
         attachment.center().x,
-        "文件夹与附件图标应当上下共用同一条中心线"
+        "电脑与附件图标应当上下共用同一条中心线"
     );
+    assert_eq!(
+        computer.size,
+        size(
+            px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+            px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+        ),
+        "托盘显示器图标应按登记的 13px 奇数盒绘制"
+    );
+    assert_eq!(
+        folder.size,
+        size(
+            px(crate::assets::icons::box_px(
+                crate::assets::icons::FOLDER_TRAY
+            )),
+            px(crate::assets::icons::box_px(
+                crate::assets::icons::FOLDER_TRAY
+            )),
+        ),
+        "托盘文件夹图标应按登记的 14px 盒绘制"
+    );
+    assert_eq!(computer_text.left() - computer.right(), px(6.));
+    assert_eq!(folder_text.left() - folder.right(), px(6.));
+    for (text, chevron) in [
+        (computer_text, computer_chevron),
+        (folder_text, folder_chevron),
+    ] {
+        assert_eq!(chevron.size, size(px(12.), px(12.)));
+        assert_eq!(chevron.left() - text.right(), px(4.));
+        assert!((chevron.center().y - picker.center().y).abs() <= px(0.5));
+    }
+    assert!(computer_text.right() <= hit.left());
+    assert!(computer.right() < folder.left());
 }
 
 /// 卡高必须等于**用户点名的那个总高**(`CARD_TOTAL_H`),而不是「各段加起来是它自己」。
@@ -373,7 +595,7 @@ fn the_input_card_stays_the_height_the_user_asked_for(cx: &mut TestAppContext) {
     );
 }
 
-/// 长文件夹名在托盘里中段打点,点击组与文字都不越过托盘两侧的内衬。
+/// 长文件夹名在电脑标识之后中段打点，缩窗也不挤走固定内容或越过托盘内衬。
 ///
 /// 点击组曾用外边距让出衬距再叠 `max_w_full`:百分比上限不扣外边距,长名字把组推出
 /// 托盘右缘一个衬距,文字压过描边、点击区伸到托盘外。
@@ -389,42 +611,81 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
     let (_app, mut cx) = app_with_project(cx, project.clone());
     project.update(&mut cx, |project, cx| project.restore(folder.clone(), cx));
     settle(&mut cx);
-    let tray = bounds(&mut cx, "project-tray");
-    let hit = bounds(&mut cx, "project-tray-hit");
-    let icon = bounds(&mut cx, "project-tray-icon");
-    let text = bounds(&mut cx, "project-tray-text");
-    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
     std::fs::remove_dir(&folder).ok();
-    let pad = hit.left() - tray.left();
-    let inset = px(crate::ai_input::TRAY_HIT_HORIZONTAL_PAD);
-    assert!(pad > px(0.));
-    assert_eq!(
-        icon.center().x,
-        attachment.center().x,
-        "长名称不应挤偏文件夹与附件图标的共同中心线"
-    );
-    assert_eq!(icon.left(), hit.left() + inset);
-    assert!(
-        hit.right() <= tray.right() - pad,
-        "点击组越过托盘右侧内衬:组右缘 {:?},托盘右缘 {:?}",
-        hit.right(),
-        tray.right()
-    );
-    assert!(text.right() <= hit.right() - inset);
+    for (width, height) in [(1600., 900.), (1000., 700.), (800., 600.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        settle(&mut cx);
+        let tray = bounds(&mut cx, "project-tray");
+        let computer = bounds(&mut cx, "project-tray-computer");
+        let monitor = bounds(&mut cx, "project-tray-computer-icon");
+        let computer_text = bounds(&mut cx, "project-tray-computer-text");
+        let hit = bounds(&mut cx, "project-tray-hit");
+        let icon = bounds(&mut cx, "project-tray-icon");
+        let text = bounds(&mut cx, "project-tray-text");
+        let chevron = bounds(&mut cx, "project-tray-folder-chevron");
+        let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
+        let inset = px(crate::ai_input::TRAY_HIT_HORIZONTAL_PAD);
+        assert!(computer.left() > tray.left());
+        assert_eq!(monitor.center().x, attachment.center().x);
+        assert_eq!(
+            monitor.size,
+            size(
+                px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+                px(crate::assets::icons::box_px(crate::assets::icons::MONITOR)),
+            )
+        );
+        assert_eq!(
+            icon.size,
+            size(
+                px(crate::assets::icons::box_px(
+                    crate::assets::icons::FOLDER_TRAY
+                )),
+                px(crate::assets::icons::box_px(
+                    crate::assets::icons::FOLDER_TRAY
+                )),
+            )
+        );
+        assert_eq!(computer_text.left() - monitor.right(), px(6.));
+        assert!(computer.right() <= hit.left());
+        assert_eq!(icon.left(), hit.left() + inset);
+        assert!(hit.right() <= tray.right() - px(20.));
+        assert!(text.size.width > px(0.));
+        assert_eq!(chevron.left() - text.right(), px(4.));
+        assert_eq!(chevron.size, size(px(12.), px(12.)));
+        assert!(chevron.right() <= hit.right() - inset);
+        assert!(cx.debug_bounds("project-tray-info").is_none());
+    }
 }
 
-/// 字标与输入卡保持 60px 净距、两者中线对齐;标志按共同画布比例绘制。
+/// 字标位于输入卡上方弹性区并与输入卡中线对齐，输入卡按底部悬浮留白定位，缩窗不裁出底边。
 /// 标语宽度随系统字体而变,这里不量。
 #[gpui::test]
 fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
     use crate::wordmark::{LOGO_H, LOGO_W};
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
+    let content = bounds(&mut cx, "primary-body");
     let wordmark = bounds(&mut cx, "aster-wordmark");
     let logo = bounds(&mut cx, "aster-wordmark-logo");
     let card = bounds(&mut cx, "input-card");
     assert_eq!(logo.size, size(px(LOGO_W), px(LOGO_H)));
     assert_eq!(wordmark.size.height, px(LOGO_H));
-    assert_eq!(card.top() - wordmark.bottom(), px(60.));
+    assert_eq!(
+        content.bottom() - card.bottom(),
+        px(16.),
+        "Work 输入卡与托盘整体应距纸面底边 16px"
+    );
+    assert!(wordmark.bottom() < card.top());
     assert_eq!(wordmark.center().x, card.center().x);
+
+    cx.simulate_resize(size(px(crate::ai_input::MIN_WINDOW_W), px(600.)));
+    wait(&mut cx, 32);
+    let small_content = bounds(&mut cx, "primary-body");
+    let small_wordmark = bounds(&mut cx, "aster-wordmark");
+    let small_card = bounds(&mut cx, "input-card");
+    assert_eq!(
+        small_content.bottom() - small_card.bottom(),
+        px(crate::ai_input::WORK_CARD_BOTTOM_GAP)
+    );
+    assert!(small_wordmark.bottom() < small_card.top());
 }
