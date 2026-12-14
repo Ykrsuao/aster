@@ -41,6 +41,49 @@ fn assert_dialog_closed(cx: &mut VisualTestContext) {
     assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
 }
 
+fn assert_settings_preserves_form(cx: &mut VisualTestContext, shortcut: &str) {
+    cx.simulate_input("未完成的名称");
+    cx.simulate_keystrokes(shortcut);
+    wait(cx, 64);
+    cx.read(|cx| assert_eq!(cx.windows().len(), 2));
+    cx.update(|window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.activate_window();
+    });
+    wait(cx, 32);
+    cx.simulate_input("后缀");
+    cx.update(|window, cx| {
+        let input = window.focused_input(cx).expect("返回后应能继续编辑表单");
+        assert_eq!(
+            input.as_input().unwrap().read(cx).value(),
+            "未完成的名称后缀"
+        );
+    });
+}
+
+#[gpui::test]
+fn settings_preserves_the_new_project_form(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_project_app(cx);
+    click(&mut cx, "panel-entry-projects");
+    open_create(&mut cx);
+    assert_settings_preserves_form(&mut cx, "ctrl-,");
+    assert!(cx.debug_bounds("chat-project-selected-folder").is_some());
+}
+
+#[gpui::test]
+fn settings_preserves_the_new_environment_form(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_project_app(cx);
+    for id in [
+        "panel-mode-code",
+        "code-setup-environment",
+        "code-environment-new",
+        "code-environment-name",
+    ] {
+        click(&mut cx, id);
+    }
+    assert_settings_preserves_form(&mut cx, "ctrl-alt-s");
+}
+
 #[gpui::test]
 fn projects_and_drafts_survive_entry_mode_and_page_changes(cx: &mut TestAppContext) {
     let (app, mut cx) = open_project_app(cx);

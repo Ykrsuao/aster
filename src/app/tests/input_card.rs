@@ -331,6 +331,45 @@ fn code_setup_stays_above_the_composer_with_a_long_folder(cx: &mut TestAppContex
     }
 }
 
+#[gpui::test]
+fn a_long_environment_keeps_the_folder_control_usable_at_minimum_width(cx: &mut TestAppContext) {
+    let (_, mut cx) = open_app(cx);
+    cx.update(|window, _| window.activate_window());
+    for id in [
+        "panel-mode-code",
+        "code-setup-environment",
+        "code-environment-new",
+        "code-environment-name",
+    ] {
+        click_control(&mut cx, id);
+        wait(&mut cx, 32);
+    }
+    cx.simulate_input("用于检查窄窗口下环境和工作文件夹名称相互挤压的构建环境");
+    wait(&mut cx, 32);
+    click_control(&mut cx, "code-environment-create");
+    wait(&mut cx, 32);
+    let start = begin_sidebar_drag(&mut cx);
+    let end = point(start.x + px(crate::resize_drag::MAX_W), start.y);
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_resize(size(px(crate::ai_input::MIN_WINDOW_W), px(600.)));
+    settle(&mut cx);
+
+    let environment = bounds(&mut cx, "code-environment-picker");
+    let name = bounds(&mut cx, "code-current-environment");
+    let folder = bounds(&mut cx, "code-folder-picker");
+    let icon = bounds(&mut cx, "code-folder-picker-icon");
+    let label = bounds(&mut cx, "code-folder-picker-label");
+    let model = bounds(&mut cx, "model-selector");
+    assert!(name.size.width > px(0.) && name.right() <= environment.right());
+    assert!(
+        environment.right() <= folder.left() && folder.right() <= model.left(),
+        "{environment:?} {name:?} {folder:?} {model:?}"
+    );
+    assert!(icon.left() >= folder.left() && icon.right() < label.left());
+    assert!(label.size.width >= px(crate::chrome::TEXT_SIZE) && label.right() <= folder.right());
+}
+
 /// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。
 #[gpui::test]
 fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestAppContext) {

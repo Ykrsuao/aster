@@ -134,6 +134,9 @@ impl ChatProjects {
     }
 
     fn visible_projects(&self, cx: &App) -> Vec<(usize, &SharedString)> {
+        if self.selected.is_some() || self.projects.is_empty() {
+            return Vec::new();
+        }
         let query = self
             .search
             .as_ref()
@@ -145,7 +148,7 @@ impl ChatProjects {
             .iter()
             .enumerate()
             .map(|(index, project)| (index, &project.name))
-            .filter(|(_, name)| name.to_lowercase().contains(&query))
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
             .collect();
         match self.sort {
             ProjectSort::Recent => visible.reverse(),

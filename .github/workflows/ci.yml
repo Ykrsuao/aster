@@ -26,9 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 不用 dtolnay/rust-toolchain:rust-toolchain.toml 已经钉了 1.98.1 与
-      # clippy/rustfmt 两个 component,rustup 会自己照它装。工具链版本因此只有
-      # 一处编码,CI 与本地不会漂。
+      # rustup 按 rust-toolchain.toml 安装工具链、clippy 和 rustfmt。
       - name: 显示工具链
         run: |
           rustup show
@@ -48,7 +46,16 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: 测试
-        run: cargo test
+        run: cargo test --locked
+
+      - name: Windows 圆角与裁剪行为
+        run: cargo test --locked -p gpui-pre-d3d11 -p gpui-pre-windows -- corner_clip_tests window_clip::tests
+
+      - name: 组件库提示、光标、滚动条和菜单行为
+        shell: bash
+        run: |
+          bash scripts/vendor-test.sh -- tooltip::tests:: caret_vertical_span_centers_on_glyph_body_and_clamps_to_row thumb_length_scale_
+          VENDOR_CRATE=crates/component VENDOR_PACKAGE=gpui-component bash scripts/vendor-test.sh -- menu::popup_menu::tests:: menu::dropdown_menu::tests::
 
       # 真的链一次 exe:clippy/check 都不链接,链接期的问题(MSVC、embed 资源)
       # 只有这一步能抓。

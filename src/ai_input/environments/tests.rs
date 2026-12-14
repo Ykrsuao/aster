@@ -829,19 +829,17 @@ fn dismissing_environment_variables_preserves_the_selected_profile_and_chat_draf
 ) {
     let mut fixture = open_code(cx);
     let visual = &mut fixture.visual;
-    fixture.environments.update(visual, |state, cx| {
-        state
-            .create_profile(
-                EnvironmentProfile {
-                    name: "已有环境".into(),
-                    target: ExecutionTarget::Wsl("Ubuntu".into()),
-                    folder: None,
-                    variables: vec![("EXISTING".into(), "keep".into())],
-                },
-                cx,
-            )
-            .unwrap();
-    });
+    create(
+        &fixture.environments,
+        EnvironmentProfile {
+            name: "已有环境".into(),
+            target: ExecutionTarget::Wsl("Ubuntu".into()),
+            folder: None,
+            variables: vec![("EXISTING".into(), "keep".into())],
+        },
+        cx,
+    )
+    .unwrap();
     advance(visual);
     click(visual, "input-card-editor");
     visual.simulate_input("取消环境后继续处理这段任务");
@@ -972,42 +970,126 @@ fn updating_distributions_returns_submenu_focus_to_the_existing_search(cx: &mut 
     assert_closed(visual);
 }
 
+fn create(
+    environments: &Entity<Environments>,
+    profile: EnvironmentProfile,
+    cx: &mut TestAppContext,
+) -> Result<(), gpui::SharedString> {
+    let project = environments.read_with(cx, |state, _| state.project.clone());
+    let check = project.update(cx, |project, cx| {
+        project.check_folder(profile.folder.clone(), cx)
+    });
+    let check = cx.foreground_executor().block_test(check);
+    environments.update(cx, |state, cx| state.create_profile(profile, check, cx))
+}
+
+fn select(
+    environments: &Entity<Environments>,
+    selection: EnvironmentSelection,
+    cx: &mut TestAppContext,
+) -> Result<(), gpui::SharedString> {
+    let task = environments.update(cx, |state, cx| state.select(selection, cx));
+    cx.foreground_executor().block_test(task)
+}
+
+#[gpui::test]
+fn discovery_retries_after_an_error_and_stops_after_success(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let environments = cx.new(|_| Environments::new(project));
+    environments.update(cx, |state, cx| {
+        state.discover(|| Err("暂不可用".into()), cx);
+        state.discover(|| panic!("不能并发读取"), cx);
+    });
+    cx.run_until_parked();
+    environments.update(cx, |state, cx| {
+        assert_eq!(state.discovery_error.as_deref(), Some("暂不可用"));
+        state.discover(|| Ok(vec!["Ubuntu".to_owned()]), cx);
+        assert!(state.discovering && state.discovery_error.is_none());
+    });
+    cx.run_until_parked();
+    environments.update(cx, |state, cx| {
+        assert_eq!(state.distributions, ["Ubuntu"]);
+        state.discover(|| panic!("已成功读取"), cx);
+        assert!(!state.discovering);
+    });
+}
+
 #[gpui::test]
 fn named_profiles_keep_their_target_variables_and_workspace(cx: &mut TestAppContext) {
     let project = cx.new(|_| Project::new());
     let environments = cx.new(|_| Environments::new(project.clone()));
     let folder = std::env::temp_dir();
-    environments.update(cx, |state, cx| {
+    environments.update(cx, |state, _| {
         state.distributions = vec!["Ubuntu".into()];
         state.discovery_finished = true;
-        state
-            .create_profile(
-                EnvironmentProfile {
-                    name: "本地构建".into(),
-                    target: ExecutionTarget::Wsl("Ubuntu".into()),
-                    folder: Some(folder.clone()),
-                    variables: vec![("RUST_LOG".into(), "debug".into())],
-                },
-                cx,
-            )
-            .unwrap();
-        state.select(EnvironmentSelection::Computer, cx);
     });
+    create(
+        &environments,
+        EnvironmentProfile {
+            name: "本地构建".into(),
+            target: ExecutionTarget::Wsl("Ubuntu".into()),
+            folder: Some(folder.clone()),
+            variables: vec![("RUST_LOG".into(), "debug".into())],
+        },
+        cx,
+    )
+    .unwrap();
+    select(&environments, EnvironmentSelection::Computer, cx).unwrap();
+    select(&environments, EnvironmentSelection::Profile(0), cx).unwrap();
+    select(&environments, EnvironmentSelection::Computer, cx).unwrap();
     let other_folder = std::env::current_dir().unwrap();
     assert_ne!(other_folder, folder, "夹具应提供两个不同的可用目录");
     project.update(cx, |project, cx| project.restore(other_folder.clone(), cx));
     cx.read(|cx| assert_eq!(project.read(cx).folder(), Some(other_folder.as_path())));
-    environments.update(cx, |state, cx| {
-        state.select(EnvironmentSelection::Profile(0), cx);
-        assert_eq!(state.label(), "本地构建");
-        assert_eq!(state.target(), ExecutionTarget::Wsl("Ubuntu".into()));
-    });
+    select(&environments, EnvironmentSelection::Profile(0), cx).unwrap();
     cx.read(|cx| {
         let state = environments.read(cx);
+        assert_eq!(state.label(), "本地构建");
+        assert_eq!(state.target(), ExecutionTarget::Wsl("Ubuntu".into()));
         assert_eq!(state.profiles[0].folder.as_ref(), Some(&folder));
         assert_eq!(state.profiles[0].variables[0].0, "RUST_LOG");
         assert_eq!(state.profiles[0].variables[0].1, "debug");
         assert_eq!(project.read(cx).folder(), Some(folder.as_path()));
+    });
+    select(&environments, EnvironmentSelection::Computer, cx).unwrap();
+    environments.update(cx, |state, _| state.distributions.clear());
+    assert!(select(&environments, EnvironmentSelection::Profile(0), cx).is_err());
+    cx.read(|cx| {
+        assert_eq!(
+            environments.read(cx).selected,
+            EnvironmentSelection::Computer
+        )
+    });
+}
+
+#[gpui::test]
+fn missing_folders_reject_profile_switches_and_creation_together(cx: &mut TestAppContext) {
+    let project = cx.new(|_| Project::new());
+    let environments = cx.new(|_| Environments::new(project.clone()));
+    let current = std::env::current_dir().unwrap();
+    let folder = std::env::temp_dir().join(format!("aster-profile-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let profile = EnvironmentProfile {
+        name: "构建".into(),
+        target: ExecutionTarget::Computer,
+        folder: Some(folder.clone()),
+        variables: Vec::new(),
+    };
+    create(&environments, profile.clone(), cx).unwrap();
+    select(&environments, EnvironmentSelection::Computer, cx).unwrap();
+    project.update(cx, |project, cx| project.restore(current.clone(), cx));
+    std::fs::remove_dir(&folder).unwrap();
+    assert!(select(&environments, EnvironmentSelection::Profile(0), cx).is_err());
+    let invalid = EnvironmentProfile {
+        name: "打包".into(),
+        ..profile
+    };
+    assert!(create(&environments, invalid, cx).is_err());
+    cx.read(|cx| {
+        let state = environments.read(cx);
+        assert_eq!(state.profiles.len(), 1);
+        assert_eq!(state.selected, EnvironmentSelection::Computer);
+        assert_eq!(project.read(cx).folder(), Some(current.as_path()));
     });
 }
 
@@ -1017,38 +1099,39 @@ fn invalid_profiles_and_unavailable_selections_leave_the_current_environment_unc
 ) {
     let project = cx.new(|_| Project::new());
     let environments = cx.new(|_| Environments::new(project));
-    environments.update(cx, |state, cx| {
+    environments.update(cx, |state, _| {
         state.distributions = vec!["Ubuntu".into()];
         state.discovery_finished = true;
-        let profile = EnvironmentProfile {
-            name: "Build".into(),
-            target: ExecutionTarget::Computer,
-            folder: None,
-            variables: Vec::new(),
+    });
+    let profile = EnvironmentProfile {
+        name: "Build".into(),
+        target: ExecutionTarget::Computer,
+        folder: None,
+        variables: Vec::new(),
+    };
+    create(&environments, profile.clone(), cx).unwrap();
+    for (name, target) in [
+        (" \u{3000} ", ExecutionTarget::Computer),
+        (" build ", ExecutionTarget::Computer),
+        ("Remote", ExecutionTarget::Wsl("Missing".into())),
+    ] {
+        let invalid = EnvironmentProfile {
+            name: name.into(),
+            target,
+            ..profile.clone()
         };
-        state.create_profile(profile.clone(), cx).unwrap();
-        for (name, target) in [
-            (" \u{3000} ", ExecutionTarget::Computer),
-            (" build ", ExecutionTarget::Computer),
-            ("Remote", ExecutionTarget::Wsl("Missing".into())),
-        ] {
-            let invalid = EnvironmentProfile {
-                name: name.into(),
-                target,
-                ..profile.clone()
-            };
-            assert!(state.create_profile(invalid, cx).is_err());
-            assert_eq!(state.profiles.len(), 1, "无效配置不得留下半成品");
-            assert_eq!(state.selected, EnvironmentSelection::Profile(0));
-            assert_eq!(state.label(), "Build");
-        }
-        for selection in [
-            EnvironmentSelection::Wsl("Missing".into()),
-            EnvironmentSelection::Profile(10),
-        ] {
-            state.select(selection, cx);
-            assert_eq!(state.selected, EnvironmentSelection::Profile(0));
-            assert_eq!(state.label(), "Build");
-        }
+        assert!(create(&environments, invalid, cx).is_err());
+    }
+    for selection in [
+        EnvironmentSelection::Wsl("Missing".into()),
+        EnvironmentSelection::Profile(10),
+    ] {
+        assert!(select(&environments, selection, cx).is_err());
+    }
+    cx.read(|cx| {
+        let state = environments.read(cx);
+        assert_eq!(state.profiles.len(), 1, "无效配置不得留下半成品");
+        assert_eq!(state.selected, EnvironmentSelection::Profile(0));
+        assert_eq!(state.label(), "Build");
     });
 }

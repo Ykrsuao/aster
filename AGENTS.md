@@ -23,7 +23,7 @@ Aster（`aster`）是 Rust 2021 + GPUI 桌面工作台，目前仅实现界面�
 | `cargo test` | 运行本项目测试 |
 | `cargo test edge_gesture::` | 按模块过滤测试 |
 
-Windows CI 执行 fmt、clippy、test、build；Linux CI 执行 clippy。此包没有 lib target，测试不要加 `--lib`。
+Windows CI 执行 fmt、clippy、根包测试、Windows 裁剪与组件库行为测试、build。Linux CI 执行 clippy。此包没有 lib target，测试不要加 `--lib`。
 
 ## 编码风格与命名
 

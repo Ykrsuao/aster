@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::*;
 
@@ -8,11 +11,18 @@ use crate::folder_picker::{pick_folder, FolderPicker, PickOutcome};
 /// 新目录加入工作区列表并在托盘选中;托盘图标此时变 ×,点它只清掉当前选择。
 /// 没有「项目」这层概念,也没有弹窗——一次点击 = 一次文件夹选择。
 pub struct Project {
-    folders: Vec<PathBuf>,
+    folders: Arc<Vec<PathBuf>>,
     folder: Option<PathBuf>,
     picking: bool,
+    request: u64,
     /// 内部依赖:生产走系统选择器,测试替换结局来源,仍执行同一条 pick 流程。
     picker: FolderPicker,
+}
+
+/// 磁盘检查结束后，由发起操作的界面确认是否仍需切换。
+pub(crate) struct FolderCheck {
+    request: u64,
+    folder: Result<Option<PathBuf>, SharedString>,
 }
 
 impl Project {
@@ -27,9 +37,61 @@ impl Project {
         self.folder.as_deref()
     }
 
-    /// 注册并选择一个有效目录;已登记的目录沿用首次添加时的路径写法。
+    /// 没有绑定目录的环境也要取代上一次请求，但保留当前目录。
+    pub fn check_folder(
+        &mut self,
+        folder: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<FolderCheck> {
+        self.request += 1;
+        let request = self.request;
+        let Some(path) = folder else {
+            return Task::ready(FolderCheck {
+                request,
+                folder: Ok(None),
+            });
+        };
+        if self.picking {
+            return Task::ready(FolderCheck {
+                request,
+                folder: Err("正在选择工作文件夹，请稍后重试".into()),
+            });
+        }
+        let folders = self.folders.clone();
+        cx.background_spawn(async move {
+            let folder = if path.is_dir() {
+                Ok(Some(original_path(&folders, path)))
+            } else {
+                Err("工作文件夹不可用，请检查目录后重试".into())
+            };
+            FolderCheck { request, folder }
+        })
+    }
+
+    pub fn apply_checked(
+        &mut self,
+        check: FolderCheck,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
+        if check.request != self.request {
+            return Err("工作文件夹选择已变更，请重新选择".into());
+        }
+        if let Some(folder) = check.folder? {
+            if self.register_and_select(folder) {
+                cx.notify();
+            }
+        }
+        Ok(())
+    }
+
+    /// 测试夹具同步设置初始状态，界面的磁盘检查走后台。
+    #[cfg(test)]
     pub fn restore(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        if !self.picking && folder.is_dir() && self.register_and_select(folder) {
+        self.request += 1;
+        if !self.picking
+            && folder.is_dir()
+            && self.register_and_select(original_path(&self.folders, folder))
+        {
             cx.notify();
         }
     }
@@ -48,39 +110,30 @@ impl Project {
         if self.picking {
             return;
         }
+        self.request += 1;
         let mut restored = Vec::new();
         for path in folders.into_iter().chain(selected.iter().cloned()) {
             if path.is_absolute() {
-                register_folder(&mut restored, path);
+                let path = original_path(&restored, path);
+                if !restored.contains(&path) {
+                    restored.push(path);
+                }
             }
         }
         let selected = selected
-            .filter(|path| path.is_dir())
-            .and_then(|path| restored.iter().find(|folder| same_folder(folder, &path)))
-            .cloned();
-        if self.folders != restored || self.folder != selected {
-            self.folders = restored;
+            .filter(|path| path.is_absolute() && path.is_dir())
+            .map(|path| original_path(&restored, path));
+        if *self.folders != restored || self.folder != selected {
+            self.folders = Arc::new(restored);
             self.folder = selected;
             cx.notify();
         }
     }
 
     /// 从文件夹行新建前选中对应目录。已选中也算成功,选择器进行中不能抢改托盘。
-    pub fn select_folder(&mut self, folder: &Path, cx: &mut Context<Self>) -> bool {
-        if self.picking {
-            return false;
-        }
-        let Some(folder) = self
-            .folders
-            .iter()
-            .find(|existing| same_folder(existing, folder))
-            .filter(|folder| folder.is_dir())
-            .cloned()
-        else {
-            return false;
-        };
-        self.restore(folder, cx);
-        true
+    pub fn select_folder(&mut self, check: FolderCheck, cx: &mut Context<Self>) -> bool {
+        matches!(&check.folder, Ok(Some(path)) if self.folders.contains(path))
+            && self.apply_checked(check, cx).is_ok()
     }
 
     pub fn new() -> Self {
@@ -91,9 +144,10 @@ impl Project {
     /// 测试替身从这里进来,重入保护、异步等待、结局落状态与通知都走同一条实现。
     pub(crate) fn with_picker(picker: FolderPicker) -> Self {
         Self {
-            folders: Vec::new(),
+            folders: Arc::default(),
             folder: None,
             picking: false,
+            request: 0,
             picker,
         }
     }
@@ -115,8 +169,17 @@ impl Project {
         }
 
         let picking = (self.picker)(window, self.folder.clone(), cx);
+        let folders = self.folders.clone();
         cx.spawn(async move |this, cx| {
-            let outcome = picking.await;
+            let outcome = match picking.await {
+                PickOutcome::Chosen(path) => {
+                    let path = cx
+                        .background_spawn(async move { original_path(&folders, path) })
+                        .await;
+                    PickOutcome::Chosen(path)
+                }
+                outcome => outcome,
+            };
             this.update(cx, |project, cx| {
                 if project.apply_outcome(outcome) {
                     cx.notify();
@@ -149,17 +212,21 @@ impl Project {
     }
 
     fn register_and_select(&mut self, folder: PathBuf) -> bool {
-        let previous_len = self.folders.len();
-        let folder = register_folder(&mut self.folders, folder);
-        let changed = self.folder.as_ref() != Some(&folder) || self.folders.len() != previous_len;
+        if self.folder.as_ref() == Some(&folder) {
+            return false;
+        }
+        if !self.folders.contains(&folder) {
+            Arc::make_mut(&mut self.folders).push(folder.clone());
+        }
         self.folder = Some(folder);
-        changed
+        true
     }
 
     fn begin_pick(&mut self) -> bool {
         if self.picking {
             false
         } else {
+            self.request += 1;
             self.picking = true;
             true
         }
@@ -174,6 +241,7 @@ impl Project {
         if self.picking {
             return;
         }
+        self.request += 1;
         if self.folder.is_some() {
             self.folder = None;
             cx.notify();
@@ -181,18 +249,7 @@ impl Project {
     }
 }
 
-fn register_folder(folders: &mut Vec<PathBuf>, folder: PathBuf) -> PathBuf {
-    if let Some(existing) = folders
-        .iter()
-        .find(|existing| same_folder(existing, &folder))
-    {
-        return existing.clone();
-    }
-    folders.push(folder.clone());
-    folder
-}
-
-fn same_folder(left: &Path, right: &Path) -> bool {
+fn original_path(folders: &[PathBuf], folder: PathBuf) -> PathBuf {
     // 规范路径只用于身份比较,显示与持久化保留用户首次选择的路径。
     // 已有路径可消掉 ..、符号链接与 Windows 长路径前缀;离线目录退回完整路径比较。
     fn identity(path: &Path) -> PathBuf {
@@ -203,7 +260,15 @@ fn same_folder(left: &Path, right: &Path) -> bool {
         }
         path
     }
-    identity(left) == identity(right)
+    if folders.is_empty() || folders.contains(&folder) {
+        return folder;
+    }
+    let key = identity(&folder);
+    folders
+        .iter()
+        .find(|path| identity(path) == key)
+        .cloned()
+        .unwrap_or(folder)
 }
 
 #[cfg(test)]

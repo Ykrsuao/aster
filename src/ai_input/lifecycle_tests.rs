@@ -667,6 +667,10 @@ fn directory_and_environment_changes_replace_empty_preparation_together(cx: &mut
     fixture.connect();
     fixture.draft("目录切换也要保留");
     let current_workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let check = fixture.project.update(cx, |project, cx| {
+        project.check_folder(Some(current_workspace.clone()), cx)
+    });
+    let check = cx.foreground_executor().block_test(check);
     fixture.visual.update(|_, cx| {
         fixture
             .input
@@ -682,6 +686,7 @@ fn directory_and_environment_changes_replace_empty_preparation_together(cx: &mut
                             folder: Some(current_workspace.clone()),
                             variables: vec![("ASTER_TEST_PROFILE".into(), "changed".into())],
                         },
+                        check,
                         cx,
                     )
                     .unwrap();

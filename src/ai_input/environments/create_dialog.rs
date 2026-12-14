@@ -58,10 +58,10 @@ pub(super) fn open(environments: WeakEntity<Environments>, window: &mut Window, 
                 confirm.update(cx, |form, cx| {
                     if form.editing_variables {
                         form.finish_variables(window, cx);
-                        false
                     } else {
-                        form.submit(window, cx)
+                        form.submit(window, cx);
                     }
+                    false
                 })
             })
             .on_close(move |_, _, cx| close.update(cx, |form, _| form.closed = true))
@@ -79,7 +79,7 @@ struct EnvironmentForm {
     variables_focus: FocusHandle,
     error: Option<SharedString>,
     picking: bool,
-    submitted: bool,
+    submitting: bool,
     closed: bool,
 }
 
@@ -101,9 +101,7 @@ impl EnvironmentForm {
             window,
             |form, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => {
-                    if form.submit(window, cx) {
-                        window.close_dialog(cx);
-                    }
+                    form.submit(window, cx);
                 }
                 InputEvent::Change => {
                     form.error = None;
@@ -134,7 +132,7 @@ impl EnvironmentForm {
             variables_focus: cx.focus_handle(),
             error: None,
             picking: false,
-            submitted: false,
+            submitting: false,
             closed: false,
         }
     }
@@ -142,14 +140,14 @@ impl EnvironmentForm {
     fn can_submit(&self, cx: &App) -> bool {
         !self.picking
             && !self.editing_variables
-            && !self.submitted
+            && !self.submitting
             && !self.closed
             && !self.name.read(cx).value().trim().is_empty()
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_submit(cx) {
-            return false;
+            return;
         }
         let variables = match parse_variables(&self.variables.read(cx).value()) {
             Ok(variables) => variables,
@@ -158,7 +156,7 @@ impl EnvironmentForm {
                 self.variables.focus_handle(cx).focus(window, cx);
                 self.error = Some(error);
                 cx.notify();
-                return false;
+                return;
             }
         };
         let profile = EnvironmentProfile {
@@ -167,22 +165,47 @@ impl EnvironmentForm {
             folder: self.folder.clone(),
             variables,
         };
-        match self.environments.update(cx, |environments, cx| {
-            environments.create_profile(profile, cx)
-        }) {
-            Ok(Ok(())) => {
-                self.submitted = true;
-                true
-            }
-            result => {
-                self.error = Some(match result {
-                    Ok(Err(error)) => error,
-                    _ => "环境选择器已关闭，请重新打开表单。".into(),
-                });
-                cx.notify();
-                false
-            }
-        }
+        let Some(environments) = self.environments.upgrade() else {
+            self.error = Some("环境选择器已关闭，请重新打开表单。".into());
+            cx.notify();
+            return;
+        };
+        let check = environments
+            .read(cx)
+            .project
+            .clone()
+            .update(cx, |project, cx| {
+                project.check_folder(profile.folder.clone(), cx)
+            });
+        self.submitting = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let check = check.await;
+            _ = this.update_in(cx, |form, window, cx| {
+                // 校验期间允许取消，关闭的表单不能写入目录或关掉下一轮弹窗。
+                if form.closed {
+                    return;
+                }
+                form.submitting = false;
+                match form
+                    .environments
+                    .update(cx, |state, cx| state.create_profile(profile, check, cx))
+                {
+                    Ok(Ok(())) => {
+                        form.closed = true;
+                        window.close_dialog(cx);
+                    }
+                    result => {
+                        form.error = Some(match result {
+                            Ok(Err(error)) => error,
+                            _ => "环境选择器已关闭，请重新打开表单。".into(),
+                        });
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn edit_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,7 +235,7 @@ impl EnvironmentForm {
     }
 
     fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picking || self.closed || self.submitted {
+        if self.picking || self.closed || self.submitting {
             return;
         }
         let picking = pick_folder(window, self.folder.clone(), cx);
@@ -223,7 +246,7 @@ impl EnvironmentForm {
             _ = this.update_in(cx, |form, _, cx| {
                 form.picking = false;
                 // 选择器可晚于取消返回；不能回写新一轮表单或共享工作文件夹。
-                if form.closed || form.submitted {
+                if form.closed || form.submitting {
                     return;
                 }
                 match outcome {
@@ -260,7 +283,7 @@ impl EnvironmentForm {
             .h(px(FIELD_HEIGHT))
             .px(px(FORM_INSET))
             .rounded(px(CARD_RADIUS))
-            .disabled(self.picking)
+            .disabled(self.picking || self.submitting)
             .child(
                 h_flex()
                     .w_full()
@@ -297,7 +320,7 @@ impl EnvironmentForm {
                                         _ = form.update(cx, |form, cx| {
                                             if form.target != target
                                                 && !form.closed
-                                                && !form.submitted
+                                                && !form.submitting
                                             {
                                                 form.target = target.clone();
                                                 form.folder = None;
@@ -386,7 +409,7 @@ impl EnvironmentForm {
                         .child(
                             Input::new(&self.name)
                                 .aria_label("环境名称")
-                                .disabled(self.picking)
+                                .disabled(self.picking || self.submitting)
                                 .focus_bordered(false)
                                 // Input 的 h 只作用于多行输入；单行用布局约束固定高度。
                                 .min_h(px(FIELD_HEIGHT))
@@ -412,7 +435,7 @@ impl EnvironmentForm {
                                 h_flex().w_full().justify_between().child("文件夹").child(
                                     activate(
                                         button("code-environment-folder", "添加文件夹", colors, cx)
-                                            .disabled(self.picking)
+                                            .disabled(self.picking || self.submitting)
                                             .child(
                                                 h_flex()
                                                     .gap(px(NAV_ITEM_INSET * 2.))
@@ -465,7 +488,7 @@ impl EnvironmentForm {
                     .child(activate(
                         button("code-environment-variables", "环境变量", colors, cx)
                             .track_focus(&self.variables_focus)
-                            .disabled(self.picking)
+                            .disabled(self.picking || self.submitting)
                             .w_full()
                             .h(px(FORM_LINE_H * 2.
                                 + NAV_ITEM_INSET * 7.
@@ -573,16 +596,16 @@ impl EnvironmentForm {
                     .child(activate(
                         primary_button(
                             "code-environment-create",
-                            "创建环境",
+                            if self.submitting {
+                                "正在检查…"
+                            } else {
+                                "创建环境"
+                            },
                             self.can_submit(cx),
                             colors,
                             cx,
                         ),
-                        cx.listener(|form, _, window, cx| {
-                            if form.submit(window, cx) {
-                                window.close_dialog(cx);
-                            }
-                        }),
+                        cx.listener(|form, _, window, cx| form.submit(window, cx)),
                     ))
             })
     }
@@ -737,7 +760,35 @@ fn parse_variables(value: &str) -> Result<Vec<(SharedString, SharedString)>, Sha
 
 #[cfg(test)]
 mod tests {
-    use super::parse_variables;
+    use super::{parse_variables, EnvironmentForm, Environments};
+    use crate::project::Project;
+    use gpui::{AppContext as _, TestAppContext};
+
+    #[gpui::test]
+    fn cancelled_folder_validation_cannot_commit_a_profile(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let project = cx.new(|_| Project::new());
+        let environments = cx.new(|_| Environments::new(project.clone()));
+        let visual = cx.add_empty_window();
+        let form = visual.update(|window, cx| {
+            let form = cx.new(|cx| EnvironmentForm::new(environments.downgrade(), window, cx));
+            form.update(cx, |form, cx| {
+                form.name
+                    .update(cx, |name, cx| name.set_value("构建", window, cx));
+                form.folder = Some(std::env::temp_dir());
+                form.submit(window, cx);
+                assert!(!form.can_submit(cx));
+                form.closed = true;
+            });
+            form
+        });
+        visual.run_until_parked();
+        visual.read(|cx| {
+            assert!(form.read(cx).closed);
+            assert!(environments.read(cx).profiles.is_empty());
+            assert!(project.read(cx).folders().is_empty());
+        });
+    }
 
     #[test]
     fn variable_values_keep_spaces_equals_and_empty_values() {

@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -96,6 +96,14 @@ fn folders(project: &Entity<Project>, cx: &TestAppContext) -> Vec<PathBuf> {
 
 fn selected(project: &Entity<Project>, cx: &TestAppContext) -> Option<PathBuf> {
     project.read_with(cx, |project, _| project.folder().map(ToOwned::to_owned))
+}
+
+fn select(project: &Entity<Project>, path: &Path, cx: &mut TestAppContext) -> bool {
+    let check = project.update(cx, |project, cx| {
+        project.check_folder(Some(path.to_owned()), cx)
+    });
+    let check = cx.foreground_executor().block_test(check);
+    project.update(cx, |project, cx| project.select_folder(check, cx))
 }
 
 struct WorkspaceDirectory(PathBuf);
@@ -428,21 +436,21 @@ fn selecting_a_registered_folder_uses_its_original_path_and_respects_the_pending
 
     let mut notifications = cx.notifications(&project);
     let alias = first.join("..").join("first");
-    assert!(project.update(cx, |project, cx| project.select_folder(&alias, cx)));
+    assert!(select(&project, &alias, cx));
     assert_eq!(selected(&project, cx), Some(first.clone()));
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
-    assert!(project.update(cx, |project, cx| project.select_folder(&first, cx)));
+    assert!(select(&project, &first, cx));
     assert_eq!(notifications.next().now_or_never(), None);
 
     for path in [&unregistered, &offline] {
-        assert!(!project.update(cx, |project, cx| project.select_folder(path, cx)));
+        assert!(!select(&project, path, cx));
         assert_eq!(selected(&project, cx), Some(first.clone()));
     }
     assert_eq!(notifications.next().now_or_never(), None);
 
     pick(&project, &mut visual);
     let pending = picker.next_request();
-    assert!(!project.update(cx, |project, cx| project.select_folder(&second, cx)));
+    assert!(!select(&project, &second, cx));
     project.update(cx, |project, cx| {
         project.restore(second.clone(), cx);
         project.restore_folders(vec![unregistered.clone()], Some(second.clone()), cx);
@@ -456,7 +464,7 @@ fn selecting_a_registered_folder_uses_its_original_path_and_respects_the_pending
     cx.run_until_parked();
 
     project.update(cx, |project, cx| project.clear(cx));
-    assert!(project.update(cx, |project, cx| project.select_folder(&second, cx)));
+    assert!(select(&project, &second, cx));
     assert_eq!(selected(&project, cx), Some(second));
     project.update(cx, |project, cx| project.restore(alias, cx));
     assert_eq!(selected(&project, cx), Some(first));
@@ -465,6 +473,30 @@ fn selecting_a_registered_folder_uses_its_original_path_and_respects_the_pending
     assert_eq!(selected(&project, cx), Some(unregistered.clone()));
     assert_eq!(folders(&project, cx).len(), 4);
     assert_eq!(folders(&project, cx).last(), Some(&unregistered));
+}
+
+#[gpui::test]
+fn a_late_folder_check_cannot_undo_a_newer_choice_or_clear(cx: &mut TestAppContext) {
+    let directory = WorkspaceDirectory::new();
+    let first = directory.create("first");
+    let second = directory.create("second");
+    let (project, _, _) = setup(cx);
+    project.update(cx, |project, cx| {
+        project.restore_folders(vec![first.clone(), second.clone()], None, cx);
+    });
+    for clear in [false, true] {
+        let pending = project.update(cx, |project, cx| {
+            project.check_folder(Some(first.clone()), cx)
+        });
+        if clear {
+            project.update(cx, |project, cx| project.clear(cx));
+        } else {
+            assert!(select(&project, &second, cx));
+        }
+        let late = cx.foreground_executor().block_test(pending);
+        assert!(!project.update(cx, |project, cx| project.select_folder(late, cx)));
+        assert_eq!(selected(&project, cx), (!clear).then(|| second.clone()));
+    }
 }
 
 #[cfg(windows)]

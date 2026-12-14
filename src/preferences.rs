@@ -6,14 +6,23 @@ use gpui::{App, Global};
 pub enum SendShortcut {
     #[default]
     Enter,
-    CtrlEnter,
+    ModifiedEnter,
+}
+
+/// 与组件库输入框的默认绑定一致。
+pub const fn editor_key(ctrl: &'static str, cmd: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        cmd
+    } else {
+        ctrl
+    }
 }
 
 impl SendShortcut {
     pub fn label(self) -> &'static str {
         match self {
             Self::Enter => "Enter",
-            Self::CtrlEnter => "Ctrl + Enter",
+            Self::ModifiedEnter => editor_key("Ctrl + Enter", "Cmd + Enter"),
         }
     }
 }

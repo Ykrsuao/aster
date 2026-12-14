@@ -24,6 +24,7 @@ const PANEL_SECTION_GAP: f32 = 24.;
 const LIST_LINE_H: f32 = 18.;
 
 /// 工作区文件夹的值快照,用于组装本帧元素与点击闭包。
+#[derive(Default)]
 pub(super) struct HistoryView {
     workspaces: Vec<WorkspaceView>,
 }

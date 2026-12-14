@@ -3,7 +3,8 @@
 use gpui_component::{
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    Side,
+    notification::Notification,
+    Side, WindowExt as _,
 };
 
 use super::*;
@@ -48,7 +49,9 @@ pub(in crate::ai_input) fn environment_menu(
         // 订阅跟随这次弹层释放，避免长期环境实体与临时查询相互保留。
         cx.on_release(move |_, _| drop((on_query, on_environments)))
             .detach();
-        environments.update(cx, |environments, cx| environments.discover(cx));
+        environments.update(cx, |environments, cx| {
+            environments.discover(wsl::installed, cx)
+        });
 
         // DropdownMenu 先取得焦点，再把本次新建的搜索框聚焦；重绘不能反复抢焦点。
         let focus = search.downgrade();
@@ -90,8 +93,8 @@ fn contents(
                 &[profile.name.as_ref(), profile.target.label().as_ref()],
             )
         })
-        .map(|(index, profile)| (index, profile.clone()))
         .collect();
+    let has_profiles = !profiles.is_empty();
     let show_local = matches_query(
         &query,
         &["此计算机", "此电脑", "本地", "This computer", "Local"],
@@ -150,12 +153,12 @@ fn contents(
             None,
         ));
     }
-    if !profiles.is_empty() {
+    if has_profiles {
         if show_local {
             menu = menu.separator();
         }
         menu = menu.label("已保存的环境");
-        for (index, profile) in &profiles {
+        for (index, profile) in profiles {
             let detail = if profile.variables.is_empty() {
                 profile.target.label()
             } else {
@@ -170,7 +173,7 @@ fn contents(
                 format!("code-environment-profile-{index}").into(),
                 profile.name.clone(),
                 Some(profile.target.icon()),
-                EnvironmentSelection::Profile(*index),
+                EnvironmentSelection::Profile(index),
                 &selected,
                 environments,
                 Some(detail),
@@ -178,7 +181,7 @@ fn contents(
         }
     }
     if show_wsl {
-        if show_local || !profiles.is_empty() {
+        if show_local || has_profiles {
             menu = menu.separator();
         }
         let source = environments.clone();
@@ -206,7 +209,7 @@ fn contents(
             menu
         });
     }
-    if !show_local && !show_wsl && profiles.is_empty() {
+    if !show_local && !show_wsl && !has_profiles {
         menu = menu.item(
             PopupMenuItem::element(|_, cx| {
                 div()
@@ -290,10 +293,20 @@ fn environment_item(
                 )
             })
     })
-    .on_click(move |_, _, cx| {
-        _ = environments.update(cx, |environments, cx| {
+    .on_click(move |_, window, cx| {
+        if let Ok(result) = environments.update(cx, |environments, cx| {
             environments.select(selection.clone(), cx)
-        });
+        }) {
+            window
+                .spawn(cx, async move |cx| {
+                    if let Err(message) = result.await {
+                        _ = cx.update(|window, cx| {
+                            window.push_notification(Notification::error(message), cx)
+                        });
+                    }
+                })
+                .detach();
+        }
     })
 }
 

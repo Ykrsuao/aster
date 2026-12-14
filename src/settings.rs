@@ -3,6 +3,7 @@
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
+    dialog::Cancel,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::{Scrollbar, ScrollbarMode, ScrollbarMotion},
@@ -32,16 +33,24 @@ pub fn init(cx: &mut App) {
         cx.defer(move |cx| {
             _ = parent.update(cx, |_, window, cx| {
                 // 快捷键也可能从展开的菜单触发，先归还焦点再激活独立窗口。
-                let cancel = cx
-                    .build_action("ui::Cancel", None)
-                    .expect("组件库必须注册关闭弹层的动作");
-                window.dispatch_action(cancel, cx);
+                dismiss_focused_menu(window, cx);
                 window.defer(cx, |window, cx| {
                     open(window, cx);
                 });
             });
         });
     });
+}
+
+fn dismiss_focused_menu(window: &mut Window, cx: &mut App) {
+    // 表单弹窗也处理 Cancel，只在当前窗口的焦点属于菜单时派发。
+    if window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("PopupMenu"))
+    {
+        window.dispatch_action(Box::new(Cancel), cx);
+    }
 }
 
 const WINDOW_W: f32 = 900.;
@@ -292,6 +301,13 @@ struct SettingsWindow {
 impl SettingsWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         theme::observe_system_appearance(window);
+        // 菜单的手势拦截由所有窗口共享，切回主窗口时要及时释放。
+        cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                dismiss_focused_menu(window, cx);
+            }
+        })
+        .detach();
         cx.observe_global::<Preferences>(|_, cx| cx.notify())
             .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置"));

@@ -31,7 +31,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/aster.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
-- **CI 在 `.github/workflows/ci.yml`**(2026-09-05 加),两个 job:**Windows** 依次跑 `cargo fmt --check` / `clippy --all-targets -- -D warnings` / `test` / `build`(真的链一次 exe——check 与 clippy 都不链接,MSVC 与 embed 资源的问题只有这一步能抓);**Linux** 只跑 clippy,存在理由只有一个:让 `folder_picker.rs` 里 `cfg(not(target_os = "windows"))` 那条分支真正被编译一次(见该文件头注释)。所以「`cargo check` 零警告」这条验收线**已经从习惯变成闸门**,改动落地前至少本地跑一遍 fmt 与 clippy;`rust-toolchain.toml` 显式列了 `clippy` + `rustfmt` 两个 component 就是为它俩。
+- **CI 在 `.github/workflows/ci.yml`**。Windows 依次检查格式、所有目标的 clippy 零警告、根包测试、原生圆角裁剪和组件库行为，最后链接可执行文件。组件库测试通过 `scripts/vendor-test.sh` 在 `.local/` 的独立副本中运行，保留原清单和锁文件。Linux 只跑 clippy，覆盖 `folder_picker.rs` 的非 Windows 分支。工具链、clippy 与 rustfmt 版本由 `rust-toolchain.toml` 统一指定。
 
 ### Windows 构建环境
 

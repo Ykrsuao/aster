@@ -776,34 +776,16 @@ mod tests {
     #[test]
     fn the_send_arrow_has_equal_ink_on_both_sides() {
         use gpui::AssetSource as _;
-        use resvg::{tiny_skia, usvg};
 
         let data = super::Assets.load(icons::ARROW_UP).unwrap().unwrap();
-        let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).unwrap();
         let size = icons::box_px(icons::ARROW_UP) as u32;
-        let hi = size * 2;
-        let mut raster = tiny_skia::Pixmap::new(hi, hi).unwrap();
-        let scale = hi as f32 / tree.size().width();
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(scale, scale),
-            &mut raster.as_mut(),
-        );
-        let coverage = |x: u32, y: u32| {
-            let mut sum = 0.;
-            for dy in 0..2 {
-                for dx in 0..2 {
-                    sum += f32::from(raster.pixel(x * 2 + dx, y * 2 + dy).unwrap().alpha());
-                }
-            }
-            sum / (4. * 255.)
-        };
+        let coverage = raster_coverage(&data, size);
         let mut total_ink = 0.;
         let mut weighted_x = 0.;
         for y in 0..size {
             for x in 0..size {
-                let ink = coverage(x, y);
-                let mirrored = coverage(size - 1 - x, y);
+                let ink = coverage[(y * size + x) as usize];
+                let mirrored = coverage[(y * size + size - 1 - x) as usize];
                 assert!(
                     (ink - mirrored).abs() < 0.02,
                     "箭头左右墨量不对称:({x},{y}) 为 {ink},镜像侧为 {mirrored}"

@@ -242,9 +242,9 @@ impl AiInput {
                 shift: false,
             } = ev
             {
-                // 保持 submit_on_enter 开启，避免 Ctrl+Enter 在空草稿中先插入换行。
+                // 保持 submit_on_enter 开启，避免发送组合键在空草稿中先插入换行。
                 // replace 同时处理光标与选区，让普通 Enter 保留正常编辑语义。
-                if Preferences::send_shortcut(cx) == SendShortcut::CtrlEnter && !secondary {
+                if Preferences::send_shortcut(cx) == SendShortcut::ModifiedEnter && !secondary {
                     state.update(cx, |state, cx| state.replace("\n", window, cx));
                 } else {
                     submit_draft(state, window, cx);
@@ -946,6 +946,7 @@ mod tests {
 
     #[gpui::test]
     fn send_shortcuts_keep_shift_enter_and_replace_the_selection(cx: &mut TestAppContext) {
+        use crate::preferences::editor_key;
         let (input, mut visual) = input_card(cx);
         let state = visual.update(|window, cx| {
             window.replace_root(cx, |window, cx| Root::new(input.clone(), window, cx));
@@ -955,21 +956,22 @@ mod tests {
             state
         });
 
-        for shortcut in [SendShortcut::Enter, SendShortcut::CtrlEnter] {
+        let send = editor_key("ctrl-enter", "cmd-enter");
+        for shortcut in [SendShortcut::Enter, SendShortcut::ModifiedEnter] {
             visual.update(|window, cx| {
                 Preferences::set_send_shortcut(shortcut, cx);
                 state.update(cx, |state, cx| state.set_value("第一行", window, cx));
             });
             visual.simulate_keystrokes("end shift-enter");
             visual.read(|cx| assert_eq!(state.read(cx).value(), "第一行\n"));
-            visual.simulate_keystrokes("ctrl-enter");
+            visual.simulate_keystrokes(send);
             visual.read(|cx| assert_eq!(state.read(cx).value(), ""));
         }
 
         visual.simulate_input("替换所选文字");
-        visual.simulate_keystrokes("ctrl-a enter");
+        visual.simulate_keystrokes(editor_key("ctrl-a enter", "cmd-a enter"));
         visual.read(|cx| assert_eq!(state.read(cx).value(), "\n"));
-        visual.simulate_keystrokes("ctrl-enter");
+        visual.simulate_keystrokes(send);
         visual.read(|cx| assert_eq!(state.read(cx).value(), "\n"));
         visual.update(|_, cx| Preferences::set_send_shortcut(SendShortcut::Enter, cx));
         visual.simulate_input("继续输入");

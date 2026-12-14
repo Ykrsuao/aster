@@ -12,7 +12,7 @@ use gpui_component::{
 use super::{icon, SettingsPage, CONTENT_INSET, CONTROL_H, INSET, SETTING_LINE_H};
 use crate::assets::icons;
 use crate::chrome::{NAV_ITEM_INSET, TEXT_SIZE};
-use crate::preferences::{Preferences, SendShortcut};
+use crate::preferences::{editor_key, Preferences, SendShortcut};
 use crate::theme::{self, ThemeChoice};
 
 /// 分组的标题、正文与定位一起登记；导航直接读同一份顺序，不再维护第二份标题名单。
@@ -427,7 +427,7 @@ fn general_page(content: PageContent) -> PageContent {
             )
             .accessibility_label(format!("发送快捷键：{}", shortcut.label()))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                [SendShortcut::Enter, SendShortcut::CtrlEnter]
+                [SendShortcut::Enter, SendShortcut::ModifiedEnter]
                     .into_iter()
                     .fold(menu.min_w(px(INSET * 10.)), |menu, choice| {
                         menu.item(
@@ -443,7 +443,10 @@ fn general_page(content: PageContent) -> PageContent {
                 "发送快捷键",
                 match shortcut {
                     SendShortcut::Enter => "按 Enter 发送消息，Shift + Enter 换行。",
-                    SendShortcut::CtrlEnter => "按 Ctrl + Enter 发送消息，Enter 换行。",
+                    SendShortcut::ModifiedEnter => editor_key(
+                        "按 Ctrl + Enter 发送消息，Enter 换行。",
+                        "按 Cmd + Enter 发送消息，Enter 换行。",
+                    ),
                 },
                 picker,
                 colors,
@@ -753,7 +756,7 @@ fn color_value(color: u32, colors: &theme::Palette) -> Div {
 
 fn shortcuts_rows(colors: &'static theme::Palette, cx: &App) -> Div {
     let send = Preferences::send_shortcut(cx);
-    let newline = if send == SendShortcut::CtrlEnter {
+    let newline = if send == SendShortcut::ModifiedEnter {
         "Enter / Shift + Enter"
     } else {
         "Shift + Enter"
@@ -762,10 +765,26 @@ fn shortcuts_rows(colors: &'static theme::Palette, cx: &App) -> Div {
         [
             ("发送消息", "提交当前输入的消息。", send.label()),
             ("换行", "在消息中插入新的一行。", newline),
-            ("全选", "选中输入框中的全部文字。", "Ctrl + A"),
-            ("复制", "复制选中的文字。", "Ctrl + C"),
-            ("粘贴", "将剪贴板内容粘贴到输入框。", "Ctrl + V"),
-            ("撤销", "撤销上一次编辑。", "Ctrl + Z"),
+            (
+                "全选",
+                "选中输入框中的全部文字。",
+                editor_key("Ctrl + A", "Cmd + A"),
+            ),
+            (
+                "复制",
+                "复制选中的文字。",
+                editor_key("Ctrl + C", "Cmd + C"),
+            ),
+            (
+                "粘贴",
+                "将剪贴板内容粘贴到输入框。",
+                editor_key("Ctrl + V", "Cmd + V"),
+            ),
+            (
+                "撤销",
+                "撤销上一次编辑。",
+                editor_key("Ctrl + Z", "Cmd + Z"),
+            ),
             ("关闭菜单", "关闭当前打开的下拉菜单。", "Esc"),
         ]
         .into_iter()

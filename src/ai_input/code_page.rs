@@ -181,9 +181,11 @@ pub(super) fn context_bar(
     let environment_path = environments.read(cx).target().icon();
     let environment = control("code-environment-picker", "选择环境", colors, cx)
         .accessibility_label(environment_label.clone())
-        .flex_none()
+        .min_w_0()
+        .flex_shrink_1()
         .child(
             h_flex()
+                .min_w_0()
                 .gap(px(CONTROL_LABEL_GAP))
                 .text_size(px(TEXT_SIZE))
                 .line_height(px(TEXT_LINE_H))
@@ -199,8 +201,10 @@ pub(super) fn context_bar(
                 .child(
                     div()
                         .debug_selector(|| "code-current-environment".into())
+                        .min_w_0()
                         .max_w(px(SETUP_MAX_W / 2.))
                         .overflow_hidden()
+                        .whitespace_nowrap()
                         .text_ellipsis()
                         .child(environment_label),
                 ),
@@ -223,8 +227,13 @@ pub(super) fn context_bar(
                 .min_w_0()
                 .gap(px(NAV_ITEM_INSET))
                 .child(
-                    h_flex()
-                        .flex_none()
+                    // 纵向容器让菜单锚点横向贴合剩余空间，长名称只在按钮内截断。
+                    v_flex()
+                        .min_w(px(icons::box_px(icons::PLUS_ATTACHMENT)
+                            + CONTROL_LABEL_GAP
+                            + NAV_ITEM_INSET * 2.
+                            + TEXT_SIZE * 2.))
+                        .flex_shrink_1()
                         // 菜单与触发控件一起抵消命中内衬，保持图标中轴及弹层左缘对齐。
                         .ml(px(-NAV_ITEM_INSET))
                         .child(environment_menu(
@@ -243,7 +252,11 @@ pub(super) fn context_bar(
                         colors,
                         cx,
                     )
-                    .min_w_0()
+                    // 窄窗口也要给目录图标和两个字留出空间。
+                    .min_w(px(icons::box_px(icons::FOLDER_TRAY)
+                        + CONTROL_LABEL_GAP
+                        + NAV_ITEM_INSET * 2.
+                        + TEXT_SIZE * 2.))
                     .flex_shrink_1(),
                 ),
         )

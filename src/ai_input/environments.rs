@@ -8,7 +8,7 @@ use gpui_component::{h_flex, Icon};
 
 use crate::assets::icons;
 use crate::chrome::{NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE};
-use crate::project::Project;
+use crate::project::{FolderCheck, Project};
 use crate::theme;
 
 mod create_dialog;
@@ -100,22 +100,45 @@ impl Environments {
         }
     }
 
-    fn select(&mut self, selection: EnvironmentSelection, cx: &mut Context<Self>) {
+    fn select(
+        &mut self,
+        selection: EnvironmentSelection,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), SharedString>> {
         let folder = match &selection {
-            EnvironmentSelection::Computer => None,
-            EnvironmentSelection::Wsl(name) if self.distributions.contains(name) => None,
             EnvironmentSelection::Profile(index) => {
-                let Some(profile) = self.profiles.get(*index) else {
-                    return;
-                };
-                profile.folder.clone()
+                self.profiles.get(*index).and_then(|p| p.folder.clone())
             }
-            EnvironmentSelection::Wsl(_) => return,
+            _ => None,
         };
-        if let Some(folder) = folder {
-            self.project
-                .update(cx, |project, cx| project.restore(folder, cx));
-        }
+        let check = self
+            .project
+            .update(cx, |project, cx| project.check_folder(folder, cx));
+        cx.spawn(async move |this, cx| {
+            let check = check.await;
+            this.update(cx, |state, cx| {
+                let available = match &selection {
+                    EnvironmentSelection::Computer => true,
+                    EnvironmentSelection::Wsl(name) => state.distributions.contains(name),
+                    EnvironmentSelection::Profile(index) => state
+                        .profiles
+                        .get(*index)
+                        .is_some_and(|profile| state.target_available(&profile.target)),
+                };
+                if !available {
+                    return Err("所选运行位置不可用，请重新选择".into());
+                }
+                state
+                    .project
+                    .update(cx, |project, cx| project.apply_checked(check, cx))?;
+                state.set_selected(selection, cx);
+                Ok(())
+            })
+            .unwrap_or(Ok(()))
+        })
+    }
+
+    fn set_selected(&mut self, selection: EnvironmentSelection, cx: &mut Context<Self>) {
         if self.selected != selection {
             self.selected = selection;
             cx.notify();
@@ -125,6 +148,7 @@ impl Environments {
     pub(super) fn create_profile(
         &mut self,
         mut profile: EnvironmentProfile,
+        check: FolderCheck,
         cx: &mut Context<Self>,
     ) -> Result<(), SharedString> {
         let name = profile.name.trim();
@@ -134,37 +158,40 @@ impl Environments {
         if !self.target_available(&profile.target) {
             return Err("所选运行位置不可用，请重新选择".into());
         }
+        let key = name.to_lowercase();
         if self
             .profiles
             .iter()
-            .any(|existing| existing.name.to_lowercase() == name.to_lowercase())
+            .any(|existing| existing.name.to_lowercase() == key)
         {
             return Err("已有同名环境，请换一个名称".into());
         }
+        self.project
+            .update(cx, |project, cx| project.apply_checked(check, cx))?;
         profile.name = name.to_owned().into();
         let index = self.profiles.len();
         self.profiles.push(profile);
-        self.select(EnvironmentSelection::Profile(index), cx);
+        self.set_selected(EnvironmentSelection::Profile(index), cx);
         Ok(())
     }
 
     /// 注册表枚举只读取发行版名称，不唤醒 WSL；后台返回只通知仍存在的实体。
-    fn discover(&mut self, cx: &mut Context<Self>) {
+    fn discover(&mut self, installed: fn() -> Result<Vec<String>, String>, cx: &mut Context<Self>) {
         if self.discovering || self.discovery_finished {
             return;
         }
         self.discovering = true;
+        self.discovery_error = None;
         cx.notify();
-        let read = cx.background_executor().spawn(async { wsl::installed() });
+        let read = cx.background_spawn(async move { installed() });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             _ = this.update(cx, |environments, cx| {
                 environments.discovering = false;
-                environments.discovery_finished = true;
                 match result {
                     Ok(names) => {
+                        environments.discovery_finished = true;
                         environments.distributions = names.into_iter().map(Into::into).collect();
-                        environments.discovery_error = None;
                     }
                     Err(error) => environments.discovery_error = Some(error.into()),
                 }

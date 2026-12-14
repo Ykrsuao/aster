@@ -61,8 +61,11 @@ flowchart LR
 
 首版不自动重放失败请求。断线时保留已有消息并恢复尚无替代草稿的输入；仅有未发送消息时允许使用原配置重新连接，重连保留这些消息且只做准备。消息进入传输队列后即视为可能已有远端历史，错误或取消不回滚这一事实；断线后须通过新建会话重新开始。Agent 保存工作目录内的历史，桌面暂未提供历史加载，因此切勿把“新建”误作恢复连接。
 
-## 验证入口
+## 恢复接入后的验证入口
 
-普通 `cargo test` 使用模拟协议与真实 GPUI 调度，另含本地进程退出时管道排空的回归测试。Conversation 从应用装配处注入，整窗及环境菜单测试替换连接，避免自动准备启动真实 Agent。`ITERATIONS=50 cargo test ai_input::lifecycle_tests` 可复跑界面调度种子；PowerShell 按仓库指南设置并清除环境变量。
+当前二进制未编译 Agent、Conversation 和对应的生命周期测试。`cargo test` 与 `cargo test -- --ignored` 都不会运行这些用例。按名称过滤后若显示 0 项测试，说明没有验证这条流程。
 
-安装相邻 aster-agent 的 ACP 依赖后，可单独运行 `cargo test native_agent_round_trip_and_execution_approval -- --ignored --nocapture`。该测试通过真实 Python 进程与确定性假模型，核对提前准备的空会话不会出现在历史中、输入前没有回复或审批，以及执行代码后只允许一次；不访问用户配置的模型，产物位于 `.local/agent-smoke/protocol/`。
+以下命令仅供恢复模块、依赖与测试装配后使用。先用 `cargo test -- --list` 确认对应名称已出现，再运行保留的测试。
+
+- `ITERATIONS=50 cargo test ai_input::lifecycle_tests` 用模拟协议与 GPUI 调度验证草稿交接。PowerShell 按仓库指南设置并清除环境变量。
+- 安装相邻 aster-agent 的 ACP 依赖后，`cargo test native_agent_round_trip_and_execution_approval -- --ignored --nocapture` 用真实 Python 进程和确定性假模型核对会话历史与执行审批，产物位于 `.local/agent-smoke/protocol/`。

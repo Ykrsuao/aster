@@ -195,12 +195,26 @@ impl SidebarPanel {
     /// 文件夹行的新建:把该目录选为工作文件夹(托盘随之更新),并亮起新建入口。
     /// 选择器进行中或目录已离线时什么都不做。
     fn new_workspace_chat(&mut self, workspace: &Path, cx: &mut Context<Self>) {
-        let selected = self
-            .project
-            .update(cx, |project, cx| project.select_folder(workspace, cx));
-        if selected {
-            self.select_entry(PanelEntry::NewChat, cx);
-        }
+        let check = self.project.update(cx, |project, cx| {
+            project.check_folder(Some(workspace.to_owned()), cx)
+        });
+        let mode = self.mode_switch.read(cx);
+        let origin = (mode.current(), mode.selected());
+        cx.spawn(async move |this, cx| {
+            let check = check.await;
+            _ = this.update(cx, |panel, cx| {
+                let mode = panel.mode_switch.read(cx);
+                if panel.router.read(cx).current() == Page::Agent
+                    && (mode.current(), mode.selected()) == origin
+                    && panel
+                        .project
+                        .update(cx, |project, cx| project.select_folder(check, cx))
+                {
+                    panel.select_entry(PanelEntry::NewChat, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
@@ -272,10 +286,17 @@ impl Render for SidebarPanel {
         let mode = self
             .mode_switch
             .update(cx, |state, cx| state.present(shown, window, cx));
-        let history = HistoryView::new(
-            self.project.read(cx).folders(),
-            &self.collapsed_workspace_folders,
-        );
+        let history = if page == Page::Agent
+            && self.workspace_expanded
+            && self.is_occupied(cx.background_executor().now())
+        {
+            HistoryView::new(
+                self.project.read(cx).folders(),
+                &self.collapsed_workspace_folders,
+            )
+        } else {
+            HistoryView::default()
+        };
         reveal::compose(self, window, cx, |panel, shown| {
             shown.surface(|| {
                 // 透明裁切容器,底色来自整张中间纸；实时宽度与动画由 RevealSpec 接管。

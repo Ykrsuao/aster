@@ -2,13 +2,13 @@
 
 use super::{initial_bounds, open, SettingsPage, SettingsWindow, MIN_WINDOW_H, MIN_WINDOW_W};
 use crate::app::AsterApp;
-use crate::preferences::{Preferences, SendShortcut};
+use crate::preferences::{editor_key, Preferences, SendShortcut};
 use crate::theme::{self, ThemeChoice};
 use gpui::{
     point, px, rgb, size, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta,
     ScrollEvent, TestAppContext, VisualTestContext, WindowAppearance, WindowHandle,
 };
-use gpui_component::{Root, Theme, ThemeMode, WindowExt as _};
+use gpui_component::{GlobalState, Root, Theme, ThemeMode, WindowExt as _};
 use std::time::Duration;
 
 struct Fixture {
@@ -673,6 +673,34 @@ fn explicit_theme_choices_stop_system_following_even_when_the_color_matches(
 }
 
 #[gpui::test]
+fn switching_back_to_the_main_window_releases_settings_menu_gestures(cx: &mut TestAppContext) {
+    let mut f = fixture(cx);
+    f.cx.update(|window, _| window.activate_window());
+    reveal(
+        &mut f.cx,
+        "settings-send-shortcut",
+        "settings-scroll-content",
+    );
+    click(&mut f.cx, "settings-send-shortcut");
+    assert!(f.cx.read(GlobalState::is_in_deferred_context));
+
+    f.main_cx.update(|window, _| window.activate_window());
+    frame(&mut f.cx);
+    frame(&mut f.main_cx);
+    for x in [40., 22., 8.] {
+        f.main_cx
+            .simulate_mouse_move(point(px(x), px(400.)), None, Modifiers::none());
+    }
+    frame(&mut f.main_cx);
+    assert_eq!(
+        bounds(&mut f.main_cx, "sidepanel").left(),
+        px(crate::chrome::BAR_SIZE)
+    );
+    assert!(f.main_cx.debug_bounds("sidepanel-resize-handle").is_some());
+    assert!(!f.cx.read(GlobalState::is_in_deferred_context));
+}
+
+#[gpui::test]
 fn changing_send_shortcut_applies_to_the_existing_draft_and_survives_window_close(
     cx: &mut TestAppContext,
 ) {
@@ -697,7 +725,7 @@ fn changing_send_shortcut_applies_to_the_existing_draft_and_survives_window_clos
     f.cx.simulate_keystrokes("down down enter");
     frame(&mut f.cx);
     cx.read(|cx| {
-        assert_eq!(Preferences::send_shortcut(cx), SendShortcut::CtrlEnter);
+        assert_eq!(Preferences::send_shortcut(cx), SendShortcut::ModifiedEnter);
         assert_eq!(input.read(cx).value(), "保留草稿");
     });
 
@@ -707,9 +735,10 @@ fn changing_send_shortcut_applies_to_the_existing_draft_and_survives_window_clos
         .update(|window, cx| input.update(cx, |state, cx| state.focus(window, cx)));
     f.main_cx.simulate_keystrokes("end enter");
     cx.read(|cx| assert_eq!(input.read(cx).value(), "保留草稿\n"));
-    f.main_cx.simulate_keystrokes("ctrl-enter");
+    let send = editor_key("ctrl-enter", "cmd-enter");
+    f.main_cx.simulate_keystrokes(send);
     cx.read(|cx| assert_eq!(input.read(cx).value(), ""));
-    f.main_cx.simulate_keystrokes("ctrl-enter");
+    f.main_cx.simulate_keystrokes(send);
     cx.read(|cx| assert_eq!(input.read(cx).value(), ""));
 }
 
@@ -744,7 +773,7 @@ fn searching_settings_opens_the_matching_category_and_handles_no_results(cx: &mu
         .cx
         .debug_bounds("settings-search-result-settings-nav-git")
         .is_some());
-    f.cx.simulate_keystrokes("ctrl-a");
+    f.cx.simulate_keystrokes(editor_key("ctrl-a", "cmd-a"));
     f.cx.simulate_input("不存在的设置项");
     frame(&mut f.cx);
     assert!(f.cx.debug_bounds("settings-search-empty").is_some());

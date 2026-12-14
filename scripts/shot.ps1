@@ -22,9 +22,6 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class AsterShotWin {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint processId);
   // Client rect + ClientToScreen is the exact area the app paints; see note at the call site.
@@ -49,15 +46,7 @@ if ($WindowHandle -ne 0) {
   $h = $p.MainWindowHandle
 }
 
-[AsterShotWin]::ShowWindow($h, 9) | Out-Null   # SW_RESTORE
-# 光靠 SetForegroundWindow 不够:后台进程(脚本、CI)调它常被 Windows 直接忽略,窗口仍压在
-# 别人下面,而 CopyFromScreen 截的是屏幕像素 —— 结果把挡在上面的窗口拍进来,还可能把无关
-# 内容一起带走。所以先临时 TOPMOST 把它抬到最上层,截完在 finally 里放回去。
-$HWND_TOPMOST = [IntPtr](-1)
-$HWND_NOTOPMOST = [IntPtr](-2)
-$SWP_KEEP_GEOMETRY = 0x0003   # SWP_NOSIZE | SWP_NOMOVE
-[AsterShotWin]::SetWindowPos($h, $HWND_TOPMOST, 0, 0, 0, 0, $SWP_KEEP_GEOMETRY) | Out-Null
-[AsterShotWin]::SetForegroundWindow($h) | Out-Null
+& "$PSScriptRoot/with-aster-window.ps1" -Handle $h -Action {
 Start-Sleep -Milliseconds 900
 
 # 取「应用真正画的那块」= 客户区。三种矩形实测差别:
@@ -97,14 +86,16 @@ $artifacts = Join-Path (Split-Path $PSScriptRoot -Parent) ".local/visual-checks"
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
 $out = Join-Path $artifacts "shot.png"
 
+$bmp = $null
+$g = $null
 try {
   $bmp = New-Object System.Drawing.Bitmap $w, $hh
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($left, $top, 0, 0, (New-Object System.Drawing.Size $w, $hh))
   $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-  $g.Dispose(); $bmp.Dispose()
   Write-Output "saved $out  ${w}x${hh}"
 } finally {
-  # 置顶只是为了截这一张,不能留给用户一个赖在最上面的窗口
-  [AsterShotWin]::SetWindowPos($h, $HWND_NOTOPMOST, 0, 0, 0, 0, $SWP_KEEP_GEOMETRY) | Out-Null
+  if ($g) { $g.Dispose() }
+  if ($bmp) { $bmp.Dispose() }
+}
 }
