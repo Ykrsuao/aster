@@ -29,8 +29,7 @@ fn attachment_uses_the_new_chat_plus_in_both_modes(cx: &mut TestAppContext) {
             let colors = crate::theme::colors(cx);
             let scale = window.scale_factor();
             let quads = window.painted_quads();
-            for (control, background) in
-                [(hit, colors.card_bg_hover), (send, colors.send_disabled_bg)]
+            for (control, background) in [(hit, colors.card_bg_hover), (send, colors.send_empty_bg)]
             {
                 let quad = quads
                     .iter()
@@ -516,6 +515,12 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     // 托盘四周包住内缩后的卡面,目录选择入口直接占用顶部留出的空间。
     let tray = bounds(&mut cx, "project-tray");
     let surface = bounds(&mut cx, "input-card-surface");
+    let send = bounds(&mut cx, "send-button");
+    assert_eq!(
+        surface.right() - send.right(),
+        surface.bottom() - send.bottom(),
+        "Work 发送按钮与卡面右边、底边应等距"
+    );
     let picker = bounds(&mut cx, "project-picker");
     let hit = bounds(&mut cx, "project-tray-hit");
     let folder = bounds(&mut cx, "project-tray-icon");

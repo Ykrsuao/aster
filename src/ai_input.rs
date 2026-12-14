@@ -148,7 +148,7 @@ pub(crate) const CARD_BOTTOM_PAD: f32 = 7.;
 /// `app/tests/input_card.rs::the_input_card_stays_the_height_the_user_asked_for` 守。
 /// 三层缺一不可:少了编译期那条,把行高从 23 改成 30 会让成分与总高一起漂而测试全绿。
 pub(crate) const CARD_TOTAL_H: f32 = 131.;
-/// 底部图标行的高度 = 圆角正方形发送按钮的边长,整行由它撑起来。
+/// 底部图标行的高度等于圆形发送按钮的直径。
 ///
 /// 与发送钮共用同一个常量(而不是两处各写 26):它是本行最高的元素,悄悄改钮的大小
 /// 就会改卡的总高,那种改动不该无声无息。
@@ -464,42 +464,31 @@ fn send_button(
     has_text: bool,
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
-    let input = input.clone();
+    let (background, arrow, hint) = if has_text {
+        (colors.send_bg, colors.send_fg, "发送消息")
+    } else {
+        (colors.send_empty_bg, colors.send_empty_fg, "输入消息后发送")
+    };
     div()
         .id("send-button")
         .debug_selector(|| "send-button".into())
-        // 边长即底部图标行的高度(见 `CARD_ICON_ROW_H`),不再各写一份 26。
         .size(px(CARD_ICON_ROW_H))
         .flex_none()
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgb(if has_text {
-            colors.send_bg
-        } else {
-            colors.send_disabled_bg
-        }))
-        .managed_tooltip_at(
-            Placement::Top,
-            refined_tooltip(if has_text {
-                "发送消息"
-            } else {
-                "输入消息后发送"
-            }),
-        )
+        .bg(rgb(background))
+        .managed_tooltip_at(Placement::Top, refined_tooltip(hint))
         .child(
             // 尺寸在 assets::icons 登记表上;资源入口保留箭头几何,避免箭杆被吸偏半像素。
             Icon::empty()
                 .path(icons::ARROW_UP)
                 .size(px(icons::box_px(icons::ARROW_UP)))
-                .text_color(rgb(if has_text {
-                    colors.send_fg
-                } else {
-                    colors.send_disabled_fg
-                })),
+                .text_color(rgb(arrow)),
         )
         .when(has_text, |btn| {
+            let input = input.clone();
             btn.cursor_pointer()
                 .hover(|s| s.bg(rgb(colors.send_bg_hover)))
                 .active(|s| s.bg(rgb(colors.send_bg_active)))
@@ -832,8 +821,8 @@ fn input_card(
             .child(editor.pt(px(CARD_TOP_PAD)).pb(px(CARD_TEXT_SLACK)))
             .child(
                 h_flex()
-                    .w_full()
-                    .items_center()
+                    // 仅工具行伸向右侧，让圆钮与卡面右边、底边等距，保留正文的左右内衬。
+                    .mr(px(CARD_BOTTOM_PAD - CARD_HORIZONTAL_PAD))
                     .gap(px(CARD_CONTROL_GAP))
                     .child(attachment)
                     .child(div().flex_1())

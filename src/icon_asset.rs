@@ -102,8 +102,8 @@ macro_rules! catalog {
             USER_ROUND = "user-round";
 
             // ── 输入卡(ai_input.rs) ──
-            // 箭头用18px盒,可见轮廓约12px;保留1.2px描边并校准轮廓中心。
-            ARROW_UP = "arrow-up" @ 18., 1.2 => CenteredArrow;
+            // 偶数盒的箭杆横跨两列像素，2px 实线描边落满两列，消除半透明灰杆。
+            ARROW_UP = "arrow-up" @ 16., 2. => CenteredArrow;
             // 显示器带居中竖杆，沿用 13px 奇数盒才能让支架落在像素中心并保持左右对称。
             MONITOR = "monitor";
             CHECK = "check" @ 16.;

@@ -58,6 +58,9 @@ pub struct Palette {
     pub send_bg_hover: u32,
     pub send_bg_active: u32,
     pub send_fg: u32,
+    /// 空草稿的圆钮独立取中性灰，避免图标的对比度调整影响表单禁用文字。
+    pub send_empty_bg: u32,
+    pub send_empty_fg: u32,
     pub send_disabled_bg: u32,
     pub send_disabled_fg: u32,
     pub icon: u32,
@@ -140,10 +143,12 @@ pub const LIGHT: Palette = Palette {
     input_card_shadow: 0x10182814,
     card_shadow_near: 0x1018280D,
     card_shadow_far: 0x1018280F,
-    send_bg: 0x262626,
-    send_bg_hover: 0x111111,
+    send_bg: 0x181818,
+    send_bg_hover: 0x0A0A0A,
     send_bg_active: 0x000000,
     send_fg: 0xFFFFFF,
+    send_empty_bg: 0x949494,
+    send_empty_fg: 0xFFFFFF,
     send_disabled_bg: 0xECEDEB,
     send_disabled_fg: 0x969993,
     icon: 0x666666,
@@ -212,10 +217,12 @@ pub const DARK: Palette = Palette {
     input_card_shadow: 0x00000033,
     card_shadow_near: 0x00000033,
     card_shadow_far: 0x00000040,
-    send_bg: 0xE1E2DD,
-    send_bg_hover: 0xF2F3EE,
-    send_bg_active: 0xC4C6BE,
-    send_fg: 0x202020,
+    send_bg: 0xEAEAEA,
+    send_bg_hover: 0xFFFFFF,
+    send_bg_active: 0xCFCFCF,
+    send_fg: 0x181818,
+    send_empty_bg: 0x666666,
+    send_empty_fg: 0x181818,
     send_disabled_bg: 0x383838,
     send_disabled_fg: 0x858881,
     icon: 0xA8A8A8,
@@ -539,6 +546,16 @@ mod tests {
                 contrast(colors.tray_ink, colors.tray_bg)
                     < contrast(colors.card_ink, colors.tray_bg),
                 "托盘辅助图文应比输入卡控件柔和"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_send_arrow_remains_visible_in_both_themes() {
+        for colors in [&LIGHT, &DARK] {
+            assert!(
+                contrast(colors.send_empty_fg, colors.send_empty_bg) >= 3.,
+                "空草稿发送箭头应与圆钮底色保留图形对比度"
             );
         }
     }

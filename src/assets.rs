@@ -780,6 +780,9 @@ mod tests {
         let data = super::Assets.load(icons::ARROW_UP).unwrap().unwrap();
         let size = icons::box_px(icons::ARROW_UP) as u32;
         let coverage = raster_coverage(&data, size);
+        // 箭杆跨两列像素，避开箭头和圆头，2px 描边应将两列主线填实。
+        let stem = coverage[(size * (size * 2 / 3) + size / 2) as usize];
+        assert!(stem >= 0.9, "发送箭杆覆盖率过低: {stem}");
         let mut total_ink = 0.;
         let mut weighted_x = 0.;
         for y in 0..size {
