@@ -1,12 +1,9 @@
-//! 主区内容同时决定挂载哪个持久视图，以及哪份交互范围仍然有效。
-//! 输入卡与聊天项目只构造一次；换入口或离开 Agent 页不会丢失其中的内容。
-//! 页面与入口的判定只有一处，隐藏视图留下的几何不能继续保护边缘手势。
+//! 主区内容统一持有输入卡与聊天项目，只构造一次；换入口或离开 Agent 页不会丢失其中的内容。
 
 use gpui::*;
 
 use crate::ai_input::AiInput;
 use crate::chat_projects::ChatProjects;
-use crate::edge_gesture::PointerRegion;
 use crate::page::{Page, Router};
 use crate::project::Project;
 use crate::sidebar_panel::{ModeSwitch, PanelEntry};
@@ -55,18 +52,20 @@ impl MainContent {
         }
     }
 
+    /// 离开新建对话或切出 Agent 页时通知模式状态停止动画并记录已隐藏，
+    /// 返回时由输入区渲染落定滑块，避免重播旧转场。
+    pub(super) fn sync_mode_visibility(&self, window: &mut Window, cx: &mut App) {
+        if !matches!(self.active(cx), ActiveContent::Input(_)) {
+            self.mode_switch
+                .update(cx, |state, cx| state.present(false, window, cx));
+        }
+    }
+
     pub(super) fn element(&self, cx: &App) -> Option<AnyElement> {
         match self.active(cx) {
             ActiveContent::Input(input) => Some(input.clone().into_any_element()),
             ActiveContent::Projects(projects) => Some(projects.clone().into_any_element()),
             ActiveContent::Blank => None,
-        }
-    }
-
-    pub(super) fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
-        match self.active(cx) {
-            ActiveContent::Input(input) => input.read(cx).pointer_region(position),
-            ActiveContent::Projects(_) | ActiveContent::Blank => PointerRegion::Normal,
         }
     }
 }

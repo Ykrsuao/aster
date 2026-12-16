@@ -3,14 +3,14 @@
 use super::*;
 
 #[gpui::test]
-fn the_new_chat_plus_uses_14_pixels_and_stays_in_the_icon_column(cx: &mut TestAppContext) {
+fn the_new_chat_plus_uses_12_pixels_and_stays_in_the_icon_column(cx: &mut TestAppContext) {
     use crate::assets::icons;
 
     let (_, mut cx) = open_app(cx);
     settle(&mut cx);
     let plus = bounds(&mut cx, "panel-entry-new-chat-icon");
     let projects = bounds(&mut cx, "panel-entry-projects-icon");
-    let side = px(14.);
+    let side = px(12.);
     assert_eq!(plus.size, size(side, side));
     assert_eq!(icons::box_px(icons::PLUS_ATTACHMENT), 18.);
     assert!(plus.size.width < px(icons::box_px(icons::PLUS_ATTACHMENT)));
@@ -214,51 +214,78 @@ fn mode_slider_does_not_replay_after_returning_to_the_agent_page(cx: &mut TestAp
     }
 }
 
-/// 收回途中和完全卸载后，两种正式重开入口都应直接显示当前模式。
+/// 收起左面板后，主白纸顶部的模式切换器仍居中可见且可直接切换 Work / Code。
 #[gpui::test]
-fn mode_slider_is_settled_after_reopening_with_buttons_or_a_held_drag(cx: &mut TestAppContext) {
-    for dragging in [false, true] {
-        for hidden_ms in [25, panel_close_ms()] {
-            let (app, mut cx) = open_app(cx);
-            cx.update(|_, cx| cx.set_reduce_motion(false));
-            let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
-            click_control(&mut cx, "panel-mode-code");
-            wait(&mut cx, 50);
-            let start = if dragging {
-                let width = bounds(&mut cx, "sidepanel").size.width;
-                let start = begin_sidebar_drag(&mut cx);
-                let closed = point(start.x + px(104. - f32::from(width)), start.y);
-                cx.simulate_mouse_move(closed, MouseButton::Left, Modifiers::none());
-                Some(start)
-            } else {
-                panel.update(&mut cx, |panel, cx| panel.toggle(cx));
-                None
-            };
-            assert!(!panel.read_with(&cx, |panel, _| panel.is_target_open()));
-            wait(&mut cx, hidden_ms);
-            if hidden_ms == panel_close_ms() {
-                assert!(cx.debug_bounds("panel-mode-slider").is_none());
-            }
+fn mode_switcher_stays_centered_and_usable_when_the_left_panel_is_closed(cx: &mut TestAppContext) {
+    let (app, mut cx) = open_app(cx);
+    settle(&mut cx);
+    let body = bounds(&mut cx, "primary-body");
+    let switcher = bounds(&mut cx, "mode-switcher");
+    assert!(
+        (switcher.center().x - body.center().x).abs() <= px(0.5),
+        "展开侧栏时模式切换器应在主白纸水平居中: switcher={switcher:?}, body={body:?}"
+    );
+    assert_eq!(
+        bounds(&mut cx, "panel-entry-new-chat").top(),
+        bounds(&mut cx, "content").top(),
+        "解放侧栏后首条入口应与主白纸上缘齐平"
+    );
 
-            if let Some(start) = start {
-                let reopened = point(start.x + px(124.), start.y);
-                cx.simulate_mouse_move(reopened, MouseButton::Left, Modifiers::none());
-                cx.simulate_mouse_up(reopened, MouseButton::Left, Modifiers::none());
-            } else {
-                panel.update(&mut cx, |panel, cx| panel.toggle(cx));
-            }
-            assert!(panel.read_with(&cx, |panel, _| panel.is_target_open()));
-            wait(&mut cx, 16);
-            let code = bounds(&mut cx, "panel-mode-code");
-            assert_eq!(
-                bounds(&mut cx, "panel-mode-slider").origin.x,
-                code.origin.x,
-                "重开后滑块应落在 Code: dragging={dragging}, hidden_ms={hidden_ms}",
-            );
-            wait(&mut cx, 200);
-            let code = bounds(&mut cx, "panel-mode-code");
-            assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, code.origin.x);
-        }
+    let panel = cx.read(|cx| app.read(cx).sidebar_panel.clone());
+    panel.update(&mut cx, |panel, cx| panel.toggle(cx));
+    settle(&mut cx);
+    assert!(cx.debug_bounds("sidepanel").is_none());
+    let body = bounds(&mut cx, "primary-body");
+    let switcher = bounds(&mut cx, "mode-switcher");
+    assert!(
+        (switcher.center().x - body.center().x).abs() <= px(0.5),
+        "收起侧栏后模式切换器仍应在主白纸水平居中"
+    );
+
+    click_control(&mut cx, "panel-mode-code");
+    settle(&mut cx);
+    assert!(cx.debug_bounds("code-model-row").is_some());
+    assert_eq!(
+        bounds(&mut cx, "panel-mode-slider").origin.x,
+        bounds(&mut cx, "panel-mode-code").origin.x
+    );
+    assert_eq!(
+        bounds(&mut cx, "mode-switcher"),
+        switcher,
+        "Work 与 Code 切换时顶缘轻标签不应跳动"
+    );
+
+    click_control(&mut cx, "panel-mode-work");
+    settle(&mut cx);
+    assert!(cx.debug_bounds("code-model-row").is_none());
+    assert_eq!(
+        bounds(&mut cx, "panel-mode-slider").origin.x,
+        bounds(&mut cx, "panel-mode-work").origin.x
+    );
+}
+
+/// 切换中途离开到项目页再回到新建对话，滑块直接落到当前模式，不重播旧转场。
+#[gpui::test]
+fn mode_slider_is_settled_after_returning_from_projects(cx: &mut TestAppContext) {
+    for elapsed in [50, 200] {
+        let (_, mut cx) = open_app(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        click_control(&mut cx, "panel-mode-code");
+        wait(&mut cx, elapsed);
+
+        click_control(&mut cx, "panel-entry-projects");
+        assert!(cx.debug_bounds("panel-mode-slider").is_none());
+        wait(&mut cx, 25);
+
+        click_control(&mut cx, "panel-entry-new-chat");
+        let code = bounds(&mut cx, "panel-mode-code");
+        assert_eq!(
+            bounds(&mut cx, "panel-mode-slider").origin.x,
+            code.origin.x,
+            "从项目页返回新建对话时旧转场不能重新起播，离开前已过 {elapsed}ms",
+        );
+        wait(&mut cx, 50);
+        assert_eq!(bounds(&mut cx, "panel-mode-slider").origin.x, code.origin.x);
     }
 }
 

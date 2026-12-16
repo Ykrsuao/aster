@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-Aster（aster）是用 Rust + GPUI（gpui-pre）+ gpui-component 构建的桌面 AI 工作台。当前仅实现界面，暂不接入 aster-agent 或其他后端：Agent 页提供 Work、Code 两种模式与环境和工作文件夹选择，输入提交只清空有效草稿；工作台、知识库与定时任务仍只有界面。三栏边缘自动隐藏、模式切换、项目托盘和自绘窗控沿用现有布局。右面板已整体移除、等待重新设计。
+Aster（aster）是用 Rust + GPUI（gpui-pre）+ gpui-component 构建的桌面 AI 工作台。当前仅实现界面，暂不接入 aster-agent 或其他后端：Agent 页提供 Work、Code 两种模式与环境和工作文件夹选择，输入提交只清空有效草稿；工作台、知识库与定时任务仍只有界面。顶栏与底栏已移除：图层 1 只保留自动隐藏的左栏（导航与底部头像），中间层纸上下顶满窗口并自带 39px 顶带承载标志、面板开关、拖拽区与自绘窗控；右面板已整体移除、等待重新设计。
 
 **界面不再对照早期 Pencil 设计稿。** 现由用户即兴决定;用户提供的截图作为当次改动参考,不读取旧 .pen。UI 验收 = `cargo check` 通过 + 真机截图给用户看。交互只做用户点名要求的,不要顺手加。
 
@@ -27,7 +27,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **两次截图之间不能做逐像素比对**(2026-09-18 实测):窗口在屏幕上的合成落在亚像素相位上,`CopyFromScreen` 每次拍的相位不同——**同一个构建、同一个静止态,连拍两张能差约 7%(10 万像素)**,而且那条 1px 竖线会在不同 x 上出现、「差值」还随鼠标悬停状态变化。拿它验「零差异」只会追出幽灵。要比就**裁切放大用肉眼比**(视觉准则那套);要核结构就**量颜色分段**:例如找左面板与主内容分界处的 x → 左垫片收着时它就是左面板宽度,启动时应等于 `chrome::DEFAULT_PANEL_WIDTH`。
 - **窗口开着时 `cargo test` 会链接失败**(`failed to remove target\debug\aster.exe`),不是命令写错:先关掉 aster 进程再跑。
 - **`gpui::test` 的种子来自环境变量,不是属性**:文中多处说的「经 50 个调度种子复跑」就是 `ITERATIONS=50`;不设时只跑种子 0。某个种子红了,`SEED=<n>` 单独复现;`SEED` 与 `ITERATIONS` 同设则跑 `SEED..SEED+ITERATIONS`。每轮的 `seed = N` 打在 stderr 上,要加 `-- --nocapture` 才看得见。这套 `gpui::test` 用例分布在 `app/tests/`、`reveal/lifecycle_tests.rs`、`row_icon/lifecycle_tests.rs`、`sidebar_panel/mode_switch/lifecycle_tests.rs`、`project/workflow_tests.rs`、`ai_input.rs`。
-- 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——边缘手势、同事件仲裁与边序(`edge_gesture.rs`)、垫片的尺寸维与稳定表面 key 派生(`edge_spacer.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
+- 测试数量以 `cargo test` 输出为准。按「有决策就有测试」布置:纯逻辑一律抽到够得着的层再测——左缘手势(`edge_gesture.rs`)、显隐目标态/占用态、真实调度与展示采样(`reveal.rs`、`reveal/lifecycle_tests.rs`)、拖拽调宽规则(`resize_drag.rs`)、主内容放不下时左面板让位(`space_budget.rs`)、左面板的真实拖拽事件(`app/tests/panel_drag.rs`)、输入卡宽度上限与竖向节奏(`app/tests/input_card.rs`)、目录选择器的结局归一(`folder_picker.rs`)、工作文件夹选择/清空与异步结局(`project.rs`、`project/workflow_tests.rs`)、页面登记表与换页判据(`page.rs`)、派生尺寸关系、图标强调档方向与线宽落一列(`chrome.rs`)、图标动画 id/播放转移与真实调度(`row_icon.rs`、`row_icon/lifecycle_tests.rs`)、发送判据(`ai_input.rs`)、模式/选中项/滑块的整体转移与真实帧(`sidebar_panel/mode_switch/lifecycle_tests.rs`)、入口行登记表(`sidebar_panel/entry.rs`)、配色令牌关系(`theme.rs`)、资源完整性、尺寸与处理策略、应用/`svgsim` 产物一致性(`assets.rs`、`examples/svgsim/input.rs`)、像素吸附的数学与解析(`icon_hint.rs`)、vendor 补丁护栏(`tests/vendor_patches.rs`)、注释与文档里代码引用的存在性(`tests/doc_references.rs`)。UI 渲染代码不强套单测。
 - **改上述任一处的规则前先读该模块的测试**,它们记的是踩过的坑;新增测试请照惯例做变异验证(故意破坏规则,确认测试确实会红)。
 - 首次构建要完整编译 gpui(crates.io 上的 `gpui-pre` 源码,零 git 拉取),很慢;之后靠 Cargo.lock 与增量编译(热态 `cargo check` 约 8 秒)。
 - **运行行为与代码树矛盾时,先删 `target/debug/aster.exe` 强制重链**——Windows 上旧 exe 被占用会导致链接静默跳过,你会对着上一版二进制调试。cargo 输出不要 `tail` 截断,警告全看。
@@ -43,13 +43,13 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - **两个上游，一个版本号绑在一起。** 根 `Cargo.toml` 与 `vendor/gpui-component/Cargo.toml` 的 GPUI 版本必须相同，否则两份 GPUI 类型不兼容。当前组合为 `gpui-pre` 0.3.16（zed@344bcda）、`gpui-kit` 组件快照 0.13.0、Rust 1.100.1；升级时按 crates.io 包元数据里的 zed 提交同步快照与工具链。根包直接依赖 `gpui-component`，不引入 umbrella crate。
 - Cargo.toml 里包名用连字符(`gpui-component` / `gpui-kit-assets`),代码里 `use` 下划线(`gpui_component` / `gpui_kit_assets`)。
 - 组件库是 **path 依赖直指 `vendor/gpui-component/`**，本地快照已入库，构建无需拉取 git。快照含 `crates/base`、`crates/component`、`crates/component-macros`、`crates/assets`；根 `Cargo.toml` 的 workspace 成员表只列这四个实际存在的 crate。保留根 README、`examples/fixtures/test.md`、`themes/aurora.json`、许可证与 rustfmt 配置，以满足包和单测引用。刷新快照后重打当前十一处 `Local fork patch`：① `tooltip.rs` 公开 `ManagedTooltipExt`；② `input.rs` 在 `appearance(false)` 时跳过引擎内边距；③ `base/tooltip.rs` 离开时立即隐藏内容；④ `base/scrollbar.rs` 支持实例级长度缩放；⑤ 同文件支持实例级动效覆盖；⑥ `message_scroller.rs` 支持自定义滚动条绘制；⑦ `popup_menu.rs` 统一快捷键提示的字号和状态色；⑧ 同文件把搜索框文本边界放出的左右方向键交给子菜单导航；⑨ 同文件支持关闭模糊阴影并保留轮廓；⑩ 同文件的测试改用 GPUI 0.3.16 前台执行器运行 `block_test`；⑪ `base/input/base/element.rs` 按字体基线与字形高度居中定位输入光标。`tests/vendor_patches.rs` 校验十一处补丁及数量，并禁止组件测试继续使用旧执行器 API，改动时同步维护测试。**要改组件库行为就改 `vendor/`，不要改 Cargo registry 缓存。** Vendor 单测不在根 `cargo test` 内，运行 `scripts/vendor-test.sh tooltip`；组件层运行 `VENDOR_CRATE=crates/component VENDOR_PACKAGE=gpui-component scripts/vendor-test.sh <过滤词>`。
-- **Windows 平台圆角补丁分布在 `vendor/gpui-windows/` 与 `vendor/gpui-d3d11/`**，根 `[patch.crates-io]` 让 GPUI 使用同一份快照。Windows crate 提供公开 API、渲染器登记和销毁清理；D3D11 crate 用 DirectComposition 软裁剪窗口圆角，并保留 shader 构建脚本。升级时同步同版本快照并保留补丁，来源与验证分别见两个目录的 `README.md`。`tests/windows_vendor_patch.rs` 守住接口和生命周期。
+- **Windows 平台补丁分布在 `vendor/gpui-windows/` 与 `vendor/gpui-d3d11/`**，根 `[patch.crates-io]` 让 GPUI 使用同一份快照。Windows crate 提供圆角公开 API、渲染器登记与销毁清理，并在 `direct_write.rs` 中让 `FontFallbacks` 优先查找应用注册的自定义字体集、在灰度模式下使用对称抗锯齿且关闭强制网格拟合；D3D11 crate 用 DirectComposition 软裁剪窗口圆角，并保留 shader 构建脚本。升级时同步同版本快照并保留补丁，来源与验证分别见两个目录的 `README.md`。`tests/windows_vendor_patch.rs` 守住接口、字体补丁与生命周期。
 - GPUI API 以 `~/.cargo/registry/src/*/gpui-pre-0.3.16/` 为准，组件库与 Windows/D3D11 实现分别以 `vendor/gpui-component/`、`vendor/gpui-windows/`、`vendor/gpui-d3d11/` 为准。`App::open_window` 返回 `Task<Result<WindowHandle<_>>>`；异步创建完成前不要登记句柄，且要处理创建中的重复请求（见 `settings.rs::open`）。
 - 2026-08-16 起 gpui-component 的输入 API 按模式拆分:单行 `InputState`、多行 `TextareaState`(auto_grow/soft_wrap 只在这档)、代码 `EditorState`。输入卡用的是 `TextareaState` + `Textarea` 元素(UI 层样式壳,有 `Styled`/`appearance`,无 `.small()`)。tooltip 定位枚举 `TooltipPlacement::Above/Right` 改为根导出的 `Placement::Top/Right`。
 
 ## 架构
 
-单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)`→ 设置系统应用身份 → `gpui_component::init(cx)`(必须在用任何组件前)→ 装 tooltip 时序 → 覆盖占位符与光标颜色(字体沿用系统默认) → `open_window`,窗口第一层必须是 `Root::new(view, window, cx)`。系统标识从 Cargo 包名读取,应用显示名与主窗口标题均为“Aster”。
+单 binary crate(刻意不做 workspace)。启动链在 `main.rs`:`gpui_platform::application().with_assets(Assets)`→ 设置系统应用身份 → `gpui_component::init(cx)`(必须在用任何组件前)→ 注册内嵌界面字体 → 装 tooltip 时序 → 同步主题配色与 `Inter` 主字体 → `open_window`,窗口第一层必须是挂载了中文回退链的 `Root::new(view, window, cx)`。系统标识从 Cargo 包名读取,应用显示名与主窗口标题均为“Aster”。
 
 ### 模块地图(详述在 `docs/architecture/`)
 
@@ -58,8 +58,8 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 | 区域 | 详述 | 一句话 |
 |---|---|---|
 | 三层纸面与悬浮层级 | [`docs/architecture/layers.md`](docs/architecture/layers.md) | chrome 整底永远不动、纸伸缩把垫片推开;左面板的调宽柄骑在分界线上,绘制与命中都压在主内容浮层之上 |
-| 图层1 三条栏与边缘手势 | [`docs/architecture/chrome-and-gesture.md`](docs/architecture/chrome-and-gesture.md) | `chrome.rs` 集中栏宽/图标构件/提示/阴影;图标源规格在 `icon_asset.rs`;三条边的展开阈值、同事件仲裁与同屏排他全在 `EdgeGesture::on_move` |
-| 显隐生命周期 | [`docs/architecture/reveal.md`](docs/architecture/reveal.md) | 目标态与占用态分开;4 个实例共用转移与展示交接,尺寸和占用同次采样,动效跟随系统设置 |
+| 图层1 左栏与边缘手势 | [`docs/architecture/chrome-and-gesture.md`](docs/architecture/chrome-and-gesture.md) | `chrome.rs` 集中栏宽/顶带高/图标构件/提示/阴影;图标源规格在 `icon_asset.rs`;左缘展开阈值、收回迟滞与弹层保持全在 `EdgeGesture::on_move` |
+| 显隐生命周期 | [`docs/architecture/reveal.md`](docs/architecture/reveal.md) | 目标态与占用态分开;左垫片与会话面板共用转移与展示交接,尺寸和占用同次采样,动效跟随系统设置 |
 | 会话面板与拖拽 | [`docs/architecture/panels.md`](docs/architecture/panels.md) | 会话面板的尺寸策略与小窗让位,以及一轮拖拽的三段接线(`drag_session.rs`) |
 | 入口行与页面路由 | [`docs/architecture/entry-and-pages.md`](docs/architecture/entry-and-pages.md) | `PanelEntry` / `Page` 自带外观与谓词、渲染侧只遍历;图标动效状态在 `row_icon.rs` |
 | 状态组件、主题与资源 | [`docs/architecture/state-and-assets.md`](docs/architecture/state-and-assets.md) | 哪些 `Entity` 有状态、`Project`/`folder_picker` 的缝在哪、配色令牌与图标常量怎么守 |
@@ -67,8 +67,8 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 **三条硬规矩(全局,每一页都适用):**
 
-- **chrome 默认使用与底同平面的裸图标**。允许顶栏窗控钮的悬停底色、左柱导航与底栏面板开关的圆角悬停底框,以及左柱当前页的选中底块;悬停与选中规则见 `docs/architecture/chrome-and-gesture.md`,底框均无描边和阴影。**导航与入口行的选中底框保持比悬停更强的对比：浅色加深，深色提亮为深灰；悬停选中项时保留选中底色。** 调整配色时按 `docs/architecture/state-and-assets.md` 的主题约定检查各自背景上的反差。
-- **布局一律 flex,不做像素坐标绝对定位**。`absolute()` 只用在四种形状上:吸满父盒的 `inset_0` 覆盖层(测量 canvas、图标换层、滚动条层,缩放安全);偏移全为 0 的贴边盒(`app.rs` 图层1 的三条栏);贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽);唯一要算坐标的模式切换器滑块(`sidebar_panel/mode_switch.rs::mode_switcher`,`left` 随 `slider_position` 插值)。新增的绝对定位不属于这四种就改回 flex。
+- **chrome 默认使用与底同平面的裸图标**。允许窗控钮的悬停底色、左柱导航与顶带面板开关的圆角悬停底框,以及左柱当前页的选中底块;悬停与选中规则见 `docs/architecture/chrome-and-gesture.md`,底框均无描边和阴影。**左柱导航与设置导航的选中底框保持比悬停更强的对比：浅色加深，深色提亮为深灰；左面板入口选中项以轻悬浮卡片呈现，悬停选中项时均保留选中态。** 调整配色时按 `docs/architecture/state-and-assets.md` 的主题约定检查各自背景上的反差。
+- **布局一律 flex,不做像素坐标绝对定位**。`absolute()` 只用在四种形状上:吸满父盒的 `inset_0` 覆盖层(测量 canvas、图标换层、滚动条层,缩放安全);偏移全为 0 的贴边盒(`app.rs` 图层1 左栏);贴面板边缘的拖拽柄(`drag_session::resize_handle`,左面板那根骑线偏出半个柄宽);唯一要算坐标的模式切换器滑块(`sidebar_panel/mode_switch.rs::mode_switcher`,`left` 随 `slider_position` 插值)。新增的绝对定位不属于这四种就改回 flex。
 - **派生尺寸一律从源头算、不抄字面量**:栏体 31、居中内缩 9、相邻目视距 17 由 `chrome.rs` 派生,图标盒 13 与描边来自 `icon_asset.rs`;改一处要跟着重算的地方(令牌阶梯、反馈底色 Δ、对比度)由 `chrome.rs` 与 `theme.rs` 的测试守。
 
 **UI 改动的验收线**:`cargo check` 零警告 + 真机截图(`powershell -File scripts/shot.ps1`);交互只做用户点名要求的,不顺手加。
@@ -79,7 +79,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 
 - **定时任务外圈**取中间分量,静置和悬停都做原尺寸视觉核对,详见 `docs/architecture/state-and-assets.md`。
 
-- **图标文件默认使用 Lucide 原版**(`viewBox 0 0 24 24`、描边 2、坐标一个不动),盒子默认 13px(`chrome::ICON_SIZE`;窗控钮 11、发送箭头 16、顶栏下拉箭头 12 按枚登记在 `icon_asset::catalog` 上,渲染尺寸也从那张表取)。**像素对齐由装载时的吸附完成**(`icon_hint.rs`,2026-09-22,与字体 hinting 同源):**只有横平竖直线段的端点与矩形的边**吸到最近的像素中心,斜线、曲线的端点一律不动(第一版把每个端点都吸,square-pen 的笔尖被吸成一团、用户当场看出来——斜线本就靠抗锯齿成形,吸了只改形状不会更清晰);`<circle>` 圆心吸到像素中心、半径取整像素,半径变化超过 1/8 的小圆(git-branch 的圆点)不动(2026-09-23,修「定时任务」表盘四个极点各两列灰),落在圆周上的路径端点跟着圆走(search 的柄);描边改写成 `icon_asset::ICON_STROKE_PX`(1px,绝对像素、不随盒子缩放)。所以**不要再在 svg 里调描边(1.5/1.4/1.67)、加 viewBox 内缩、按 13 网格手绘钉像素**——那些都是直接栅格化时代的补偿,现在全是无效改动;新增常规图标 = 把 Lucide 原版放进 `assets/icons/`、在登记表上登记名字(与尺寸)。`assets.rs::every_icon_hints_cleanly` 守源格式与对应的吸附或保形策略。**右面板的文件、变更图标按用户截图自绘**,是用户明确授权的来源例外;右面板移除后它们留在 `assets.rs` 的 `RESERVED` 里,轮廓尺寸与重新登记时要补的验收见 `docs/architecture/state-and-assets.md`「主题 / 字体 / 资源」。
+- **图标文件默认使用 Lucide 原版**(`viewBox 0 0 24 24`、描边 2、坐标一个不动),盒子默认 13px(`chrome::ICON_SIZE`;窗控钮与下拉箭头 11、发送箭头 16 按枚登记在 `icon_asset::catalog` 上,渲染尺寸也从那张表取)。**像素对齐由装载时的吸附完成**(`icon_hint.rs`,2026-09-22,与字体 hinting 同源):**只有横平竖直线段的端点与矩形的边**吸到最近的像素中心,斜线、曲线的端点一律不动(第一版把每个端点都吸,square-pen 的笔尖被吸成一团、用户当场看出来——斜线本就靠抗锯齿成形,吸了只改形状不会更清晰);`<circle>` 圆心吸到像素中心、半径取整像素,半径变化超过 1/8 的小圆(git-branch 的圆点)不动(2026-09-23,修「定时任务」表盘四个极点各两列灰),落在圆周上的路径端点跟着圆走(search 的柄);描边改写成 `icon_asset::ICON_STROKE_PX`(1px,绝对像素、不随盒子缩放)。所以**不要再在 svg 里调描边(1.5/1.4/1.67)、加 viewBox 内缩、按 13 网格手绘钉像素**——那些都是直接栅格化时代的补偿,现在全是无效改动;新增常规图标 = 把 Lucide 原版放进 `assets/icons/`、在登记表上登记名字(与尺寸)。`assets.rs::every_icon_hints_cleanly` 守源格式与对应的吸附或保形策略。**右面板的文件、变更图标按用户截图自绘**,是用户明确授权的来源例外;右面板移除后它们留在 `assets.rs` 的 `RESERVED` 里,轮廓尺寸与重新登记时要补的验收见 `docs/architecture/state-and-assets.md`「主题 / 字体 / 资源」。
 - **根因与两条走过的弯路**:13px 盒装 24 网格,每格 0.54px,没有一条直边能落到像素边界上,每条线按各自落点变成一列 70% 灰或两列灰——这是「图标不干净」的全部原因,gpui 管线本身没问题(2× 栅格 + 2×2 盒式降采样,`snap_bounds` 先把盒子对齐物理像素,所以盒子坐不坐整像素不影响 SVG 的清晰度)。同日试过 12px 盒 + 把直线逐枚挪到奇数坐标:干净了,但强迫矩形取偶数格、对称图形挪半格,工作台变稀、文件夹变方,用户否掉。13 是奇数,24 网格的正中正好在第 7 列中心,对称图形的中线天然干净,反而比 12 更适合吸附。
 - **线的分量在 `ICON_STROKE_PX` 里调,不在颜色里调**:吸附后的线以像素中心为轴,不超过 1px 就整条落在一列里;现取 1.0(2026-09-22 晚用户要「1px 绝对笔画」,图标与文字同一分量)。同日早些曾取 0.85(原先 13px 盒里 1.5 描边落成的实际宽度),那时用户嫌 1px 重三成、后来又嫌图标比文字轻一档——实际只有 ≤0.875「轻」与 ≥0.9「重」两档可选。
 - **量覆盖率,别靠肉眼**:`GRID=1 cargo run --example svgsim -- assets/icons/*.svg` 自动按应用登记的尺寸、描边、吸附与派生处理打印覆盖率网格,轴向直线全是同一档(1px 线打成 9)即合格;`RAW=1` 按登记尺寸看原文件。显式传 `13 1` 等尺寸/描边是实验模式,策略开关只用于实验。PowerShell 先用 `$env:GRID='1'` 设置环境变量。量等效线宽时使用当前控件与悬停状态的实际前景背景色,按覆盖率 `alpha = (bg-px)/(bg-fg)` 沿线求和再比。
@@ -96,7 +96,7 @@ powershell -File scripts/shot.ps1        # 真机截图:要求 cargo run 的窗�
 - 注释写「为什么」不写「是什么」:现有代码里大量注释记录的是被否掉的方案和踩过的坑(为什么不缩小 Icon 盒子、为什么不用 hover 熄灯),改动这些地方前先读注释,别把结论重新踩一遍。
 - **新写的注释不带日期,也不讲演变经过**:不写「2026-xx-xx 用户要求……」「原先是 X,后来改成 Y」,改动的来龙去脉写进提交信息(清空点之后的历史 `git log` 查得到)。被否掉的方案照样值得记,但写成现在时的理由——「不用 X:因为 Y」。现有注释里的日期与历史叙述不追溯改写。
 - **注释与文档里指路用 `文件.rs::名字`、`模块::名字` 或完整测试名**:`tests/doc_references.rs` 逐条核对它们仍然存在,改名、拆分、挪文件后它会红。提到已经删掉的项时别写成这种可解析的形式(写裸名,如「曾有 `bar_icon_ink()`」)。
-- 调试产物集中在 `.local/visual-checks/`(已 gitignore):`shot.png` 是最新截图,`crop.png` 是默认裁切,旧截图归档在 `archive/`。`scripts/` 下:`shot.ps1`(真机截图)、`vendor-test.sh`(跑 vendor crate 自己的单测,见依赖铁律),以及读 `shot.png` 的三个测量辅助——`crop.ps1`(裁切放大)、`measure.ps1`(量颜色分段)、`rows.ps1`(按行统计墨量);`hover-bottom.ps1` 把鼠标移到窗口底缘看底栏手势。根目录只放项目配置文件,脚本放 `scripts/`,调试产物放 `.local/`。`.nooa/` 会话数据与 `.claude/settings.local.json` 本地配置也已忽略,整理时保留。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
+- 调试产物集中在 `.local/visual-checks/`(已 gitignore):`shot.png` 是最新截图,`crop.png` 是默认裁切,旧截图归档在 `archive/`。`scripts/` 下:`shot.ps1`(真机截图)、`vendor-test.sh`(跑 vendor crate 自己的单测,见依赖铁律),以及读 `shot.png` 的三个测量辅助——`crop.ps1`(裁切放大)、`measure.ps1`(量颜色分段)、`rows.ps1`(按行统计墨量)。根目录只放项目配置文件,脚本放 `scripts/`,调试产物放 `.local/`。`.nooa/` 会话数据与 `.claude/settings.local.json` 本地配置也已忽略,整理时保留。`docs/agents/*`、`docs/architecture/*` 与 `.github/workflows/ci.yml` 都是入库文件。
 
 ## Agent skills
 

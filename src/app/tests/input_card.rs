@@ -16,7 +16,7 @@ fn attachment_uses_the_new_chat_plus_in_both_modes(cx: &mut TestAppContext) {
         let icon = bounds(&mut cx, "attachment-icon");
         let hit = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
         assert_eq!(icon.size, new_chat.size);
-        assert_eq!(icon.size, size(px(14.), px(14.)));
+        assert_eq!(icon.size, size(px(12.), px(12.)));
         assert_eq!(hit.size, size(px(26.), px(26.)));
         assert_eq!(icon.center(), hit.center());
         let send = bounds(&mut cx, "send-button");
@@ -369,7 +369,7 @@ fn a_long_environment_keeps_the_folder_control_usable_at_minimum_width(cx: &mut 
     assert!(label.size.width >= px(crate::chrome::TEXT_SIZE) && label.right() <= folder.right());
 }
 
-/// 多行草稿向上撑高,切模式后仍保留;底栏展开和窗口缩小时继续贴住当前主区底部。
+/// 多行草稿向上撑高,切模式后仍保留;窗口缩小时继续贴住当前主区底部。
 #[gpui::test]
 fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestAppContext) {
     let (_app, mut cx) = open_app(cx);
@@ -409,13 +409,6 @@ fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestApp
             "切换模式后应能从输入框复制出原来的完整草稿"
         );
     }
-    // 输入列下方使用窄入口,推到最底部才主动唤出底栏。
-    for y in [893., 894.] {
-        cx.simulate_mouse_move(point(px(1100.), px(y)), None, Modifiers::none());
-    }
-    settle(&mut cx);
-    assert!(bounds(&mut cx, "content").bottom() < px(900.));
-    assert_code_card_is_docked(&mut cx);
 
     cx.simulate_resize(size(px(crate::ai_input::MIN_WINDOW_W), px(600.)));
     wait(&mut cx, 32);
@@ -425,10 +418,6 @@ fn code_drafts_grow_upward_and_stay_docked_after_layout_changes(cx: &mut TestApp
     assert!(card.size.width >= px(CARD_MIN_W));
     assert!(card.left() > content.left() && card.right() < content.right());
 
-    // 指针进入主区会收起底栏,等待重排后再按按钮的当前位置点击。
-    let send = bounds(&mut cx, "send-button");
-    cx.simulate_mouse_move(send.center(), None, Modifiers::none());
-    settle(&mut cx);
     let send = bounds(&mut cx, "send-button");
     cx.simulate_click(send.center(), Modifiers::none());
     wait(&mut cx, 32);
@@ -516,11 +505,20 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     let tray = bounds(&mut cx, "project-tray");
     let surface = bounds(&mut cx, "input-card-surface");
     let send = bounds(&mut cx, "send-button");
+    let model = bounds(&mut cx, "model-selector");
+    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
     assert_eq!(
         surface.right() - send.right(),
         surface.bottom() - send.bottom(),
         "Work 发送按钮与卡面右边、底边应等距"
     );
+    assert_eq!(
+        model.left() - attachment.right(),
+        px(12.),
+        "Work 默认模型应紧跟在添加附件右侧，留出悬停圆框后的间距"
+    );
+    assert!(model.right() < send.left());
+    assert!((model.center().y - attachment.center().y).abs() <= px(0.5));
     let picker = bounds(&mut cx, "project-picker");
     let hit = bounds(&mut cx, "project-tray-hit");
     let folder = bounds(&mut cx, "project-tray-icon");
@@ -529,7 +527,6 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     let folder_text = bounds(&mut cx, "project-tray-text");
     let computer_chevron = bounds(&mut cx, "project-tray-computer-chevron");
     let folder_chevron = bounds(&mut cx, "project-tray-folder-chevron");
-    let attachment = bounds(&mut cx, crate::assets::icons::PLUS_ATTACHMENT);
     // 4px 内缩再加托盘的 1px 描边占位，左右与底部保持相同间距。
     let rim = px(5.);
     assert_eq!(tray, card);
@@ -600,11 +597,14 @@ fn the_input_card_height_follows_its_rhythm(cx: &mut TestAppContext) {
     );
     assert_eq!(computer_text.left() - computer.right(), px(6.));
     assert_eq!(folder_text.left() - folder.right(), px(6.));
+    let chevron_side = px(crate::assets::icons::box_px(
+        crate::assets::icons::CHEVRON_DOWN,
+    ));
     for (text, chevron) in [
         (computer_text, computer_chevron),
         (folder_text, folder_chevron),
     ] {
-        assert_eq!(chevron.size, size(px(12.), px(12.)));
+        assert_eq!(chevron.size, size(chevron_side, chevron_side));
         assert_eq!(chevron.left() - text.right(), px(4.));
         assert!((chevron.center().y - picker.center().y).abs() <= px(0.5));
     }
@@ -695,7 +695,10 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
         assert!(hit.right() <= tray.right() - px(20.));
         assert!(text.size.width > px(0.));
         assert_eq!(chevron.left() - text.right(), px(4.));
-        assert_eq!(chevron.size, size(px(12.), px(12.)));
+        let chevron_side = px(crate::assets::icons::box_px(
+            crate::assets::icons::CHEVRON_DOWN,
+        ));
+        assert_eq!(chevron.size, size(chevron_side, chevron_side));
         assert!(chevron.right() <= hit.right() - inset);
         assert!(cx.debug_bounds("project-tray-info").is_none());
     }
@@ -705,15 +708,21 @@ fn a_long_folder_name_stays_inside_the_tray(cx: &mut TestAppContext) {
 /// 标语宽度随系统字体而变,这里不量。
 #[gpui::test]
 fn the_wordmark_keeps_its_size_and_clearance_above_the_input_card(cx: &mut TestAppContext) {
-    use crate::wordmark::{LOGO_H, LOGO_W};
+    use crate::wordmark::{LOGO_H, LOGO_W, WORDMARK_H};
     let (_app, mut cx) = open_app(cx);
     settle(&mut cx);
     let content = bounds(&mut cx, "primary-body");
     let wordmark = bounds(&mut cx, "aster-wordmark");
     let logo = bounds(&mut cx, "aster-wordmark-logo");
+    let motto = bounds(&mut cx, "aster-wordmark-motto");
     let card = bounds(&mut cx, "input-card");
     assert_eq!(logo.size, size(px(LOGO_W), px(LOGO_H)));
-    assert_eq!(wordmark.size.height, px(LOGO_H));
+    assert_eq!(wordmark.size.height, px(WORDMARK_H));
+    assert_eq!(logo.top(), wordmark.top());
+    assert_eq!(motto.bottom(), wordmark.bottom());
+    assert!(logo.bottom() < motto.top(), "标志应位于标语正上方");
+    assert_eq!(logo.center().x, wordmark.center().x);
+    assert_eq!(motto.center().x, wordmark.center().x);
     assert_eq!(
         content.bottom() - card.bottom(),
         px(16.),

@@ -5,13 +5,6 @@ use crate::theme::{self, DARK, LIGHT};
 use gpui::{rgb, rgba};
 use gpui_component::{Theme, ThemeMode};
 
-fn reveal_top(cx: &mut VisualTestContext) {
-    for y in [30., 20.] {
-        cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
-    }
-    settle(cx);
-}
-
 fn appearance_window(cx: &mut VisualTestContext) -> VisualTestContext {
     let main = cx.update(|window, _| window.window_handle());
     cx.update(|window, cx| crate::settings::open(window, cx));
@@ -78,7 +71,6 @@ fn settings_theme_choices_update_the_whole_window_and_preserve_the_draft(cx: &mu
     let draft = "切换主题后继续编辑这段草稿";
     cx.simulate_input(draft);
     let focus = cx.update(|window, cx| window.focused(cx));
-    reveal_top(&mut cx);
     let mut settings = appearance_window(&mut cx);
     let card = bounds(&mut cx, "input-card");
     let sidebar = bounds(&mut cx, "sidepanel");
@@ -94,6 +86,15 @@ fn settings_theme_choices_update_the_whole_window_and_preserve_the_draft(cx: &mu
         wait(&mut cx, 32);
         cx.read(|cx| {
             assert_eq!(Theme::global(cx).mode, mode);
+            assert_eq!(
+                crate::logo::header_asset(cx),
+                if mode == ThemeMode::Dark {
+                    crate::assets::HEADER_LOGO_DARK
+                } else {
+                    crate::assets::HEADER_LOGO
+                },
+                "主题切换后顶带标志须同步切换深浅资源"
+            );
             assert_eq!(app.read(cx).router.read(cx).current(), Page::Agent);
             assert_eq!(Theme::global(cx).caret, rgb(colors.caret).into());
             assert_eq!(
@@ -126,7 +127,6 @@ fn switching_theme_preserves_the_selected_page_and_panel_visibility(cx: &mut Tes
     }
     settle(&mut cx);
     click_control(&mut cx, Page::Workbench.icon());
-    reveal_top(&mut cx);
     let mut settings = appearance_window(&mut cx);
     let sidebar = bounds(&mut cx, "sidepanel");
     select_theme(&mut settings, "settings-theme-dark");

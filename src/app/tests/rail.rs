@@ -2,16 +2,12 @@
 
 use super::*;
 use crate::assets::icons;
-use crate::chrome::NAV_ITEM_SIZE;
+use crate::chrome::{NAV_ITEM_SIZE, WINDOW_HEADER_H};
 use crate::theme;
 use gpui_component::{GlobalState, Theme};
 
 fn reveal_rail(cx: &mut VisualTestContext) {
-    for x in [30., 15.] {
-        cx.simulate_mouse_move(point(px(x), px(300.)), None, Modifiers::none());
-    }
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    push_left(cx);
 }
 
 fn colored_cells(cx: &mut VisualTestContext, color: u32) -> Vec<Bounds<Pixels>> {
@@ -47,18 +43,34 @@ fn selected_cells(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
 }
 
 #[gpui::test]
-fn the_avatar_is_centered_above_the_panel_toggle(cx: &mut TestAppContext) {
+fn the_rail_places_nav_at_top_and_avatar_at_bottom(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
     reveal_rail(&mut cx);
+    let viewport_h = cx.update(|window, _| window.viewport_size().height);
+    let first_nav = bounds(&mut cx, Page::Agent.icon());
+    let logo = bounds(&mut cx, "title-bar-logo");
     let avatar = bounds(&mut cx, "rail-avatar");
-    let toggle = bounds(&mut cx, "status-panel-toggle");
+    assert_eq!(
+        first_nav.center(),
+        point(px(BAR_SIZE / 2.), px(WINDOW_HEADER_H / 2.)),
+        "首枚导航应在左栏顶部 39px 高度内居中"
+    );
+    assert_eq!(
+        first_nav.center().y,
+        logo.center().y,
+        "左栏首枚导航与中间纸标志应处于同一水平中线"
+    );
     assert_eq!(
         avatar.size,
         size(px(17.), px(17.)),
         "头像应给字母留白，并保持紧凑"
     );
-    assert_eq!(avatar.center().x, toggle.center().x);
-    assert_eq!(toggle.center().y - avatar.center().y, px(BAR_SIZE));
+    assert_eq!(avatar.center().x, first_nav.center().x);
+    assert_eq!(
+        avatar.center().y,
+        viewport_h - px(BAR_SIZE / 2.),
+        "底栏移除后，头像应居中落在左栏底部格内"
+    );
     assert_eq!(
         bounds(&mut cx, "rail-avatar-trigger").center(),
         avatar.center()
@@ -83,6 +95,7 @@ fn the_avatar_menu_keeps_the_rail_visible_and_opens_settings(cx: &mut TestAppCon
 
     let menu = cx.update(|window, cx| {
         assert!(GlobalState::is_in_deferred_context(cx));
+        let viewport_h = window.viewport_size().height;
         let background = Theme::global(cx).popover.into();
         let scale = window.scale_factor();
         window
@@ -92,17 +105,18 @@ fn the_avatar_menu_keeps_the_rail_visible_and_opens_settings(cx: &mut TestAppCon
             .map(|quad| quad.bounds.map(|value| px(value.0 / scale)))
             .find(|panel| {
                 panel.left() >= trigger.right()
-                    && (panel.center().y - trigger.center().y).abs() <= px(1.)
+                    && panel.left() <= trigger.right() + px(16.)
+                    && panel.top() < trigger.bottom()
+                    && panel.bottom() > trigger.top()
+                    && panel.bottom() <= viewport_h
                     && panel.size.width > trigger.size.width
             })
-            .expect("菜单应在头像右侧")
+            .expect("菜单应在头像右侧且不超出窗口底缘")
     });
     cx.simulate_mouse_move(menu.center(), None, Modifiers::none());
     settle(&mut cx);
     cx.read(|cx| {
-        assert!(app.read(cx).spacers[Edge::Left.index()]
-            .read(cx)
-            .is_target_open());
+        assert!(app.read(cx).left_spacer.read(cx).is_target_open());
     });
     cx.simulate_click(menu.center(), Modifiers::none());
     wait(&mut cx, 32);

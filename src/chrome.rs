@@ -1,12 +1,11 @@
 //! 图层1 chrome 的公共规格与构件:栏宽、13px 图标包装、悬停提示及其阴影。
 //!
-//! 收在一处是因为这几样横跨三条栏与输入卡,原先各处都是副本:
-//! - `rail_icon` / `bar_icon` / `hover_icon` 三份逐字相同的实现分居三个文件,
-//!   只有 tooltip 方位与 id 来源不同;改一次 hover 手感要动三处。
+//! 收在一处是因为这几样横跨左栏与输入卡,原先各处都是副本:
+//! - 多个栏图标包装逐字相同,只有 tooltip 方位与 id 来源不同;改一次 hover 手感要动多处。
 //! - `refined_tooltip` 借住在 `sidebar.rs`(该文件按约定「只装图层1 的纯函数」),
-//!   却被 `status_bar.rs` 与 `ai_input.rs` 反向引用。
+//!   却被其他模块反向引用。
 //! - 两层软阴影在 tooltip 与输入卡各抄了一遍,逐字段相同。
-//! - 栏宽 31 在五个文件里有十份字面量副本。
+//! - 栏宽 31 在多个文件里有字面量副本。
 
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{tooltip::ManagedTooltipExt as _, Icon, Placement};
@@ -15,12 +14,11 @@ use crate::assets::{icons, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG};
 use crate::row_icon::{play_once, row_icon, RowIcon, RowMotion};
 use crate::theme;
 
-/// 栏体尺寸:三条边一律 31px。
+/// 栏体尺寸:左栏宽与设置窗口标题栏高一律 31px。
 ///
 /// 奇数是刻意的——31 栏里居中的 13 图标盒偏移 (31-13)/2=9 才落整像素,
 /// 偶数栏会让整枚图标坐在半像素上发虚(见 CLAUDE.md 视觉准则)。
-/// 图层1 三条栏、图层2 三块垫片、边缘手势的触发区宽度全部同源于此,
-/// 不是「某几处高度恰好都是 31」。
+/// 图层1 左栏、图层2 左垫片、左缘手势的触发区宽度全部同源于此。
 pub const BAR_SIZE: f32 = 31.;
 
 /// 顶栏窗控钮的列宽。
@@ -31,8 +29,12 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 240.;
 
 /// 会话面板的外边距；Code 页标题共用这档纸面内顶部留白。
 pub const PANEL_GUTTER: f32 = 12.;
-/// 主内容纸面的上下、右侧留白，露出承托它的中间纸。
+/// 主内容纸面的下、右侧留白，露出承托它的中间纸。
 pub const CONTENT_PAPER_GAP: f32 = NAV_ITEM_INSET * 2.;
+/// 主窗口中间纸顶带高度（容纳标志、拖拽区与窗控，以及左栏首枚导航）。
+/// 由 `BAR_SIZE + CONTENT_PAPER_GAP` 派生（39px，奇数），让 21px 标志、11px 窗控
+/// 与 21px 开关盒在顶带内均按整像素垂直居中。
+pub const WINDOW_HEADER_H: f32 = BAR_SIZE + CONTENT_PAPER_GAP;
 /// 主内容纸面共用面板的留白尺度作为圆角半径。
 pub const CONTENT_PAPER_RADIUS: f32 = PANEL_GUTTER;
 
@@ -47,9 +49,7 @@ pub use crate::icon_asset::ICON_SIZE;
 /// 图标在栏里居中的内缩:`(BAR_SIZE - ICON_SIZE) / 2`。
 ///
 /// 两个尺寸都是奇数,差是偶数,所以这个值落在整像素上(9)。**从两个源头算出来,
-/// 不写字面量**——`BAR_SIZE` 的道理在本文件论证过一遍,而这个派生值曾经在
-/// `app.rs` / `status_bar.rs` / `title_bar.rs` 各抄一份 `px(9.)`,改栏宽或图标盒
-/// 时三处副本都不会跟着动。整像素这条由本模块测试守。
+/// 不写字面量**——整像素这条由本模块测试守。
 pub const ICON_INSET: f32 = (BAR_SIZE - ICON_SIZE) / 2.;
 
 /// 图标底框四周各留 4px,21px 的奇数尺寸让 13px 图标继续落在整像素上。
@@ -119,7 +119,7 @@ pub const TOOLTIP_TEXT_SIZE: f32 = 12.;
 pub fn refined_tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let colors = theme::colors(cx);
-        gpui_component::tooltip::Tooltip::new(text)
+        theme::apply_ui_font_fallbacks(gpui_component::tooltip::Tooltip::new(text))
             .bg(rgb(colors.tooltip_bg))
             .text_color(rgb(colors.tooltip_text))
             .text_size(px(TOOLTIP_TEXT_SIZE))
@@ -183,9 +183,11 @@ impl IconEmphasis {
 /// 卡面、托盘、栏图标与窗控钮各自使用独立前景档位。
 #[derive(Clone, Copy)]
 pub enum IconSurface {
-    /// 图层1 左柱与底栏的中性背景。
+    /// 图层1 左柱的中性背景。
     Bar,
-    /// 顶栏窗控钮,非关闭按钮悬停加强前景对比度。
+    /// 图层2 中间纸顶带的交互控件（面板开关）。
+    MiddlePaper,
+    /// 顶带与设置标题栏窗控钮,非关闭按钮悬停加强前景对比度。
     WindowControl,
     /// 图层2 输入卡,静置与悬停分别使用卡面令牌。
     Card,
@@ -199,7 +201,7 @@ impl IconSurface {
     /// 该表面上的静置前景色。
     pub fn idle(self, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Bar => colors.icon,
+            Self::Bar | Self::MiddlePaper => colors.icon,
             Self::WindowControl => colors.window_ctrl_ink,
             Self::Card => colors.card_ink,
             Self::Tray => colors.tray_ink,
@@ -210,7 +212,7 @@ impl IconSurface {
     /// 该表面上的悬停前景色;工作区标题保持同色,其余表面提高对比度。
     pub fn hovered(self, colors: &theme::Palette) -> u32 {
         match self {
-            Self::Bar => colors.icon_strong,
+            Self::Bar | Self::MiddlePaper => colors.icon_strong,
             Self::WindowControl => colors.window_ctrl_ink_hover,
             Self::Card => colors.card_ink_hover,
             Self::Tray => colors.tray_ink_hover,
@@ -315,6 +317,7 @@ fn motion_content(
         // 测试要量它与外壳是否同大(见 `app/tests/edge_bars.rs`)。
         .debug_selector(move || format!("{path}-motion"))
         .size(px(hit))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -453,8 +456,8 @@ pub fn attachment_icon(colors: &'static theme::Palette) -> impl IntoElement {
 /// 交互态——悬停跟踪、[`refined_tooltip`] 那个托管浮层——在每次开合时被整个丢弃
 /// 重来。id 取一个与状态无关的稳定串。
 ///
-/// active 与静置的三档前景色由 [`icon_shell`] 一处给出。原先这个开关住在
-/// `status_bar.rs`,靠「后设的 `text_color` 覆盖先设的」这条 GPUI 层叠假设成立,
+/// active 与静置的三档前景色由 [`icon_shell`] 一处给出。原先这个开关分散在
+/// 独立文件里,靠「后设的 `text_color` 覆盖先设的」这条 GPUI 层叠假设成立,
 /// 还把 `theme::LIGHT.icon` 又抄了一遍——改 chrome 的静置灰,开关会静默留在旧色。
 pub fn chrome_toggle(
     id: &'static str,
@@ -475,7 +478,7 @@ pub fn chrome_toggle(
         path,
         tooltip,
         placement,
-        IconSurface::Bar,
+        IconSurface::MiddlePaper,
         emphasis,
         colors,
     )
@@ -542,6 +545,7 @@ fn icon_shell_with_content(
                 {
                     s.bg(rgb(colors.bar_bg_hover))
                 }
+                IconSurface::MiddlePaper => s.bg(rgb(colors.row_bg_hover)),
                 IconSurface::Card => s.bg(rgb(colors.card_bg_hover)),
                 _ => s,
             }
@@ -567,7 +571,7 @@ mod tests {
     // 泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制(同 `sidebar_panel/entry.rs`)。
     use super::{
         IconEmphasis, IconSurface, BAR_SIZE, DIVIDER_W, ICON_GAP, ICON_GAP_HALF, ICON_INSET,
-        ICON_SIZE, TEXT_LINE_H,
+        ICON_SIZE, NAV_ITEM_SIZE, TEXT_LINE_H, WINDOW_HEADER_H,
     };
     use crate::icon_asset::ICON_STROKE_PX;
     use crate::theme::{DARK, LIGHT};
@@ -599,6 +603,7 @@ mod tests {
         for (colors, direction) in [(&LIGHT, -1), (&DARK, 1)] {
             for surface in [
                 IconSurface::Bar,
+                IconSurface::MiddlePaper,
                 IconSurface::WindowControl,
                 IconSurface::Card,
                 IconSurface::Tray,
@@ -630,6 +635,7 @@ mod tests {
         for (colors, direction) in [(&LIGHT, -1), (&DARK, 1)] {
             for surface in [
                 IconSurface::Bar,
+                IconSurface::MiddlePaper,
                 IconSurface::WindowControl,
                 IconSurface::Card,
                 IconSurface::Tray,
@@ -642,15 +648,25 @@ mod tests {
         }
     }
 
-    /// 栏里居中的图标盒必须落在整像素上,否则整枚图标坐在半像素、边缘发虚
-    /// (CLAUDE.md 视觉准则:31 是奇数,里面居中的盒子边长也取奇数)。
-    /// 改 `BAR_SIZE` 或 `ICON_SIZE` 时这条会先红。
+    /// 栏里居中的图标盒与顶带居中的开关盒必须落在整像素上,否则整枚图标坐在半像素、边缘发虚
+    /// (CLAUDE.md 视觉准则:奇数栏/顶带里居中的盒子边长也取奇数)。
+    /// 改 `BAR_SIZE`、`WINDOW_HEADER_H` 或 `ICON_SIZE` 时这条会先红。
     #[test]
     fn a_centred_icon_lands_on_whole_pixels() {
         assert_eq!(
             ICON_INSET.fract(),
             0.,
             "栏宽 {BAR_SIZE} 与图标盒 {ICON_SIZE} 的差是奇数,居中内缩 {ICON_INSET} 落在半像素上,整枚图标会发虚"
+        );
+        assert_eq!(
+            ((WINDOW_HEADER_H - NAV_ITEM_SIZE) / 2.).fract(),
+            0.,
+            "顶带高 {WINDOW_HEADER_H} 里居中 {NAV_ITEM_SIZE} 开关盒落在半像素上"
+        );
+        assert_eq!(
+            ((WINDOW_HEADER_H - ICON_SIZE) / 2.).fract(),
+            0.,
+            "顶带高 {WINDOW_HEADER_H} 里居中 {ICON_SIZE} 图标盒落在半像素上"
         );
         const { assert!(ICON_INSET > 0., "图标盒比栏还宽,装不进去") };
     }

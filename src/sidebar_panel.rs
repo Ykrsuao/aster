@@ -14,27 +14,24 @@ use entry::entry_rows;
 pub(crate) use entry::PanelEntry;
 use gpui::*;
 use gpui_component::v_flex;
-use mode_switch::{mode_switcher, ModeView};
-pub(crate) use mode_switch::{Mode, ModeSwitch};
+pub(crate) use mode_switch::{mode_switcher, Mode, ModeSwitch};
 use session_lists::{session_lists, HistoryView};
 
 use crate::chrome::{DEFAULT_PANEL_WIDTH, PANEL_GUTTER};
 use crate::drag_session::{self, ResizeHost};
-use crate::edge_gesture::PointerRegion;
 use crate::page::{Page, Router};
 use crate::project::Project;
 use crate::resize_drag::{ResizeAction, ResizeDrag};
-use crate::reveal::{
-    self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
-};
+use crate::reveal::{self, RevealController, RevealHost, RevealSpec, TargetState, Timing};
 
 const REVEAL_KEY: &str = "sidepanel-reveal";
-const PANEL_CONTENT_INSET: f32 = 20.;
+/// 会话面板内图标槽左缘距面板左缘的偏移；顶带标志水平中轴也对齐到这一列图标中心。
+pub(crate) const PANEL_CONTENT_INSET: f32 = 20.;
 /// 行内图标到文字的间距。入口行与文件夹行共用,两种行的文字因此落在同一列。
 pub(crate) const WORKSPACE_FOLDER_GAP: f32 = 8.;
 const PANEL_ROW_PADDING: f32 = PANEL_CONTENT_INSET - PANEL_GUTTER;
-/// 入口行与文件夹行的行高。与 `chrome::TEXT_LINE_H` 同为奇数,文字行盒居中才落整像素。
-pub(crate) const PANEL_ROW_H: f32 = 27.;
+/// 入口行与文件夹行的行高（29px）。与 `chrome::TEXT_LINE_H` 同为奇数，文字行盒居中落整像素。
+pub(crate) const PANEL_ROW_H: f32 = 29.;
 
 /// 会话列表面板(图层2"纸"上的真实面板,非三栏那种透明垫片):
 /// 由底栏 panel-left 点击开合(启动按默认宽度展开),展开时把主区 content 往右挤,
@@ -65,8 +62,6 @@ pub struct SidebarPanel {
     collapsed_workspace_folders: HashSet<PathBuf>,
     /// 滚轮与滚动条共用位置，重绘和面板开合不复位。
     session_scroll: ScrollHandle,
-    /// 本帧实际露出的列表视口；内部布局固定宽，不能把开合动画裁掉的主区也护住。
-    session_viewport: Option<Bounds<Pixels>>,
 }
 
 impl RevealHost for SidebarPanel {
@@ -112,7 +107,7 @@ impl SidebarPanel {
     ) -> Self {
         // 本面板初始即展开,首帧直接使用完整宽度,不播放启动展开动画。
         // 手动开合仍走 400ms 缓入缓出(面板那一档),档位在构造时就定下。
-        let spec = RevealSpec::new(REVEAL_KEY, RevealDimension::Width, Timing::Panel);
+        let spec = RevealSpec::new(REVEAL_KEY, Timing::Panel);
         cx.observe(&project, |panel, project, cx| {
             panel
                 .collapsed_workspace_folders
@@ -129,7 +124,6 @@ impl SidebarPanel {
             workspace_expanded: true,
             collapsed_workspace_folders: HashSet::new(),
             session_scroll: ScrollHandle::default(),
-            session_viewport: None,
         }
     }
 
@@ -139,21 +133,6 @@ impl SidebarPanel {
         match self.target() {
             TargetState::Open => self.close(cx),
             TargetState::Closed => self.open(cx),
-        }
-    }
-
-    /// 复用本帧裁切后的滚动视口，留白与滚动条也属于列表操作区。
-    /// 只报告位置；窄底缘触发与收回交给统一手势规则。
-    pub fn pointer_region(&self, position: Point<Pixels>, cx: &App) -> PointerRegion {
-        if self.is_target_open()
-            && self.router.read(cx).current() == Page::Agent
-            && self
-                .session_viewport
-                .is_some_and(|bounds| bounds.contains(&position))
-        {
-            PointerRegion::SessionList
-        } else {
-            PointerRegion::Normal
         }
     }
 
@@ -167,11 +146,6 @@ impl SidebarPanel {
         self.reveal
             .close_immediately(cx.background_executor().now());
         cx.notify();
-    }
-
-    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.mode_switch
-            .update(cx, |state, cx| state.set_mode(mode, cx));
     }
 
     fn toggle_workspace(&mut self, cx: &mut Context<Self>) {
@@ -220,11 +194,11 @@ impl SidebarPanel {
     /// 取一帧渲染用的状态快照,见 [`PanelView`]。
     ///
     /// 当前页由 `Render` 先 read 出来，目录另取共享状态快照。
-    fn view(&self, page: Page, mode: ModeView) -> PanelView {
+    fn view(&self, page: Page, selected: Option<PanelEntry>) -> PanelView {
         PanelView {
             width: self.resize.width(),
             page,
-            mode,
+            selected,
             workspace_expanded: self.workspace_expanded,
             session_scroll: self.session_scroll.clone(),
         }
@@ -241,7 +215,7 @@ struct PanelView {
     width: f32,
     /// 当前页,决定面板里放什么(见 [`panel_body`])。
     page: Page,
-    mode: ModeView,
+    selected: Option<PanelEntry>,
     workspace_expanded: bool,
     session_scroll: ScrollHandle,
 }
@@ -265,10 +239,9 @@ fn panel_body(
     let body = v_flex().w(px(v.width)).h_full().flex_none();
     match v.page {
         Page::Agent => body
-            .child(mode_switcher(&v, entity, colors))
             .child(entry_rows(&v, entity, colors))
             // 工作区在 Work/Code 模式下共用目录与折叠状态。
-            // 目录共用滚动区,条目多时不挤掉上方模式与新建入口。
+            // 目录共用滚动区,条目多时不挤掉上方新建入口。
             .child(session_lists(&v, entity, history, colors)),
         Page::Workbench | Page::Library | Page::Schedule => body,
     }
@@ -282,10 +255,7 @@ impl Render for SidebarPanel {
         // 这次 `read` 也是重绘的接线——窗口渲染时读过的 entity 会被登记,
         // `Router::go_to` 的 notify 据此让整窗失效(机制同 `project::Project`)。
         let page = self.router.read(cx).current();
-        let shown = page == Page::Agent && self.is_target_open();
-        let mode = self
-            .mode_switch
-            .update(cx, |state, cx| state.present(shown, window, cx));
+        let selected = self.mode_switch.read(cx).selected();
         let history = if page == Page::Agent
             && self.workspace_expanded
             && self.is_occupied(cx.background_executor().now())
@@ -317,7 +287,7 @@ impl Render for SidebarPanel {
                         colors,
                     ))
                     .child(panel_body(
-                        panel.view(page, mode),
+                        panel.view(page, selected),
                         &entity,
                         &history,
                         colors,

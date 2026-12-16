@@ -1,46 +1,19 @@
 use gpui::*;
 
 use crate::chrome::BAR_SIZE;
-use crate::edge_gesture::Edge;
-use crate::reveal::{
-    self, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
-};
+use crate::reveal::{self, RevealController, RevealHost, RevealSpec, TargetState, Timing};
 
-/// 本边垫片推哪一维。由 [`Edge`] 派生,构造点没有传错的机会。
-///
-/// 原先这里是一个与 [`RevealDimension`] **同构**的两变体枚举 `SpacerAxis`,再在
-/// `reveal_spec` 里转换一次——两个类型同形、转换无损,等于同一个决定写了两遍。
-/// 直接用 `reveal` 那一维,「这条边推宽还是推高」在本模块里只剩这一处。
-fn dimension_of(edge: Edge) -> RevealDimension {
-    match edge {
-        Edge::Left => RevealDimension::Width,
-        Edge::Top | Edge::Bottom => RevealDimension::Height,
-    }
-}
+const SURFACE_KEY: &str = "sidebar-spacer";
 
-/// 本边垫片的表面元素 key。
-///
-/// 三条边必须互不相同,使 gpui 的元素状态有各自稳定的身份。以前这三个串是
-/// `AsterApp::new` 里手写的参数,写重了没有任何提示;现在由 [`Edge`] 派生,
-/// 唯一性由本模块的测试守。
-fn surface_key(edge: Edge) -> &'static str {
-    match edge {
-        Edge::Left => "sidebar-spacer",
-        Edge::Top => "titlebar-spacer",
-        Edge::Bottom => "statusbar-spacer",
-    }
-}
-
-/// 边缘垫片:图层2 布局流里的透明让位块,尺寸 0→31 的动画把纸的一条边推开/
-/// 放回,露出钉在图层1 的对应栏。
+/// 左侧边缘垫片:图层2 布局流里的透明让位块,宽度 0→31 的动画把中间纸整体右推/放回,
+/// 露出钉在图层1 左缘的导航栏。
 ///
 /// 它自己什么都不画——没有 child、没有背景色。露出来的图标全程钉在图层1 上
 /// 一动不动(「纸伸缩、栏不动」);换成让栏体自己从 -31 滑进来的话,13px 图标
 /// 会在亚像素位移里发虚,展开/收回还要做图标交接。
 ///
-/// 左/上/下三条边共用本类型,只有轴与元素 id 不同;展开与收回统一由 app.rs
-/// 根视图的 mouse-move 策略驱动。会话面板(`SidebarPanel`)不是垫片——它有底色
-/// 有内容,只是同样复用 `reveal` 模块的显隐生命周期。
+/// 展开与收回由 `app.rs` 根视图的 mouse-move 策略驱动。会话面板(`SidebarPanel`)不是垫片——
+/// 它住在中间纸内、有内容,只是同样复用 `reveal` 模块的显隐生命周期。
 pub struct EdgeSpacer {
     reveal: RevealController,
 }
@@ -60,66 +33,18 @@ impl RevealHost for EdgeSpacer {
 }
 
 impl EdgeSpacer {
-    /// 初始一律隐藏(纸铺满,三条边都收着)。
-    ///
-    /// **只收一个 `Edge`**:推哪一维与表面 key 都是它的函数,由本模块派生。以前是
-    /// `new(axis, key)` 两个参数加一条写在注释里的「三个 key 必须各不相同」,
-    /// 而 `AsterApp::new` 里三行中有两行类型完全相同、调换编译照过。
-    pub fn new(edge: Edge, cx: &mut Context<Self>) -> Self {
+    /// 左栏初始隐藏,由左缘推动手势唤出。
+    pub fn new(cx: &mut Context<Self>) -> Self {
         // 让位块只有 31px,走快那一档。
-        let spec = RevealSpec::new(surface_key(edge), dimension_of(edge), Timing::Spacer);
+        let spec = RevealSpec::new(SURFACE_KEY, Timing::Spacer);
         Self {
             reveal: RevealController::new(spec, TargetState::Closed, cx),
         }
-    }
-
-    /// 本边推的是哪一维(左缘推宽、上下缘推高),渲染时另一维要撑满。
-    fn dimension(&self) -> RevealDimension {
-        self.reveal.dimension()
     }
 }
 
 impl Render for EdgeSpacer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        reveal::render(self, window, cx, |host| {
-            // 让位那一维之外的另一维撑满,交给 flex 容器定位。
-            match host.dimension() {
-                RevealDimension::Width => div().h_full(),
-                RevealDimension::Height => div().w_full(),
-            }
-            .flex_none()
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    // 只导要测的项:本文件顶部是 `use gpui::*`,测试里 `use super::*` 会把 gpui 的
-    // 巨型泛型元素类型一并拉进来,撑爆 `#[test]` 宏展开的递归限制。
-    use super::{dimension_of, surface_key};
-    use crate::edge_gesture::Edge;
-    use crate::reveal::RevealDimension;
-
-    /// 左缘推宽、上下缘推高。这是「纸伸缩、栏不动」在每条边上的具体落法,
-    /// 传错维的结果是那条边的纸往错误方向缩。以前这是构造点手传的参数。
-    #[test]
-    fn each_edge_pushes_along_the_right_dimension() {
-        assert_eq!(dimension_of(Edge::Left), RevealDimension::Width);
-        assert_eq!(dimension_of(Edge::Top), RevealDimension::Height);
-        assert_eq!(dimension_of(Edge::Bottom), RevealDimension::Height);
-    }
-
-    /// 三条边的表面 key 必须互不相同,避免元素状态相互覆盖。以前这三个串是手写参数,
-    /// 写重了没有任何提示。
-    #[test]
-    fn every_edge_gets_a_distinct_surface_key() {
-        let keys: Vec<_> = Edge::ALL.into_iter().map(surface_key).collect();
-        assert_eq!(keys.len(), Edge::COUNT);
-        for (i, a) in keys.iter().enumerate() {
-            for b in &keys[i + 1..] {
-                assert_ne!(a, b, "两条边共用表面 key {a},元素身份会冲突");
-            }
-            assert!(!a.is_empty(), "表面 key 不能为空");
-        }
+        reveal::render(self, window, cx, |_| div().h_full().flex_none())
     }
 }

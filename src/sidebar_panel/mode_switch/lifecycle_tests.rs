@@ -71,6 +71,11 @@ impl Mounted {
         self.output.get().expect("必须已经经过真实 render")
     }
 
+    fn selected(&self) -> Option<PanelEntry> {
+        self.mode_switch
+            .read_with(&self.visual, |state, _| state.selected())
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         self.mode_switch
             .update(&mut self.visual, |state, cx| state.set_mode(mode, cx));
@@ -132,7 +137,7 @@ impl Mounted {
 fn starts_in_work_without_scheduling_slider_frames(cx: &mut TestAppContext) {
     let mut app = Mounted::new(cx);
     assert_eq!(app.view().current, Mode::Work);
-    assert_eq!(app.view().selected, Some(PanelEntry::NewChat));
+    assert_eq!(app.selected(), Some(PanelEntry::NewChat));
     app.assert_position(0.);
     assert_eq!(app.frame(), 0);
 }
@@ -150,14 +155,14 @@ fn mode_and_selection_change_together_in_the_presented_view(cx: &mut TestAppCont
         assert_eq!(notifications.next().now_or_never(), Some(Some(())));
         assert_eq!(notifications.next().now_or_never(), None);
         assert_eq!(host_notifications.next().now_or_never(), None);
-        assert_eq!(app.view().selected, selected);
+        assert_eq!(app.selected(), selected);
         for (mode, position) in [(Mode::Code, 1.), (Mode::Work, 0.)] {
             app.set_mode(mode);
             assert_eq!(notifications.next().now_or_never(), Some(Some(())));
             assert_eq!(notifications.next().now_or_never(), None);
             assert_eq!(host_notifications.next().now_or_never(), None);
             assert_eq!(app.view().current, mode);
-            assert_eq!(app.view().selected, selected, "入口和空选中必须保留");
+            assert_eq!(app.selected(), selected, "入口和空选中必须保留");
             app.assert_position(position);
             app.assert_no_more_frames();
         }
@@ -200,7 +205,7 @@ fn reselecting_the_current_mode_or_entry_does_not_restart_or_notify(cx: &mut Tes
     app.select(Some(PanelEntry::Projects));
     assert_eq!(notifications.next().now_or_never(), Some(Some(())));
     assert_eq!(notifications.next().now_or_never(), None);
-    assert_eq!(app.view().selected, Some(PanelEntry::Projects));
+    assert_eq!(app.selected(), Some(PanelEntry::Projects));
     assert_eq!(
         app.view().slider_position,
         before.slider_position,
@@ -246,7 +251,7 @@ fn reshowing_settles_the_slider_and_preserves_mode_and_selection(cx: &mut TestAp
         app.advance(25);
         app.show(true);
         assert_eq!(app.view().current, Mode::Code);
-        assert_eq!(app.view().selected, Some(PanelEntry::Projects));
+        assert_eq!(app.selected(), Some(PanelEntry::Projects));
         app.assert_position(1.);
         app.assert_no_more_frames();
 

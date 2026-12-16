@@ -111,7 +111,7 @@ pub fn open(parent: &Window, cx: &mut App) {
     let task = cx.open_window(options, |window, cx| {
         crate::window_shadow::install(window, theme::colors(cx).window_border);
         let view = cx.new(|cx| SettingsWindow::new(window, cx));
-        cx.new(|cx| Root::new(view, window, cx))
+        cx.new(|cx| theme::apply_ui_font_fallbacks(Root::new(view, window, cx)))
     });
     cx.set_global(SettingsWindowHandle {
         window: None,

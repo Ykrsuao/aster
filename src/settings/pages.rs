@@ -531,8 +531,8 @@ fn appearance_page(content: PageContent) -> PageContent {
         .section("字体", |colors, _| {
             rows(colors).child(setting_row(
                 "界面字体",
-                "使用系统界面字体显示文字。",
-                value("系统", colors),
+                "应用界面默认使用 Inter 与鸿蒙黑体。",
+                value("Inter + 鸿蒙黑体", colors),
                 colors,
             ))
         })

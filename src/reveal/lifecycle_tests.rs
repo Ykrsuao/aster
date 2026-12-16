@@ -12,9 +12,7 @@ use gpui::{
 
 // 只留 `render` 这个渲染交接是自由函数;其余操作都是 `RevealHost` 的方法,
 // **测试与生产穿过同一个 seam**(见 `RevealHost` 的文档)。
-use super::{
-    render, RevealController, RevealDimension, RevealHost, RevealSpec, TargetState, Timing,
-};
+use super::{render, RevealController, RevealHost, RevealSpec, TargetState, Timing};
 
 struct Host {
     reveal: RevealController,
@@ -77,11 +75,7 @@ fn mounted_with_timing(
     let window = cx.open_window(size(px(100.), px(100.)), {
         let renders = renders.clone();
         move |_, cx| Host {
-            reveal: RevealController::new(
-                RevealSpec::new("lifecycle-test", RevealDimension::Width, timing),
-                initial,
-                cx,
-            ),
+            reveal: RevealController::new(RevealSpec::new("lifecycle-test", timing), initial, cx),
             renders,
             extent,
         }

@@ -6,26 +6,22 @@ use gpui_component::{
 };
 
 use crate::assets::{self, icons};
-use crate::chrome::{chrome_nav, BAR_SIZE, ICON_GAP, NAV_ITEM_INSET, NAV_ITEM_SIZE};
+use crate::chrome::{
+    chrome_nav, BAR_SIZE, ICON_GAP, ICON_INSET, NAV_ITEM_INSET, NAV_ITEM_SIZE, WINDOW_HEADER_H,
+};
 use crate::page::{Page, Router};
 use crate::{settings, theme};
 
 // 圆底比图标盒略宽，为字母留出空白，并在 31px 左栏中落整像素。
 const RAIL_AVATAR_SIZE: f32 = 17.;
 
-/// 左柱(图层1 的一段):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
-/// 无背景无边框——背景/边线都在图层1 整底上,顶部导航图标(Agent /
-/// 工作台 / 知识库 / 定时任务)点击换页、当前页常亮并显示圆角底块;
-/// 导航列末尾的更多入口点击后显示同样的选中底块，保留当前页面内容。
-/// 底部头像与底栏的面板开关共用中轴，点击头像在右侧打开菜单。
+/// 左柱(图层1 唯一保留的栏):31px 宽、全窗高,钉在图层1 的左缘,纸伸缩时不动。
+/// 无背景无边框——背景在图层1 整底上。顶部导航首项与中间纸顶带垂直居中共线,
+/// 依次排列导航图标(Agent / 工作台 / 知识库 / 定时任务 / 更多);
+/// 底部头像居中贴近左柱底缘,点击在右侧打开设置菜单。
 ///
 /// **导航只遍历 [`Page::ALL`]**:图标、提示文案、排列顺序都向 `Page` 自己要,这里不再
-/// 复述一遍。原先三行是逐字写死的 `chrome_nav(icons::…, "…", …)`,加一页得在这里
-/// 补一行、且漏改不会被编译器点出来(同 `sidebar_panel::entry::entry_rows` 收口前的形状)。
-///
-/// **当前页自己 read,不由根视图下传**:那是 `Router` 的唯一事实,下传一份就是第二份
-/// 路由状态的形状(同 `status_bar` 自己读面板开关的目标态)。以前的 `current` 参数只有
-/// 一个来源——同一行的 `router`——纯转发。
+/// 复述一遍。**当前页直接 read,不由根视图下传**。
 pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
     let current = router.read(cx).current();
     let more_selected = router.read(cx).more_selected();
@@ -33,9 +29,9 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
         .w_full()
         .flex_1()
         .items_center()
-        // 扣掉底块内留白,保持图标原有的目视间距与顶部位置。
-        .gap(px(ICON_GAP - NAV_ITEM_INSET * 2.))
-        .pt(px(10. - NAV_ITEM_INSET));
+        // 首项居中落在顶带高度内,与右侧标志和面板开关共线;相邻图标沿用原有目视间距。
+        .pt(px((WINDOW_HEADER_H - NAV_ITEM_SIZE) / 2.))
+        .gap(px(ICON_GAP - NAV_ITEM_INSET * 2.));
     for page in Page::ALL {
         let router = router.clone();
         let item = chrome_nav(
@@ -66,11 +62,9 @@ pub fn sidebar_rail(router: &Entity<Router>, cx: &App) -> impl IntoElement {
         .h_full()
         .flex_none()
         .items_center()
-        // 顶部留出一条顶栏的高度，导航从顶栏下方开始。
-        .child(div().h(px(BAR_SIZE)))
         .child(nav)
-        // 给底栏开关留一格，头像居中放在它上方的相邻格。
-        .pb(px(BAR_SIZE + (BAR_SIZE - NAV_ITEM_SIZE) / 2.))
+        // 底栏已移除,头像居中落在左柱底部 31×31 格内,四周留白与栏宽一致。
+        .pb(px(ICON_INSET - NAV_ITEM_INSET))
         .child(avatar_menu())
 }
 

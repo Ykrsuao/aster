@@ -76,14 +76,7 @@ enum OccupancyState {
 // 只剩一个字段有人读——**没有一个调用方同时要两半**:底栏按钮与同边反向只看目标态,
 // 跨边排他只看占用态。留着那个壳就得让读目标态的地方也捧一个 `now` 进来。
 
-/// 显隐尺寸落在哪一维。adapter 提供这个事实，动画实现负责真正应用尺寸。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RevealDimension {
-    Width,
-    Height,
-}
-
-/// 一个显隐区域的**稳定身份**:表面元素 key、推哪一维、哪一档时长。
+/// 一个显隐区域的**稳定身份**:表面元素 key 与哪一档时长(当前所有显隐表面均推宽)。
 ///
 /// **随控制器构造进来,不由 host 每帧交出**(2026-09-19):以前 spec 还带着实时 `extent`,
 /// host 每次被问都 new 一个,控制器于是在 `new` 时拿不到它——只好把 `animation_timing`
@@ -93,7 +86,6 @@ pub(crate) enum RevealDimension {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RevealSpec {
     key: &'static str,
-    dimension: RevealDimension,
     /// 这一块区域用哪一档时长与缓动。**按位移量级挑**:
     /// 让位块是 31px 级(`Timing::Spacer`),面板是几百像素级(`Timing::Panel`)。
     /// 展开与收回都读这一个值,所以同一块区域不会有两种手感。
@@ -101,12 +93,8 @@ pub(crate) struct RevealSpec {
 }
 
 impl RevealSpec {
-    pub(crate) fn new(key: &'static str, dimension: RevealDimension, timing: Timing) -> Self {
-        Self {
-            key,
-            dimension,
-            timing,
-        }
+    pub(crate) fn new(key: &'static str, timing: Timing) -> Self {
+        Self { key, timing }
     }
 }
 
@@ -233,11 +221,6 @@ impl RevealController {
         self.release_due = None;
         self.release_task = None;
         true
-    }
-
-    /// 本实例推的是哪一维。让位块渲染时要把另一维撑满,从这里读、不另存一份。
-    pub(crate) fn dimension(&self) -> RevealDimension {
-        self.spec.dimension
     }
 
     /// 占用态,**已过收回到期时刻的一律算已释放**。
@@ -434,11 +417,7 @@ impl Presentation {
         if !self.occupied {
             return div().into_any_element();
         }
-        let element = element();
-        let element = match self.spec.dimension {
-            RevealDimension::Width => element.w(px(self.size)),
-            RevealDimension::Height => element.h(px(self.size)),
-        };
+        let element = element().w(px(self.size));
         // 元素身份跨转场保持稳定；epoch 只负责让旧释放票据失效。
         element.id(self.spec.key).into_any_element()
     }
@@ -505,7 +484,7 @@ mod tests {
         fn with_timing(target: TargetState, timing: Timing, now: Instant) -> Self {
             // 默认按**让位块**那一档跑:159/160ms 边界、150ms 字面契约那些测试量的就是
             // 这一档。面板那一档的时长由 `each_tempo_outlasts_its_own_animation` 守。
-            let spec = RevealSpec::new("test-reveal", RevealDimension::Width, timing);
+            let spec = RevealSpec::new("test-reveal", timing);
             Self {
                 reveal: RevealController::new_at(spec, target, now),
                 extent: TEST_EXTENT,
@@ -717,7 +696,7 @@ mod tests {
     /// 160ms 后自行到期。
     ///
     /// 原先释放只由 `set_target` 里 `.detach()` 出去的 task 兑现;那条路没跑完时
-    /// `occupied` 永久挂 true,`edge_gesture::blocked_by_other_edge` 于是把**三条边
+    /// `occupied` 永久挂 true,曾有 `blocked_by_other_edge` 于是把**三条边
     /// 全部**锁死(真机日志:底边快速开→关往复后左/顶/底都推不开,只能重启)。
     /// 这里刻意**完全不调 `release_at`**——测的就是「没有票据兑现」这个最坏情况。
     #[test]

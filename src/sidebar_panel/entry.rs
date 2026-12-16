@@ -4,11 +4,9 @@
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_component::{h_flex, v_flex};
 
-use super::{
-    PanelView, SidebarPanel, PANEL_GUTTER, PANEL_ROW_H, PANEL_ROW_PADDING, WORKSPACE_FOLDER_GAP,
-};
+use super::{PanelView, SidebarPanel, PANEL_CONTENT_INSET, PANEL_ROW_H, WORKSPACE_FOLDER_GAP};
 use crate::assets::{icons, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG};
-use crate::chrome::{ICON_SIZE, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{CONTENT_PAPER_GAP, ICON_SIZE, TEXT_LINE_H, TEXT_SIZE};
 use crate::theme;
 
 /// 面板入口行标识:选中项保留底框和深色前景,未选中项保持浅色。
@@ -64,7 +62,16 @@ impl PanelEntry {
     }
 }
 
-/// 选中行保留圆角底框;普通行悬停才显示反馈底色。
+/// 相邻入口行之间的纵向间隙，保持紧凑导航节奏同时在悬停时清晰分隔。
+const ENTRY_ROW_GAP: f32 = 4.;
+/// 入口行外侧留白复用主白纸边缘留白（8px），让选中框更舒展并与窗口边缘节奏统一。
+const ENTRY_ROW_GUTTER: f32 = CONTENT_PAPER_GAP;
+/// 选中卡片与未选中行共用 1px 边框占位，切选时不移动图标与文字。
+const ENTRY_ROW_BORDER: f32 = 1.;
+/// 从图标槽固定起点扣除入口外边距与边框，保证图标列始终对齐 20px。
+const ENTRY_ROW_PADDING: f32 = PANEL_CONTENT_INSET - ENTRY_ROW_GUTTER - ENTRY_ROW_BORDER;
+
+/// 轻悬浮卡片行反馈：普通行悬停显示轻柔底色；选中行以浅浮卡面配浅色细描边与贴底短轻影标示。
 fn panel_row_style(
     row: Stateful<Div>,
     selected: bool,
@@ -74,12 +81,27 @@ fn panel_row_style(
         .h(px(PANEL_ROW_H))
         .flex_none()
         .items_center()
-        .rounded_md()
+        .rounded_lg()
+        .border(px(ENTRY_ROW_BORDER))
+        .border_color(if selected {
+            rgba(colors.card_border).opacity(0.75).into()
+        } else {
+            transparent_black()
+        })
         .text_size(px(TEXT_SIZE))
         .line_height(px(TEXT_LINE_H))
         .font_weight(FontWeight::NORMAL)
         .cursor_pointer()
-        .when(selected, |row| row.bg(rgb(colors.row_bg_selected)))
+        .when(selected, |row| {
+            row.bg(rgb(colors.entry_selected_bg))
+                .shadow(vec![BoxShadow {
+                    color: rgba(colors.input_card_shadow).into(),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+        })
         .hover(|style| {
             if selected {
                 style
@@ -100,7 +122,7 @@ fn panel_entry_row(
     entity: &Entity<SidebarPanel>,
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
-    let selected = v.mode.selected == Some(entry);
+    let selected = v.selected == Some(entry);
     let path = entry.icon();
     // 与附件共用原图路径、圆头和缩小后的描边规格。
     let icon_size = if entry == PanelEntry::NewChat {
@@ -134,11 +156,11 @@ fn panel_entry_row(
             .id(entry.key())
             .group(entry.key())
             .debug_selector(move || entry.key().into())
-            .w(px(v.width - 2. * PANEL_GUTTER))
-            // 外侧与切换器对齐，图标槽离面板左缘 20px。
-            .mx(px(PANEL_GUTTER))
+            .w(px(v.width - 2. * ENTRY_ROW_GUTTER))
+            // 图标槽离面板左缘固定 20px。
+            .mx(px(ENTRY_ROW_GUTTER))
             .mt(px(mt))
-            .px(px(PANEL_ROW_PADDING))
+            .px(px(ENTRY_ROW_PADDING))
             .gap(px(WORKSPACE_FOLDER_GAP)),
         selected,
         colors,
@@ -168,9 +190,8 @@ pub(super) fn entry_rows(
 ) -> impl IntoElement {
     let mut rows = v_flex().w_full().flex_none();
     for entry in PanelEntry::ALL {
-        // 首行 mt12,与切换器拉开一档;
-        // 其余行距 3 让图标中心距 =30,与左柱的 17px gap 同节奏,各行顺次往下排。
-        let mt = if entry.idx() == 0 { 12. } else { 3. };
+        // 首行与主内容白纸上缘齐平；其余行留 4px 间隙，保持导航分组紧凑且悬停分界清晰。
+        let mt = if entry.idx() == 0 { 0. } else { ENTRY_ROW_GAP };
         rows = rows.child(panel_entry_row(v, mt, entry, entity, colors));
     }
     rows
@@ -180,7 +201,7 @@ pub(super) fn entry_rows(
 mod tests {
     // 只导纯逻辑项:`use super::*` 会把 gpui 的巨型泛型元素类型一并导入,
     // 撑爆 #[test] 宏展开的递归限制(本文件是元素工厂,几乎全是泛型)。
-    use super::{PanelEntry, PANEL_ROW_H, TEXT_LINE_H};
+    use super::{PanelEntry, ENTRY_ROW_BORDER, PANEL_ROW_H, TEXT_LINE_H};
 
     #[test]
     fn new_chat_keeps_the_original_attachment_plus() {
@@ -236,10 +257,13 @@ mod tests {
         }
     }
 
-    /// 行高与文字行盒同为奇数,文字在行里居中才落整像素(理由见 `chrome::TEXT_LINE_H`)。
+    /// 行高扣除上下边框后与文字行盒同为奇数,文字在行里居中才落整像素(理由见 `chrome::TEXT_LINE_H`)。
     /// 只改其中一个就会错半格,这条会先红。
     #[test]
     fn row_text_is_centred_on_whole_pixels() {
-        assert_eq!(((PANEL_ROW_H - TEXT_LINE_H) / 2.).fract(), 0.);
+        assert_eq!(
+            ((PANEL_ROW_H - ENTRY_ROW_BORDER * 2. - TEXT_LINE_H) / 2.).fract(),
+            0.
+        );
     }
 }

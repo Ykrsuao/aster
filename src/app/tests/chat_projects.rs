@@ -89,21 +89,20 @@ fn projects_and_drafts_survive_entry_mode_and_page_changes(cx: &mut TestAppConte
     let (app, mut cx) = open_project_app(cx);
     click(&mut cx, "input-card-editor");
     cx.simulate_input("保留正在写的草稿");
+    click(&mut cx, "panel-mode-code");
+    settle(&mut cx);
     click(&mut cx, "panel-entry-projects");
     assert!(cx.debug_bounds("chat-projects-empty").is_some());
     assert!(cx.debug_bounds("input-card").is_none());
+    assert!(cx.debug_bounds("mode-switcher").is_none());
 
     open_create(&mut cx);
     cx.simulate_input("学习计划");
     cx.simulate_keystrokes("enter");
     wait(&mut cx, 32);
     assert_dialog_closed(&mut cx);
-    let title = bounds(&mut cx, "chat-projects-title");
     assert!(cx.debug_bounds("chat-project-empty").is_some());
 
-    click(&mut cx, "panel-mode-code");
-    settle(&mut cx);
-    assert_eq!(bounds(&mut cx, "chat-projects-title"), title);
     let router = cx.read(|cx| app.read(cx).router.clone());
     router.update(&mut cx, |router, cx| router.go_to(Page::Library, cx));
     wait(&mut cx, 32);
@@ -124,13 +123,15 @@ fn projects_and_drafts_survive_entry_mode_and_page_changes(cx: &mut TestAppConte
         Some("保留正在写的草稿")
     );
 
+    click(&mut cx, "panel-mode-work");
+    settle(&mut cx);
+    assert!(cx.debug_bounds("code-model-row").is_none());
     click(&mut cx, "panel-entry-projects");
     assert!(cx.debug_bounds("chat-project-empty").is_some());
     click(&mut cx, "chat-projects-back");
     assert!(cx.debug_bounds("chat-project-0").is_some());
     assert!(cx.debug_bounds("chat-project-1").is_none());
     click(&mut cx, "chat-project-0");
-    click(&mut cx, "panel-mode-work");
     assert!(cx.debug_bounds("chat-project-empty").is_some());
 }
 
@@ -276,7 +277,9 @@ fn search_and_sort_preserve_project_identity(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-project-1").is_some());
     assert!(cx.debug_bounds("chat-project-0").is_none());
     assert!(cx.debug_bounds("chat-project-2").is_none());
+    click(&mut cx, "panel-entry-new-chat");
     click(&mut cx, "panel-mode-code");
+    click(&mut cx, "panel-entry-projects");
     assert!(cx.debug_bounds("chat-project-1").is_some());
     assert!(cx.debug_bounds("chat-project-0").is_none());
     click(&mut cx, "chat-project-1");
@@ -297,70 +300,36 @@ fn search_and_sort_preserve_project_identity(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn project_dialog_blocks_edge_reveals_and_hidden_code_bounds_are_ignored(cx: &mut TestAppContext) {
+fn project_dialog_blocks_left_rail_reveal(cx: &mut TestAppContext) {
     let (app, mut cx) = open_project_app(cx);
-    click(&mut cx, "panel-mode-code");
-    let input_x = bounds(&mut cx, "input-card").center().x;
-    let input_y = bounds(&mut cx, "content").bottom() - px(7.);
-    cx.read(|cx| {
-        assert_eq!(
-            app.read(cx)
-                .main_content
-                .pointer_region(point(input_x, input_y), cx),
-            PointerRegion::InputColumn
-        );
-    });
     click(&mut cx, "panel-entry-projects");
     assert!(cx.debug_bounds("input-card").is_none());
     assert!(cx.debug_bounds("chat-projects-page").is_some());
-    cx.read(|cx| {
-        assert_eq!(
-            app.read(cx)
-                .main_content
-                .pointer_region(point(input_x, input_y), cx),
-            PointerRegion::Normal,
-            "项目页挂载后，输入卡的旧范围立即失效"
-        );
-    });
-    push_bottom(&mut cx, input_x.into());
-    cx.read(|cx| {
-        assert!(app.read(cx).spacers[Edge::Bottom.index()]
-            .read(cx)
-            .is_target_open())
-    });
-    let center = bounds(&mut cx, "content").center();
-    cx.simulate_mouse_move(center, None, Modifiers::none());
-    settle(&mut cx);
+
     open_create(&mut cx);
     let form = bounds(&mut cx, "create-chat-project-form");
-    for (x, y) in [
-        (800., 30.),
-        (800., 20.),
-        (800., 870.),
-        (800., 880.),
-        (30., 450.),
-        (20., 450.),
-    ] {
+    for (x, y) in [(30., 450.), (20., 450.), (10., 450.)] {
         cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::none());
     }
     settle(&mut cx);
     cx.read(|cx| {
-        for edge in Edge::ALL {
-            assert!(
-                !app.read(cx).spacers[edge.index()].read(cx).is_target_open(),
-                "新建弹层内不能触发展开：{edge:?}"
-            );
-        }
+        assert!(
+            !app.read(cx).left_spacer.read(cx).is_target_open(),
+            "新建弹层打开时不应唤出左栏"
+        );
     });
     assert_eq!(bounds(&mut cx, "create-chat-project-form"), form);
     cx.simulate_keystrokes("escape");
     wait(&mut cx, 32);
     assert_dialog_closed(&mut cx);
+
+    let center = bounds(&mut cx, "content").center();
     cx.simulate_mouse_move(center, None, Modifiers::none());
-    push_bottom(&mut cx, input_x.into());
+    push_left(&mut cx);
     cx.read(|cx| {
-        assert!(app.read(cx).spacers[Edge::Bottom.index()]
-            .read(cx)
-            .is_target_open())
+        assert!(
+            app.read(cx).left_spacer.read(cx).is_target_open(),
+            "关闭弹层后左缘手势应恢复正常"
+        );
     });
 }

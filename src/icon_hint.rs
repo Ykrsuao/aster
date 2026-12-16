@@ -222,6 +222,63 @@ pub fn hint_close_cross(svg: &str, spec: HintSpec) -> Result<String, HintError> 
     Ok(result)
 }
 
+/// 下拉箭头采用与关闭叉相同的 45° 像素实心中线与邻格覆盖率补偿,落在奇数盒中轴上
+/// 形成单像素尖端,消除偶数盒把尖端分摊到两列像素造成的平底灰团。旋转 -90° 后
+/// 仍与像素中心重合,设置导航折叠箭头一并保持清晰。
+pub fn hint_chevron_down(svg: &str, spec: HintSpec) -> Result<String, HintError> {
+    let grid = viewbox_size(svg)?;
+    let k = spec.box_px / grid;
+    let mut result = with_stroke_width(svg, spec)?;
+    let tag = tags(svg)?
+        .into_iter()
+        .find(|tag| is_element(tag, "path"))
+        .ok_or_else(|| HintError::BadPath("下拉箭头缺少路径".into()))?;
+    let (start, end) =
+        attr_span(tag, "d").ok_or_else(|| HintError::BadAttribute("下拉箭头路径缺 d".into()))?;
+    let commands = parse_path(&tag[start..end])?;
+    let [Cmd::Move { to: left }, Cmd::Line { to: tip }, Cmd::Line { to: right }] =
+        commands.as_slice()
+    else {
+        return Err(HintError::BadPath("下拉箭头必须由两条对称折线组成".into()));
+    };
+    let half_span = tip.0 - left.0;
+    if (left.1 - right.1).abs() > 1e-3
+        || half_span <= 0.
+        || ((right.0 - tip.0) - half_span).abs() > 1e-3
+        || ((tip.1 - left.1) - half_span).abs() > 1e-3
+        || (tip.0 * 2. - grid).abs() > 1e-3
+    {
+        return Err(HintError::BadPath(
+            "下拉箭头必须是居中的 45° 对称折线".into(),
+        ));
+    }
+    let center_x = (tip.0 * k).floor() as i32;
+    let radius = (half_span * k).round() as i32;
+    let top = (left.1 * k).round() as i32;
+    let bottom = top + radius;
+    let size = fmt_num(1. / k);
+    let edge_coverage = ((spec.stroke_px * std::f32::consts::SQRT_2 - 1.) / 2.).clamp(0., 1.);
+    let mut pixels = String::new();
+    for y in top..=bottom {
+        for x in (center_x - radius)..=(center_x + radius) {
+            let distance = ((x - center_x).abs() + (y - bottom)).abs();
+            let coverage = match distance {
+                0 => 1.,
+                1 => edge_coverage,
+                _ => continue,
+            };
+            pixels.push_str(&format!(
+                r#"<rect x="{}" y="{}" width="{size}" height="{size}" fill="currentColor" fill-opacity="{}" stroke="none" />"#,
+                fmt_num(x as f32 / k),
+                fmt_num(y as f32 / k),
+                fmt_num(coverage),
+            ));
+        }
+    }
+    result = result.replacen(tag, &pixels, 1);
+    Ok(result)
+}
+
 /// 圆环保留主线的覆盖率,只收窄边缘的灰像素。直接把整圈改为不足 1px 的
 /// 描边会连最深处一起变浅;这里对圆环面积覆盖率做连续整形,接近满覆盖的主线
 /// 仍继承整行的颜色,外围低覆盖像素减弱。其余路径与矩形仍走普通吸附。

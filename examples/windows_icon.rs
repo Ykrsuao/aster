@@ -8,7 +8,9 @@ use resvg::{tiny_skia, usvg};
 const SYSTEM_SIZES: &[u32] = &[
     16, 20, 24, 30, 32, 36, 40, 42, 48, 54, 60, 64, 72, 84, 96, 128, 256,
 ];
-const LOGO_SIZES: &[u32] = &[19, 24, 28, 34, 38, 50, 63, 75, 88, 100, 125, 150];
+const HEADER_LOGO_SIZES: &[u32] = &[21, 26, 32, 37, 42];
+// 与 `theme::DARK.wordmark_ink`（#E8E6DF）一致，供深色中间纸顶带保持高对比度。
+const DARK_HEADER_LOGO_RGB: [u8; 3] = [0xE8, 0xE6, 0xDF];
 
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -18,18 +20,29 @@ fn main() -> Result<()> {
         ..Default::default()
     };
     let icon = usvg::Tree::from_data(&fs::read(resources.join("icon.svg"))?, &options)?;
-    let logo = usvg::Tree::from_str(
+    let header_logo = usvg::Tree::from_str(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">
-            <image href="icon-mark.png" width="256" height="256"/>
+            <image href="icon-mark-mono.png" width="256" height="256"/>
         </svg>"#,
         &options,
     )?;
 
-    write_ico(&resources.join("aster.ico"), SYSTEM_SIZES, &icon)?;
-    write_ico(&root.join("assets/logo.ico"), LOGO_SIZES, &logo)
+    write_ico(&resources.join("aster.ico"), SYSTEM_SIZES, &icon, None)?;
+    write_ico(
+        &root.join("assets/logo-mono.ico"),
+        HEADER_LOGO_SIZES,
+        &header_logo,
+        None,
+    )?;
+    write_ico(
+        &root.join("assets/logo-mono-dark.ico"),
+        HEADER_LOGO_SIZES,
+        &header_logo,
+        Some(DARK_HEADER_LOGO_RGB),
+    )
 }
 
-fn render_frame(size: u32, icon: &usvg::Tree) -> Result<(u32, Vec<u8>)> {
+fn render_frame(size: u32, icon: &usvg::Tree, tint: Option<[u8; 3]>) -> Result<(u32, Vec<u8>)> {
     // 对预乘透明度的原图逐级减半，让每个小像素汇集足够多的原图采样。
     let mut side = size * 8;
     let mut frame = tiny_skia::Pixmap::new(side, side).context("无法创建图标画布")?;
@@ -56,13 +69,27 @@ fn render_frame(size: u32, icon: &usvg::Tree) -> Result<(u32, Vec<u8>)> {
         );
         frame = smaller;
     }
+    if let Some([red, green, blue]) = tint {
+        for pixel in frame.pixels_mut() {
+            let alpha = pixel.alpha();
+            let scale_channel =
+                |channel: u8| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8;
+            *pixel = tiny_skia::PremultipliedColorU8::from_rgba(
+                scale_channel(red),
+                scale_channel(green),
+                scale_channel(blue),
+                alpha,
+            )
+            .expect("预乘分量不应超过 alpha");
+        }
+    }
     Ok((size, frame.encode_png()?))
 }
 
-fn write_ico(output: &Path, sizes: &[u32], icon: &usvg::Tree) -> Result<()> {
+fn write_ico(output: &Path, sizes: &[u32], icon: &usvg::Tree, tint: Option<[u8; 3]>) -> Result<()> {
     let frames = sizes
         .iter()
-        .map(|&size| render_frame(size, icon))
+        .map(|&size| render_frame(size, icon, tint))
         .collect::<Result<Vec<_>>>()?;
     // Windows 按尺寸从 ICO 目录读取 PNG 帧。
     let mut ico = Vec::new();
@@ -86,6 +113,10 @@ fn write_ico(output: &Path, sizes: &[u32], icon: &usvg::Tree) -> Result<()> {
     }
     for (_, png) in &frames {
         ico.extend_from_slice(png);
+    }
+    if fs::read(output).ok().as_deref() == Some(ico.as_slice()) {
+        println!("未变化 {}", output.display());
+        return Ok(());
     }
     fs::write(output, ico)?;
     println!("已生成 {} ({} 个尺寸)", output.display(), frames.len());

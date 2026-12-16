@@ -6,13 +6,12 @@ use gpui_component::{h_flex, v_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    attachment_icon, refined_tooltip, IconSurface, CONTENT_FLOAT_PRIORITY, DEFAULT_PANEL_WIDTH,
-    NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE,
+    attachment_icon, refined_tooltip, IconSurface, BAR_SIZE, CONTENT_FLOAT_PRIORITY,
+    DEFAULT_PANEL_WIDTH, NAV_ITEM_INSET, PANEL_GUTTER, TEXT_LINE_H, TEXT_SIZE,
 };
-use crate::edge_gesture::PointerRegion;
 use crate::preferences::{Preferences, SendShortcut};
 use crate::project::Project;
-use crate::sidebar_panel::{Mode, ModeSwitch};
+use crate::sidebar_panel::{mode_switcher, Mode, ModeSwitch};
 use crate::theme;
 
 mod code_page;
@@ -52,8 +51,8 @@ const CARD_MARGIN: f32 = 48.;
 pub(crate) const CODE_CARD_BOTTOM_GAP: f32 = NAV_ITEM_INSET * 2.;
 /// Work 输入卡与托盘整体距纸面底边保留 16px 留白，配合输入列 6px 窄底缘保护。
 pub(crate) const WORK_CARD_BOTTOM_GAP: f32 = NAV_ITEM_INSET * 4.;
-// Work 字标在上方弹性区内略微下沉，保持原有中上部视觉重心。
-const WORK_WORDMARK_LOWER: f32 = 2.;
+// Work 字标在上方弹性区内略微上提，落在光学视觉重心而非纯几何中点。
+const WORK_WORDMARK_RAISE: f32 = 28.;
 /// Work 工具栏实测最小宽度约 227px,留到 240px 才不必裁掉模型选择和发送钮。
 pub(crate) const CARD_MIN_W: f32 = 240.;
 /// 主内容至少要给输入区留下的宽度,含卡片两侧边距;放不下时左面板让位(`space_budget.rs`)。
@@ -202,8 +201,6 @@ pub struct AiInput {
     mode_switch: Entity<ModeSwitch>,
     /// 环境配置与选中项由中央入口和卡外工具栏共用。
     environments: Entity<environments::Environments>,
-    /// 本帧输入列的可见范围,包括卡片底部留白,由正常布局测量。
-    input_column_bounds: Option<Bounds<Pixels>>,
 }
 
 impl AiInput {
@@ -257,20 +254,6 @@ impl AiInput {
             project,
             mode_switch,
             environments,
-            input_column_bounds: None,
-        }
-    }
-
-    /// 输入列与底部留白共用窄底缘入口,避免操作底部按钮或模型栏时把输入区顶走。
-    /// 主区内容只在挂载输入卡时查询这里；卡内只判断实际可见范围。
-    pub(crate) fn pointer_region(&self, position: Point<Pixels>) -> PointerRegion {
-        if self
-            .input_column_bounds
-            .is_some_and(|bounds| bounds.contains(&position))
-        {
-            PointerRegion::InputColumn
-        } else {
-            PointerRegion::Normal
         }
     }
 }
@@ -283,7 +266,10 @@ impl Render for AiInput {
     /// 同一条判据(见 [`is_sendable`])——钮的亮法和按下去的效果不能各算一套。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let mode = self.mode_switch.read(cx).current();
+        let mode_view = self
+            .mode_switch
+            .update(cx, |state, cx| state.present(true, window, cx));
+        let mode = mode_view.current;
         let has_text = is_sendable(&self.state.read(cx).value());
         let surface = match mode {
             Mode::Work => project_tray(
@@ -333,7 +319,6 @@ impl Render for AiInput {
             // 整体在主内容浮层档,提示在 gpui-component 的 200 层,仍在最上。
             .child(deferred(surface).with_priority(CONTENT_FLOAT_PRIORITY));
 
-        let measure = cx.entity();
         let column = v_flex()
             .relative()
             .flex_1()
@@ -341,72 +326,69 @@ impl Render for AiInput {
             .h_full()
             .min_h_0()
             .max_w(px(CARD_MAX_W))
-            .mx(px(CARD_MARGIN))
+            .mx(px(CARD_MARGIN));
+        // 主白纸顶行统一居中排布轻标签切换器，左侧按模式承载 Code 页标题，右侧对称留空保居中。
+        let top_header = h_flex()
+            .w_full()
+            .h(px(BAR_SIZE))
+            .flex_none()
+            .mt(px(PANEL_GUTTER))
+            .px(px(NAV_ITEM_INSET * 5.))
+            .items_center()
             .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let visible = bounds.intersect(&window.content_mask().bounds);
-                        // 只记本帧范围,不发 notify,避免测量触发额外布局。
-                        measure.update(cx, |input, _| input.input_column_bounds = Some(visible));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
-        match mode {
-            Mode::Work => h_flex()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .justify_center()
-                .child(
-                    column
-                        .pb(px(WORK_CARD_BOTTOM_GAP))
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .flex_1()
-                                .min_h_0()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .mt(px(WORK_WORDMARK_LOWER))
-                                        .mb(px(-WORK_WORDMARK_LOWER))
-                                        .child(crate::wordmark::wordmark(colors, window)),
-                                ),
-                        )
-                        .child(card),
-                )
-                .into_any_element(),
-            Mode::Code => {
-                let column = column
-                    .pb(px(CODE_CARD_BOTTOM_GAP))
-                    .child(code_page::setup(
-                        &self.project,
-                        &self.environments,
-                        colors,
-                        cx,
-                    ))
-                    .child(card);
-                v_flex()
-                    .size_full()
+                h_flex()
+                    .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .items_center()
+                    .when(mode == Mode::Code, |slot| {
+                        slot.child(code_page::header_title(colors))
+                    }),
+            )
+            .child(mode_switcher(mode_view, &self.mode_switch, colors))
+            .child(div().flex_1().min_w_0());
+        let body = match mode {
+            Mode::Work => column
+                .pb(px(WORK_CARD_BOTTOM_GAP))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .mb(px(WORK_WORDMARK_RAISE))
+                                .mt(px(-WORK_WORDMARK_RAISE))
+                                .child(crate::wordmark::wordmark(colors, window, cx)),
+                        ),
+                )
+                .child(card),
+            Mode::Code => column
+                .pb(px(CODE_CARD_BOTTOM_GAP))
+                .child(code_page::setup(
+                    &self.project,
+                    &self.environments,
+                    colors,
+                    cx,
+                ))
+                .child(card),
+        };
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(top_header)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
                     .min_h_0()
-                    .child(code_page::header(colors))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_1()
-                            .min_h_0()
-                            .justify_center()
-                            .child(column),
-                    )
-                    .into_any_element()
-            }
-        }
+                    .justify_center()
+                    .child(body),
+            )
     }
 }
 
@@ -825,8 +807,8 @@ fn input_card(
                     .mr(px(CARD_BOTTOM_PAD - CARD_HORIZONTAL_PAD))
                     .gap(px(CARD_CONTROL_GAP))
                     .child(attachment)
-                    .child(div().flex_1())
                     .child(model_label(colors))
+                    .child(div().flex_1())
                     .child(send_button(input, has_text, colors)),
             ),
         Mode::Code => {

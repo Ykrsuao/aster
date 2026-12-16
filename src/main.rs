@@ -24,7 +24,6 @@ mod sidebar;
 mod sidebar_panel;
 // 主内容放不下本页内容时让左面板让位(纯决策,见该文件头注释)
 mod space_budget;
-mod status_bar;
 mod theme;
 mod title_bar;
 mod window_shadow;
@@ -38,7 +37,13 @@ fn main() {
 
     app.run(move |cx| {
         cx.set_app_identity(env!("CARGO_PKG_NAME"), "Aster");
+        // Windows 默认 ClearType 子像素渲染会给 Inter / 鸿蒙黑体的曲线带来彩边与锯齿，
+        // 统一启用灰度抗锯齿配合 DirectWrite 对称平滑保持笔画流畅。
+        cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
         gpui_component::init(cx);
+        if let Err(error) = theme::register_fonts(cx) {
+            eprintln!("注册界面字体失败: {error:#}");
+        }
         settings::init(cx);
         chrome::install_tooltip_defaults(cx);
         theme::apply(gpui_component::ThemeMode::Light, cx);
@@ -62,7 +67,7 @@ fn main() {
         let opening = cx.open_window(window_options, |window, cx| {
             window_shadow::install(window, theme::colors(cx).window_border);
             let view = cx.new(|cx| app::AsterApp::new(window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
+            cx.new(|cx| theme::apply_ui_font_fallbacks(Root::new(view, window, cx)))
         });
         // 本应用不装日志后端；主窗口建不成时消息循环不会自行退出，须报错并退出。
         cx.spawn(async move |cx| {

@@ -1,17 +1,27 @@
 //! 最上层纸面的细描边、圆角、三侧留白与页面内容共同跟随可用区域。
 
 use super::*;
-use crate::chrome::{CONTENT_PAPER_GAP, CONTENT_PAPER_RADIUS};
+use crate::chrome::{CONTENT_PAPER_GAP, CONTENT_PAPER_RADIUS, WINDOW_HEADER_H};
 
 fn assert_paper_frame(cx: &mut VisualTestContext) {
+    let viewport = cx.update(|window, _| window.viewport_size());
     let content = bounds(cx, "content");
     let middle = bounds(cx, "middle-paper");
+    let header = bounds(cx, "title-bar");
+    let gap = px(CONTENT_PAPER_GAP);
     let left = cx
         .debug_bounds("sidepanel")
-        .map_or(middle.left(), |panel| panel.right());
-    let gap = px(CONTENT_PAPER_GAP);
-    assert_eq!(content.left(), left, "左侧应贴着侧栏或中间纸边界");
-    assert_eq!(content.top() - middle.top(), gap);
+        .map_or(middle.left() + gap, |panel| panel.right());
+    assert_eq!(middle.top(), px(0.), "中间纸应铺满到窗口最上缘");
+    assert_eq!(middle.bottom(), viewport.height, "中间纸应铺满到窗口最底缘");
+    assert_eq!(header.top(), middle.top());
+    assert_eq!(header.size.height, px(WINDOW_HEADER_H));
+    assert_eq!(
+        content.left(),
+        left,
+        "左侧应贴着侧栏，收起后保留对称左缘留白"
+    );
+    assert_eq!(content.top(), header.bottom(), "主内容白纸应紧贴顶带下方");
     assert_eq!(middle.bottom() - content.bottom(), gap);
     assert_eq!(middle.right() - content.right(), gap);
     assert_eq!(bounds(cx, "primary-body"), content.inset(px(1.)));
@@ -73,14 +83,15 @@ fn the_top_paper_keeps_three_gaps_and_rounded_corners_across_layouts(cx: &mut Te
     click_control(&mut cx, "panel-entry-projects");
     assert_paper_frame(&mut cx);
     cx.update(|_, cx| {
-        let (panel, spacers) = {
-            let app = app.read(cx);
-            (app.sidebar_panel.clone(), app.spacers.clone())
-        };
+        let panel = app.read(cx).sidebar_panel.clone();
         panel.update(cx, |panel, cx| panel.close(cx));
-        for spacer in spacers {
-            spacer.update(cx, |spacer, cx| spacer.open(cx));
-        }
+    });
+    settle(&mut cx);
+    assert!(cx.debug_bounds("sidepanel").is_none());
+    assert_paper_frame(&mut cx);
+    cx.update(|_, cx| {
+        let left_spacer = app.read(cx).left_spacer.clone();
+        left_spacer.update(cx, |spacer, cx| spacer.open(cx));
     });
     settle(&mut cx);
     assert!(cx.debug_bounds("sidepanel").is_none());

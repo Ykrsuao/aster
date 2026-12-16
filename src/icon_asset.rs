@@ -8,8 +8,8 @@
 use anyhow::{Context as _, Result};
 
 use crate::icon_hint::{
-    center_arrow, hint, hint_centered_dots, hint_close_cross, hint_dots, hint_ring_edges,
-    with_stroke_width, HintSpec,
+    center_arrow, hint, hint_centered_dots, hint_chevron_down, hint_close_cross, hint_dots,
+    hint_ring_edges, with_stroke_width, HintSpec,
 };
 
 /// chrome 小图标的边长。指**图标盒**,与同为 13 的正文字号各调各的——
@@ -55,7 +55,7 @@ macro_rules! catalog {
             // 左栏三点保留导航盒的中轴,点距取整;目录行的 17px 版本独立对齐像素边缘。
             ELLIPSIS_RAIL = "ellipsis-rail" => CenteredDots;
 
-            // ── 底栏(status_bar.rs);面板开关图标随开合翻转 ──
+            // ── 中间纸顶带(title_bar.rs);面板开关图标随开合翻转 ──
             PANEL_LEFT = "panel-left";
             PANEL_LEFT_FILLED = "panel-left-filled";
 
@@ -108,10 +108,6 @@ macro_rules! catalog {
             MONITOR = "monitor";
             CHECK = "check" @ 16.;
 
-            // ── 会话面板模式切换器(sidebar_panel/mode_switch.rs) ──
-            LIST_TODO = "list-todo";
-            CODE_XML = "code-xml";
-
             // 偶数盒与 26px 工具行同轴;保留几何避免中轴再被吸偏半像素。
             PLUS_ATTACHMENT = "plus-attachment" @ 18. => PreserveGeometry;
             // 紧凑图文按钮使用小一档加号，描边按显示尺寸独立准备。
@@ -127,8 +123,8 @@ macro_rules! catalog {
             COMPUTER = "computer";
 
             // ── 多处共用 ──
-            // 设置、Code 环境选择与 Work 托盘共用 12px 下拉箭头。
-            CHEVRON_DOWN = "chevron-down" @ 12.;
+            // 设置、Code 环境选择与 Work 托盘共用 11px 奇数盒下拉箭头,保持单像素尖端与对称居中。
+            CHEVRON_DOWN = "chevron-down" @ 11. => ChevronDown;
             // 工作区文件夹按折叠状态换形;托盘使用独立的静态大一号版本。
             FOLDER = "folder";
             FOLDER_OPEN = "folder-open";
@@ -146,6 +142,7 @@ enum Recipe {
     Dots,
     CenteredDots,
     CloseCross,
+    ChevronDown,
     RingEdges,
     PreserveGeometry,
     CenteredArrow,
@@ -235,6 +232,7 @@ pub fn load<B: AsRef<[u8]>>(
             Recipe::Dots => hint_dots(svg, prepared.spec),
             Recipe::CenteredDots => hint_centered_dots(svg, prepared.spec),
             Recipe::CloseCross => hint_close_cross(svg, prepared.spec),
+            Recipe::ChevronDown => hint_chevron_down(svg, prepared.spec),
             Recipe::RingEdges => hint_ring_edges(svg, prepared.spec),
             Recipe::PreserveGeometry => with_stroke_width(svg, prepared.spec),
             Recipe::CenteredArrow => center_arrow(svg, prepared.spec),

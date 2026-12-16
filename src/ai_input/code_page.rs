@@ -15,7 +15,7 @@ use super::{
     CARD_ICON_ROW_H, CARD_RADIUS,
 };
 use crate::assets::icons;
-use crate::chrome::{BAR_SIZE, NAV_ITEM_INSET, PANEL_GUTTER, TEXT_LINE_H, TEXT_SIZE};
+use crate::chrome::{NAV_ITEM_INSET, TEXT_LINE_H, TEXT_SIZE};
 use crate::project::Project;
 use crate::theme;
 
@@ -28,15 +28,11 @@ const CONTROL_LABEL_GAP: f32 = NAV_ITEM_INSET * 2.;
 // Code 工具栏单独上移 1px 让可见轮廓落到同一行像素，同时保持布局占位。
 const MONITOR_OPTICAL_RISE: f32 = 1.;
 
-pub(super) fn header(colors: &'static theme::Palette) -> impl IntoElement {
+pub(super) fn header_title(colors: &'static theme::Palette) -> impl IntoElement {
     h_flex()
         .debug_selector(|| "code-page-header".into())
-        .w_full()
-        .h(px(BAR_SIZE))
-        .flex_none()
-        // 页内顶部留白复用面板的间距尺度。
-        .mt(px(PANEL_GUTTER))
-        .px(px(NAV_ITEM_INSET * 5.))
+        .h_full()
+        .items_center()
         // 页标题与模式切换共用字号和行高，奇数行盒在栏高内保持整像素居中。
         .text_size(px(TEXT_SIZE + 1.))
         .line_height(px(TEXT_LINE_H + 2.))

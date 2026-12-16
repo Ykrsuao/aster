@@ -1,9 +1,8 @@
 //! 根视图的整窗测试,按区域分文件;这里只放各区域共用的夹具与操作。
 
-use super::{AsterApp, Edge};
+use super::AsterApp;
 use crate::ai_input::CARD_MIN_W;
 use crate::chrome::BAR_SIZE;
-use crate::edge_gesture::PointerRegion;
 use crate::folder_picker::PickOutcome;
 use crate::page::Page;
 use crate::project::Project;
@@ -101,27 +100,24 @@ fn begin_sidebar_drag(cx: &mut VisualTestContext) -> Point<Pixels> {
     start
 }
 
-/// 默认 1600 宽窗口下落在输入列右侧空白处的横坐标，用于测试普通底缘手势。
-const BOTTOM_EDGE_X: f32 = 1500.;
-
-fn push_bottom(cx: &mut VisualTestContext, x: f32) {
-    for y in [870., 880.] {
-        cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::none());
+fn push_left(cx: &mut VisualTestContext) {
+    for x in [30., 15.] {
+        cx.simulate_mouse_move(point(px(x), px(300.)), None, Modifiers::none());
     }
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 用底栏开关收起左面板,等收回动画走完、确认已卸载,再重新打开。
+/// 用顶带标志右侧的开关收起左面板,等收回动画走完、确认已卸载,再重新打开。
 fn reopen_left_panel(cx: &mut VisualTestContext) {
-    push_bottom(cx, BOTTOM_EDGE_X);
-    click_control(cx, "status-panel-toggle");
+    click_control(cx, "header-panel-toggle");
     cx.executor()
         .advance_clock(Duration::from_millis(panel_close_ms()));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("sidepanel").is_none());
 
-    push_bottom(cx, BOTTOM_EDGE_X);
-    click_control(cx, "status-panel-toggle");
+    click_control(cx, "header-panel-toggle");
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }

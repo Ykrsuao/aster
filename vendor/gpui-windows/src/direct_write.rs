@@ -264,6 +264,7 @@ impl DirectWriteState {
                         font,
                         font_collection,
                         &components.factory,
+                        &this.custom_font_collection,
                         &this.system_font_collection,
                         &components.system_ui_font_name,
                     )
@@ -338,6 +339,7 @@ impl DirectWriteState {
     fn generate_font_fallbacks(
         fallbacks: &FontFallbacks,
         factory: &IDWriteFactory5,
+        custom_font_collection: &IDWriteFontCollection1,
         system_font_collection: &IDWriteFontCollection1,
     ) -> Result<Option<IDWriteFontFallback>> {
         let fallback_list = fallbacks.fallback_list();
@@ -346,11 +348,13 @@ impl DirectWriteState {
         }
         unsafe {
             let builder = factory.CreateFontFallbackBuilder()?;
-            let font_set = &system_font_collection.GetFontSet()?;
+            let custom_font_set = custom_font_collection.GetFontSet()?;
+            let system_font_set = system_font_collection.GetFontSet()?;
             let mut unicode_ranges = Vec::new();
             for family_name in fallback_list {
                 let family_name = HSTRING::from(family_name);
-                let Some(fonts) = font_set
+                // 优先在应用注册的自定义字体集中解析回退字体，未命中再回退到系统字体集。
+                let custom_match = custom_font_set
                     .GetMatchingFonts(
                         &family_name,
                         DWRITE_FONT_WEIGHT_NORMAL,
@@ -358,11 +362,28 @@ impl DirectWriteState {
                         DWRITE_FONT_STYLE_NORMAL,
                     )
                     .log_err()
-                else {
-                    continue;
-                };
-                let Ok(font_face) = fonts.GetFontFaceReference(0) else {
-                    continue;
+                    .and_then(|fonts| fonts.GetFontFaceReference(0).ok());
+                let (font_face, target_collection) = if let Some(font_face) = custom_match {
+                    (
+                        font_face,
+                        Some(custom_font_collection.cast::<IDWriteFontCollection>()?),
+                    )
+                } else {
+                    let Some(fonts) = system_font_set
+                        .GetMatchingFonts(
+                            &family_name,
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            DWRITE_FONT_STRETCH_NORMAL,
+                            DWRITE_FONT_STYLE_NORMAL,
+                        )
+                        .log_err()
+                    else {
+                        continue;
+                    };
+                    let Ok(font_face) = fonts.GetFontFaceReference(0) else {
+                        continue;
+                    };
+                    (font_face, None)
                 };
                 let font = font_face.CreateFontFace()?;
                 let mut count = 0;
@@ -381,7 +402,7 @@ impl DirectWriteState {
                 builder.AddMapping(
                     &unicode_ranges,
                     &[family_name.as_ptr()],
-                    None,
+                    target_collection.as_ref(),
                     None,
                     None,
                     1.0,
@@ -412,6 +433,7 @@ impl DirectWriteState {
         }: &Font,
         collection: &IDWriteFontCollection1,
         factory: &IDWriteFactory5,
+        custom_font_collection: &IDWriteFontCollection1,
         system_font_collection: &IDWriteFontCollection1,
         system_ui_font_name: &SharedString,
     ) -> Option<FontInfo> {
@@ -441,9 +463,14 @@ impl DirectWriteState {
                 let direct_write_features =
                     unsafe { Self::generate_font_features(factory, features).log_err()? };
                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
-                    Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
-                        .log_err()
-                        .flatten()
+                    Self::generate_font_fallbacks(
+                        fallbacks,
+                        factory,
+                        custom_font_collection,
+                        system_font_collection,
+                    )
+                    .log_err()
+                    .flatten()
                 });
                 let font_info = FontInfo {
                     font_family_h: font_family_h.clone(),
@@ -744,6 +771,13 @@ impl DirectWriteState {
         &self,
         params: &RenderGlyphParams,
     ) -> Result<(DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE)> {
+        // 灰度模式显式使用对称双向抗锯齿并关闭强制网格拟合，避免 TrueType hinting 折弯曲线笔画。
+        if !params.subpixel_rendering {
+            return Ok((
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_GRID_FIT_MODE_DISABLED,
+            ));
+        }
         let font = &self.fonts[params.font_id.0];
         let mut rendering_mode = DWRITE_RENDERING_MODE1::default();
         let mut grid_fit_mode = DWRITE_GRID_FIT_MODE::default();

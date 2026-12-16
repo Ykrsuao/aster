@@ -159,7 +159,7 @@ fn workspace_folder(
         .min_w_0()
         .px(px(PANEL_ROW_PADDING))
         .items_center()
-        .rounded_md()
+        .rounded_lg()
         .hover(|row| row.bg(rgb(colors.row_bg_hover)))
         .child(toggle)
         // 操作区与折叠区并列，点击三点或新建不会顺带收起文件夹。
@@ -322,8 +322,7 @@ fn header_action(
         .child(div().relative().top(px(1.)).child(icon))
 }
 
-/// 工作区包在滚动视口里;视口本帧露出的范围同时交给边缘手势(见
-/// `SidebarPanel::pointer_region`)。
+/// 工作区包在滚动视口里，保持自己的滚动容器和右侧独立滚动条。
 pub(super) fn session_lists(
     v: &PanelView,
     entity: &Entity<SidebarPanel>,
@@ -331,7 +330,6 @@ pub(super) fn session_lists(
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
     let scroll = v.session_scroll.clone();
-    let measure = entity.clone();
     let lists = v_flex()
         .id("sidebar-session-lists")
         .debug_selector(|| "sidebar-session-lists".into())
@@ -352,19 +350,6 @@ pub(super) fn session_lists(
         .min_h_0()
         .w_full()
         .mt(px(PANEL_SECTION_GAP / 2.))
-        .child(
-            canvas(
-                move |bounds, window, cx| {
-                    let visible = bounds.intersect(&window.content_mask().bounds);
-                    // 只记录本帧命中范围，不发 notify，避免测量又触发一次布局。
-                    measure.update(cx, |panel, _| panel.session_viewport = Some(visible));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-        // 底栏开合只改变视口，允许末行被裁切；不补滚，也不添加尾部空间。
         .child(lists)
         // 覆盖层不挤窄原行；轨道只占行尾按钮外的留白，右缘保留调宽命中区。
         // 用本帧布局作为视口，避免滚动后的内容坐标或上一帧尺寸带偏滚动条。

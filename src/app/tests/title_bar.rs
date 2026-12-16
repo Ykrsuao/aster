@@ -1,14 +1,11 @@
 //! 验证顶栏布局与设置快捷键。
 
 use super::*;
+use crate::chrome::{
+    ICON_SIZE, NAV_ITEM_INSET, NAV_ITEM_SIZE, PANEL_GUTTER, WINDOW_CONTROL_WIDTH, WINDOW_HEADER_H,
+};
+use crate::sidebar_panel::PANEL_CONTENT_INSET;
 use gpui_component::GlobalState;
-
-fn reveal_top(cx: &mut VisualTestContext) {
-    for y in [30., 20.] {
-        cx.simulate_mouse_move(point(px(800.), px(y)), None, Modifiers::none());
-    }
-    settle(cx);
-}
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(|window, _| window.activate_window());
@@ -19,28 +16,84 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
-fn the_top_bar_keeps_the_logo_at_left_and_window_controls_at_right(cx: &mut TestAppContext) {
+fn the_middle_paper_header_centers_the_logo_and_window_controls(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
-    reveal_top(&mut cx);
+    let header = bounds(&mut cx, "title-bar");
+    let middle = bounds(&mut cx, "middle-paper");
     let logo = bounds(&mut cx, "title-bar-logo");
-    assert_eq!(logo.origin, point(px(6.), px(6.)));
-    assert_eq!(logo.size, size(px(19.), px(19.)));
+    let toggle = bounds(&mut cx, "header-panel-toggle");
+    let logo_left = PANEL_CONTENT_INSET + (ICON_SIZE - 21.) / 2.;
+    assert_eq!(header.origin, middle.origin);
+    assert_eq!(header.size.height, px(WINDOW_HEADER_H));
+    assert_eq!(logo.origin, point(px(logo_left), px(9.)));
+    assert_eq!(
+        logo.center().x,
+        bounds(&mut cx, "panel-entry-new-chat-icon").center().x,
+        "顶带标志水平中轴应与下方新建对话的加号图标对齐"
+    );
+    assert_eq!(logo.size, size(px(21.), px(21.)));
+    assert_eq!(logo.center().y, header.center().y);
+    assert_eq!(
+        toggle.size,
+        size(px(NAV_ITEM_SIZE), px(NAV_ITEM_SIZE)),
+        "面板开关保持 21×21 命中区"
+    );
+    assert_eq!(
+        toggle.left() - logo.right(),
+        px(PANEL_GUTTER - NAV_ITEM_INSET),
+        "面板开关应紧邻标志右侧并保持对称目视间距"
+    );
+    assert_eq!(
+        toggle.center().y,
+        logo.center().y,
+        "面板开关应与标志垂直居中同线"
+    );
     for selector in ["sign-in", "sign-in-label", "sign-in-menu"] {
         assert!(
             cx.debug_bounds(selector).is_none(),
-            "顶栏不应再绘制 {selector}"
+            "顶带不应再绘制 {selector}"
         );
     }
-    let mut right = cx.update(|window, _| window.viewport_size().width);
+    let viewport_width = cx.update(|window, _| window.viewport_size().width);
+    let mut right = viewport_width;
     for selector in ["win-close", "win-max", "win-min"] {
         let control = bounds(&mut cx, selector);
         assert_eq!(control.right(), right);
+        assert_eq!(control.top(), header.top());
         assert_eq!(
             control.size,
-            size(px(crate::chrome::WINDOW_CONTROL_WIDTH), px(BAR_SIZE))
+            size(px(WINDOW_CONTROL_WIDTH), px(WINDOW_HEADER_H))
         );
+        assert_eq!(control.center().y, header.center().y);
         right = control.left();
     }
+
+    // 悬停普通窗控时按中间纸底色使用面板悬停灰。
+    let min_bounds = bounds(&mut cx, "win-min");
+    cx.simulate_mouse_move(min_bounds.center(), None, Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        let background = gpui::rgb(crate::theme::LIGHT.row_bg_hover).into();
+        let scale = window.scale_factor();
+        assert!(
+            window.painted_quads().into_iter().any(|quad| {
+                quad.background == background
+                    && quad.bounds.map(|value| px(value.0 / scale)) == min_bounds
+            }),
+            "主窗口普通窗控悬停应匹配中间纸的悬停底色"
+        );
+    });
+
+    // 唤出左栏时，标志与面板开关随中间纸整体右移，并与左栏顶部首枚导航共用水平中线。
+    push_left(&mut cx);
+    let shifted_logo = bounds(&mut cx, "title-bar-logo");
+    let shifted_toggle = bounds(&mut cx, "header-panel-toggle");
+    let first_nav = bounds(&mut cx, Page::Agent.icon());
+    assert_eq!(shifted_logo.origin, point(px(BAR_SIZE + logo_left), px(9.)));
+    assert_eq!(shifted_toggle.left(), toggle.left() + px(BAR_SIZE));
+    assert_eq!(shifted_logo.center().y, first_nav.center().y);
+    assert_eq!(shifted_toggle.center().y, shifted_logo.center().y);
+    assert_eq!(bounds(&mut cx, "win-close").right(), viewport_width);
 }
 
 #[gpui::test]

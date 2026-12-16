@@ -49,4 +49,18 @@ fn platform_upgrade_preserves_soft_window_clipping_and_lifecycle_hooks() {
         source("vendor/gpui-d3d11/build.rs").contains("fn compile_shaders"),
         "D3D11 vendor 缺少 shader 构建脚本"
     );
+
+    let direct_write = source("vendor/gpui-windows/src/direct_write.rs");
+    for required in [
+        "custom_font_collection: &IDWriteFontCollection1,",
+        "let custom_font_set = custom_font_collection.GetFontSet()?;",
+        "target_collection.as_ref(),",
+        "if !params.subpixel_rendering {",
+        "DWRITE_GRID_FIT_MODE_DISABLED,",
+    ] {
+        assert!(
+            direct_write.contains(required),
+            "DirectWrite 自定义字体与灰度平滑补丁缺少 {required}"
+        );
+    }
 }

@@ -3,8 +3,41 @@
 //! 渲染时取得不可变调色板,同一帧的前景、反馈与延迟绘制共用该快照。
 //! 普通字段为 0xRRGGBB;边框和阴影字段为 0xRRGGBBAA。
 
-use gpui::{rgb, rgba, App, Global, Window, WindowAppearance};
+use std::borrow::Cow;
+
+use gpui::{rgb, rgba, App, FontFallbacks, Global, Styled, Window, WindowAppearance};
 use gpui_component::{Theme, ThemeMode};
+
+/// 界面默认西文字体与中文回退字体，随应用打包 Regular / Medium 字重。
+pub const UI_FONT_FAMILY: &str = "Inter";
+pub const UI_FONT_FALLBACK_CJK: &str = "HarmonyOS Sans SC";
+
+const BUNDLED_FONTS: [&[u8]; 4] = [
+    include_bytes!("../resources/fonts/Inter-Regular.ttf"),
+    include_bytes!("../resources/fonts/Inter-Medium.ttf"),
+    include_bytes!("../resources/fonts/HarmonyOS_SansSC_Regular.ttf"),
+    include_bytes!("../resources/fonts/HarmonyOS_SansSC_Medium.ttf"),
+];
+
+fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
+    BUNDLED_FONTS.into_iter().map(Cow::Borrowed).collect()
+}
+
+/// 启动时向文本系统注册内嵌字体，使界面不依赖系统预装。
+pub fn register_fonts(cx: &App) -> anyhow::Result<()> {
+    cx.text_system().add_fonts(bundled_fonts())
+}
+
+/// 界面字体的中文回退链，放在窗口根视图和独立浮层上以覆盖整棵树。
+pub fn ui_font_fallbacks() -> FontFallbacks {
+    FontFallbacks::from_fonts(vec![UI_FONT_FALLBACK_CJK.to_string()])
+}
+
+/// 为窗口根视图或独立浮层挂载界面中文回退字体。
+pub fn apply_ui_font_fallbacks<T: Styled>(mut element: T) -> T {
+    element.text_style().font_fallbacks = Some(ui_font_fallbacks());
+    element
+}
 
 /// 左栏头像在浅色和深色主题中共用暖陶底与米白字。
 pub const RAIL_AVATAR_BG: u32 = 0x9B4D37;
@@ -68,6 +101,8 @@ pub struct Palette {
     /// 设置页展示的强调色。
     pub settings_accent: u32,
     pub wordmark_ink: u32,
+    /// Work 模式主内容区点阵星波标志的基础墨色，由点阵按垂直梯度叠加透明度。
+    pub wordmark_dot_ink: u32,
     pub icon_current: u32,
     /// 更多的小圆点通过黑白强调色提高对比度,保留原有尺寸。
     pub more_icon_emphasis: u32,
@@ -100,12 +135,13 @@ pub struct Palette {
     pub new_chat_icon_hover: u32,
     pub row_bg_hover: u32,
     pub row_bg_selected: u32,
+    /// 左面板入口选中卡片底色：浅色取极浅灰与纯白主区拉开层次，深色略高于侧栏底色。
+    pub entry_selected_bg: u32,
     pub switch_track_bg: u32,
     pub switch_inactive_ink: u32,
     pub switch_slider_bg: u32,
     pub window_ctrl_ink: u32,
     pub window_ctrl_ink_hover: u32,
-    pub window_ctrl_hover_bg: u32,
     pub window_close_hover_bg: u32,
     pub window_close_hover_fg: u32,
     pub tooltip_bg: u32,
@@ -154,7 +190,8 @@ pub const LIGHT: Palette = Palette {
     icon: 0x666666,
     icon_strong: 0x344054,
     settings_accent: 0x82916F,
-    wordmark_ink: 0x000000,
+    wordmark_ink: 0x202020,
+    wordmark_dot_ink: 0x767484,
     icon_current: 0x101828,
     more_icon_emphasis: 0x000000,
     bar_bg_hover: LIGHT_CHROME_BG - LIGHT_HOVER_DELTA,
@@ -178,14 +215,14 @@ pub const LIGHT: Palette = Palette {
     panel_icon_hover: 0x101010,
     new_chat_icon: 0x101010,
     new_chat_icon_hover: 0x000000,
-    row_bg_hover: LIGHT_PANEL_BG - LIGHT_HOVER_DELTA,
-    row_bg_selected: 0xE2E2E2,
-    switch_track_bg: 0xE8E8E8,
-    switch_inactive_ink: 0x666666,
+    row_bg_hover: 0xF4F4F4,
+    row_bg_selected: 0xEDEDED,
+    entry_selected_bg: 0xF3F3F3,
+    switch_track_bg: 0xF3F3F3,
+    switch_inactive_ink: 0x6E6E6E,
     switch_slider_bg: 0xFFFFFF,
     window_ctrl_ink: 0x303030,
     window_ctrl_ink_hover: 0x101010,
-    window_ctrl_hover_bg: LIGHT_CHROME_BG - LIGHT_HOVER_DELTA,
     window_close_hover_bg: 0xC42B1C,
     window_close_hover_fg: 0xFFFFFF,
     tooltip_bg: 0x000000,
@@ -229,6 +266,7 @@ pub const DARK: Palette = Palette {
     icon_strong: 0xDEDEDE,
     settings_accent: 0xA9B99B,
     wordmark_ink: 0xE8E6DF,
+    wordmark_dot_ink: 0xDEE0EA,
     icon_current: 0xF4F4F4,
     more_icon_emphasis: 0xFFFFFF,
     bar_bg_hover: DARK_ITEM_HOVER_BG,
@@ -252,13 +290,13 @@ pub const DARK: Palette = Palette {
     new_chat_icon: 0xEAEAEA,
     new_chat_icon_hover: 0xFFFFFF,
     row_bg_hover: DARK_ITEM_HOVER_BG,
-    row_bg_selected: 0x303030,
-    switch_track_bg: 0x181818,
-    switch_inactive_ink: 0xA8A8A8,
-    switch_slider_bg: 0x3D3D3D,
+    row_bg_selected: 0x2C2C2C,
+    entry_selected_bg: 0x2C2C2C,
+    switch_track_bg: 0x1D1D1D,
+    switch_inactive_ink: 0x9E9E9E,
+    switch_slider_bg: 0x333333,
     window_ctrl_ink: 0xD4D4D4,
     window_ctrl_ink_hover: 0xF4F4F4,
-    window_ctrl_hover_bg: DARK_ITEM_HOVER_BG,
     window_close_hover_bg: 0xC42B1C,
     window_close_hover_fg: 0xFFFFFF,
     tooltip_bg: 0xE8E6DF,
@@ -330,6 +368,7 @@ fn apply_resolved(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
     let colors = colors(cx);
     Theme::update(cx, |theme| {
+        theme.font_family = UI_FONT_FAMILY.into();
         theme.background = rgb(colors.content_bg).into();
         theme.foreground = rgb(colors.card_ink).into();
         theme.overlay = rgba(colors.dialog_overlay).into();
@@ -424,20 +463,20 @@ mod tests {
 
     #[test]
     fn hover_contrast_tracks_each_surface_and_selection_is_stronger() {
-        // 浅色的栏与面板按背景补偿，避免栏底与悬停色过近而看不清。
-        for (name, background, hovered) in [
-            ("左栏", LIGHT.chrome_bg, LIGHT.bar_bg_hover),
-            ("入口行", LIGHT.panel_side_bg, LIGHT.row_bg_hover),
+        // 浅色的栏与面板各自保持清晰的轻量悬停反差。
+        for (name, background, hovered, expected_delta) in [
+            ("左栏", LIGHT.chrome_bg, LIGHT.bar_bg_hover, 14),
+            ("入口行", LIGHT.panel_side_bg, LIGHT.row_bg_hover, 6),
         ] {
             assert_eq!(
                 g(background) - g(hovered),
-                14,
-                "{name}: 悬停应保留相同的背景反差"
+                expected_delta,
+                "{name}: 悬停应保留约定的背景反差"
             );
         }
         // 选中在浅色下加深、深色下提亮，两套主题都比各自悬停更明确。
         for (colors, card_hover_delta, nav_selected_delta, row_selected_delta) in
-            [(&LIGHT, 14, 26, 24), (&DARK, -7, -16, -16)]
+            [(&LIGHT, 14, 26, 13), (&DARK, -7, -16, -12)]
         {
             for (name, background, hovered, selected, selected_delta) in [
                 (
@@ -473,19 +512,14 @@ mod tests {
         }
     }
 
-    /// 普通窗控与栏处于同一底色，共用中性灰悬停底框。
+    /// 栏与面板各自的悬停底框保持中性灰，分别用于设置标题栏与主窗口中间纸顶带窗控。
     #[test]
-    fn window_controls_share_the_navigation_hover() {
+    fn window_control_surfaces_use_neutral_hover_backgrounds() {
         for colors in [&LIGHT, &DARK] {
-            assert_eq!(colors.window_ctrl_hover_bg, colors.bar_bg_hover);
-            assert_eq!(
-                r(colors.window_ctrl_hover_bg),
-                g(colors.window_ctrl_hover_bg)
-            );
-            assert_eq!(
-                g(colors.window_ctrl_hover_bg),
-                b(colors.window_ctrl_hover_bg)
-            );
+            for hover in [colors.bar_bg_hover, colors.row_bg_hover] {
+                assert_eq!(r(hover), g(hover));
+                assert_eq!(g(hover), b(hover));
+            }
         }
     }
 
@@ -494,6 +528,7 @@ mod tests {
         for color in [
             LIGHT.row_bg_hover,
             LIGHT.row_bg_selected,
+            LIGHT.entry_selected_bg,
             LIGHT.switch_track_bg,
             LIGHT.tray_bg,
             LIGHT.tray_bg_hover,
@@ -527,6 +562,7 @@ mod tests {
                 ("选中模式", colors.panel_text, colors.switch_slider_bg),
                 ("悬停入口", colors.panel_text, colors.row_bg_hover),
                 ("选中入口", colors.panel_text, colors.row_bg_selected),
+                ("选中入口卡片", colors.panel_text, colors.entry_selected_bg),
                 ("输入文字与图标", colors.card_ink, colors.input_bg),
                 ("托盘图文", colors.tray_ink, colors.tray_bg),
                 ("托盘悬停", colors.tray_ink_hover, colors.row_bg_hover),
@@ -578,8 +614,9 @@ mod tests {
         assert!(g(DARK.row_bg_hover) > g(DARK.panel_side_bg));
         assert!(g(DARK.nav_current_bg) > g(DARK.bar_bg_hover));
         assert!(g(DARK.row_bg_selected) > g(DARK.row_bg_hover));
+        assert!(g(DARK.entry_selected_bg) > g(DARK.row_bg_hover));
         assert!(g(DARK.icon_current) > g(DARK.icon_strong));
-        assert!((8..=12).contains(&(g(DARK.window_ctrl_hover_bg) - g(DARK.chrome_bg))));
+        assert!((8..=12).contains(&(g(DARK.bar_bg_hover) - g(DARK.chrome_bg))));
         assert!(g(DARK.resize_grip_active) > g(DARK.resize_grip));
         assert!(g(DARK.scrollbar_thumb_hover) > g(DARK.scrollbar_thumb));
         assert_ne!(DARK.resize_grip, DARK.scrollbar_thumb);
@@ -634,13 +671,24 @@ mod tests {
     }
 
     #[test]
-    fn switch_track_sits_one_step_below_the_panel() {
-        // 模式切换器槽底以面板底记差,保持 18 级中性灰层次。
+    fn switch_track_sits_softly_below_the_content_paper() {
+        // 主白纸顶部的切换器底槽比纸面略压暗一档，浅色保持 12 级柔雾中性灰层次，
+        // 深色保持下沉槽底与浮起胶囊的明确台阶。
         assert_eq!(
-            g(LIGHT.panel_side_bg) - g(LIGHT.switch_track_bg),
-            18,
-            "槽底相对面板底的 Δ 应为 18,实为 {}",
-            g(LIGHT.panel_side_bg) - g(LIGHT.switch_track_bg),
+            g(LIGHT.content_bg) - g(LIGHT.switch_track_bg),
+            12,
+            "浅色槽底相对主白纸的 Δ 应为 12,实为 {}",
+            g(LIGHT.content_bg) - g(LIGHT.switch_track_bg),
+        );
+        assert_eq!(
+            g(DARK.content_bg) - g(DARK.switch_track_bg),
+            8,
+            "深色槽底相对主内容底的 Δ 应为 8,实为 {}",
+            g(DARK.content_bg) - g(DARK.switch_track_bg),
+        );
+        assert!(
+            g(DARK.switch_slider_bg) > g(DARK.content_bg),
+            "深色浮起胶囊须比主内容表面更亮"
         );
     }
 
@@ -674,6 +722,139 @@ mod tests {
             "按住档(G={})必须比悬停档(G={})深",
             g(LIGHT.resize_grip_active),
             g(LIGHT.resize_grip),
+        );
+    }
+
+    #[gpui::test]
+    fn applying_themes_keeps_the_bundled_ui_font_family(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+                apply(mode, cx);
+                assert_eq!(Theme::global(cx).font_family.as_ref(), UI_FONT_FAMILY);
+            }
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn bundled_inter_and_harmonyos_sans_shape_mixed_weights_in_directwrite() {
+        use gpui::{point, px, Font, FontRun, FontWeight, RenderGlyphParams};
+
+        let text_system = gpui_platform::current_platform(false).text_system();
+        text_system
+            .add_fonts(bundled_fonts())
+            .expect("内嵌字体应能注册到 DirectWrite");
+
+        let fallbacks = Some(ui_font_fallbacks());
+        // 冷缓存先直接排版，复现应用真实启动路径（未预先手动查询中文字体）。
+        let text = "Work 欢迎回来";
+        let cjk_offset = text.find('欢').unwrap();
+        let mut shaped_inter_ids = Vec::new();
+        let mut shaped_cjk_ids = Vec::new();
+        for weight in [FontWeight::NORMAL, FontWeight::MEDIUM] {
+            let inter = text_system
+                .font_id(&Font {
+                    family: UI_FONT_FAMILY.into(),
+                    weight,
+                    fallbacks: fallbacks.clone(),
+                    ..Default::default()
+                })
+                .expect("Inter 应可解析");
+            let layout = text_system.layout_line(
+                text,
+                px(14.),
+                &[FontRun {
+                    len: text.len(),
+                    font_id: inter,
+                }],
+            );
+            let latin_run = layout
+                .runs
+                .iter()
+                .find(|run| run.glyphs.iter().any(|glyph| glyph.index == 0))
+                .expect("英文片段应产生字形 run");
+            let cjk_run = layout
+                .runs
+                .iter()
+                .find(|run| run.glyphs.iter().any(|glyph| glyph.index == cjk_offset))
+                .expect("中文片段应产生字形 run");
+            assert_eq!(latin_run.font_id, inter, "西文应由 Inter 渲染");
+            assert_ne!(cjk_run.font_id, inter, "中文应走回退字体");
+            assert_eq!(cjk_run.glyphs.len(), 4, "四个汉字应全部完成排版");
+
+            let harmony = text_system
+                .font_id(&Font {
+                    family: UI_FONT_FALLBACK_CJK.into(),
+                    weight,
+                    ..Default::default()
+                })
+                .expect("HarmonyOS Sans SC 应可解析");
+            let cjk_metrics = text_system.font_metrics(cjk_run.font_id);
+            let harmony_metrics = text_system.font_metrics(harmony);
+            assert_eq!(
+                (
+                    cjk_metrics.units_per_em,
+                    cjk_metrics.ascent,
+                    cjk_metrics.descent,
+                    cjk_metrics.cap_height,
+                ),
+                (
+                    harmony_metrics.units_per_em,
+                    harmony_metrics.ascent,
+                    harmony_metrics.descent,
+                    harmony_metrics.cap_height,
+                ),
+                "中文回退字体的度量应匹配内嵌 HarmonyOS Sans SC"
+            );
+            assert_eq!(
+                text_system.glyph_for_char(cjk_run.font_id, '欢'),
+                text_system.glyph_for_char(harmony, '欢'),
+                "中文回退字形应来自内嵌 HarmonyOS Sans SC，而非微软雅黑"
+            );
+            if let Ok(yahei) = text_system.font_id(&Font {
+                family: "Microsoft YaHei".into(),
+                weight,
+                ..Default::default()
+            }) {
+                assert_ne!(
+                    text_system.glyph_for_char(cjk_run.font_id, '欢'),
+                    text_system.glyph_for_char(yahei, '欢'),
+                    "中文不应退回微软雅黑"
+                );
+            }
+
+            for (font_id, ch) in [(inter, 'W'), (cjk_run.font_id, '欢')] {
+                let params = RenderGlyphParams {
+                    font_id,
+                    glyph_id: text_system.glyph_for_char(font_id, ch).unwrap(),
+                    font_size: px(22.),
+                    subpixel_variant: point(0, 0),
+                    scale_factor: 1.,
+                    is_emoji: false,
+                    subpixel_rendering: false,
+                    dilation: 0,
+                };
+                let bounds = text_system
+                    .glyph_raster_bounds(&params)
+                    .expect("灰度对称模式应能计算字形栅格边界");
+                let (size, bitmap) = text_system
+                    .rasterize_glyph(&params, bounds)
+                    .expect("灰度对称模式应能栅格化字形");
+                assert_eq!(bitmap.len(), (size.width.0 * size.height.0) as usize);
+                assert!(bitmap.iter().any(|&alpha| alpha > 0 && alpha < 255));
+            }
+
+            shaped_inter_ids.push(inter);
+            shaped_cjk_ids.push(cjk_run.font_id);
+        }
+        assert_ne!(
+            shaped_inter_ids[0], shaped_inter_ids[1],
+            "Inter Regular 与 Medium 应解析为不同字形"
+        );
+        assert_ne!(
+            shaped_cjk_ids[0], shaped_cjk_ids[1],
+            "HarmonyOS Sans SC Regular 与 Medium 应解析为不同字形"
         );
     }
 }

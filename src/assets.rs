@@ -16,16 +16,18 @@ pub(crate) struct Embedded;
 ///
 /// 图标的尺寸、描边、吸附与派生规则在 icon_asset,与 svgsim 共用;本模块只负责
 /// Embedded 读取和 GPUI 的资源回退。GPUI 按路径与尺寸缓存栅格,每枚只准备一次。
-/// 按路径装载的图标从 icons::box_px 取绘制尺寸;新建对话与附件共用下方的 14px 内联变体。
+/// 按路径装载的图标从 icons::box_px 取绘制尺寸;新建对话与附件共用下方的 12px 内联变体。
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some((LOGO, side)) = path.split_once('#') {
-            let side = side.parse()?;
-            return Ok(Embedded::get(LOGO).and_then(|file| {
-                ico_png_frame(&file.data, side).map(|frame| Cow::Owned(frame.to_vec()))
-            }));
+        if let Some((asset, side)) = path.split_once('#') {
+            if matches!(asset, HEADER_LOGO | HEADER_LOGO_DARK) {
+                let side = side.parse()?;
+                return Ok(Embedded::get(asset).and_then(|file| {
+                    ico_png_frame(&file.data, side).map(|frame| Cow::Owned(frame.to_vec()))
+                }));
+            }
         }
         if icons::is_icon(path) {
             if let Some(icon) = icon_asset::load(path, &|source| {
@@ -53,8 +55,9 @@ impl AssetSource for Assets {
 #[path = "../examples/svgsim/input.rs"]
 mod svgsim_input;
 
-/// 顶栏与字标共用的透明标志，按物理像素边长选取 ICO 中的 PNG 帧。
-pub const LOGO: &str = "logo.ico";
+/// 主窗口顶带左上角的单色透明标志，浅色取墨黑、深色取浅墨，按物理像素边长选取 ICO 中的 PNG 帧。
+pub const HEADER_LOGO: &str = "logo-mono.ico";
+pub const HEADER_LOGO_DARK: &str = "logo-mono-dark.ico";
 
 fn ico_png_frame(ico: &[u8], side: u32) -> Option<&[u8]> {
     if ico.get(..4)? != [0, 0, 1, 0] {
@@ -83,9 +86,9 @@ fn ico_png_frame(ico: &[u8], side: u32) -> Option<&[u8]> {
 /// 固定头像字母与圆底共用画布，避免字体留白、基线和小字号彩边造成偏斜。
 pub const AVATAR_A: &str = "avatar-a.svg";
 
-// 偶数盒中轴分摊到相邻像素,补足共用加号的覆盖率以保持深色线条。
+// 偶数盒中轴分摊到相邻像素，补足共用加号的覆盖率以保持深色线条。
 pub const NEW_CHAT_PLUS_SPEC: HintSpec = HintSpec {
-    box_px: 14.,
+    box_px: 12.,
     stroke_px: 1.5,
 };
 
@@ -179,7 +182,8 @@ pub mod icons {
 #[cfg(test)]
 mod tests {
     use super::{
-        ico_png_frame, icons, Embedded, AVATAR_A, LOGO, NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG,
+        ico_png_frame, icons, Embedded, AVATAR_A, HEADER_LOGO, HEADER_LOGO_DARK,
+        NEW_CHAT_PLUS_SPEC, NEW_CHAT_PLUS_SVG,
     };
 
     #[test]
@@ -197,36 +201,46 @@ mod tests {
         let side = NEW_CHAT_PLUS_SPEC.box_px as u32;
         let coverage = raster_coverage(NEW_CHAT_PLUS_SVG.as_bytes(), side);
         // 与 GPUI 一样做 2× 栅格及降采样,避免只测名义色而漏掉发灰的细线。
-        for (x, y) in [(6, 4), (7, 4), (4, 6), (4, 7)] {
+        for (x, y) in [(5, 3), (6, 3), (3, 5), (3, 6)] {
             let ink = coverage[(y * side + x) as usize];
-            assert!(ink >= 0.7, "加号主线覆盖率过低: {ink}");
+            assert!(ink >= 0.7, "共用 12px 加号主线覆盖率过低: {ink}");
         }
     }
 
     #[test]
-    fn the_app_logo_loads_native_transparent_frames() {
+    fn the_header_logo_loads_native_transparent_monochrome_frames() {
         use gpui::AssetSource as _;
 
-        for (side, expected) in [
-            (19, 19),
-            (24, 24),
-            (28, 28),
-            (30, 28),
-            (34, 34),
-            (38, 38),
-            (50, 50),
-            (75, 75),
-            (100, 100),
-            (150, 150),
-        ] {
-            let data = super::Assets
-                .load(&format!("{LOGO}#{side}"))
-                .unwrap()
-                .expect("缺少标志的图标帧");
-            let frame = resvg::tiny_skia::Pixmap::decode_png(&data).expect("图标帧应为 PNG");
-            assert_eq!((frame.width(), frame.height()), (expected, expected));
-            assert!(frame.pixel(0, 0).unwrap().alpha() <= 1);
-            assert!(frame.pixels().iter().any(|pixel| pixel.alpha() >= 240));
+        for (asset, light_ink) in [(HEADER_LOGO, false), (HEADER_LOGO_DARK, true)] {
+            for (side, expected) in [(21, 21), (26, 26), (32, 32), (34, 32), (37, 37), (42, 42)] {
+                let data = super::Assets
+                    .load(&format!("{asset}#{side}"))
+                    .unwrap()
+                    .expect("缺少顶带单色标志的图标帧");
+                let frame = resvg::tiny_skia::Pixmap::decode_png(&data).expect("图标帧应为 PNG");
+                assert_eq!((frame.width(), frame.height()), (expected, expected));
+                assert!(frame.pixel(0, 0).unwrap().alpha() <= 1);
+                assert!(frame.pixels().iter().any(|pixel| pixel.alpha() >= 240));
+                for pixel in frame.pixels().iter().filter(|pixel| pixel.alpha() >= 240) {
+                    if light_ink {
+                        assert!(
+                            pixel.red() >= 200 && pixel.green() >= 200 && pixel.blue() >= 200,
+                            "深色顶带标志应为高对比浅墨，实测 ({}, {}, {})",
+                            pixel.red(),
+                            pixel.green(),
+                            pixel.blue(),
+                        );
+                    } else {
+                        assert!(
+                            pixel.red() <= 48 && pixel.green() <= 48 && pixel.blue() <= 48,
+                            "浅色顶带标志应为单色墨黑，实测 ({}, {}, {})",
+                            pixel.red(),
+                            pixel.green(),
+                            pixel.blue(),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -297,7 +311,7 @@ mod tests {
     fn images_and_component_assets_keep_their_original_loading_behavior() {
         use gpui::AssetSource as _;
 
-        for path in [AVATAR_A, LOGO] {
+        for path in [AVATAR_A, HEADER_LOGO, HEADER_LOGO_DARK] {
             assert_eq!(
                 super::Assets.load(path).unwrap().unwrap(),
                 Embedded::get(path).unwrap().data
@@ -347,6 +361,9 @@ mod tests {
         "icons/message-circle.svg",
         // 模式切换器 Chat 项用过的双气泡保留备查。
         "icons/messages-square.svg",
+        // 模式切换器移至主白纸顶部改为纯文字轻标签，原图标保留备查。
+        "icons/list-todo.svg",
+        "icons/code-xml.svg",
         // 旧新聊天图标的 square-pen 拆层保留备查。
         "icons/square-pen-box.svg",
         "icons/square-pen-nib.svg",
@@ -396,7 +413,7 @@ mod tests {
     /// 图标那一段来自 [`icons::ALL`](宏展开出来的),不再是手抄的第二份清单——
     /// 以前这里 34 行路径与六个渲染点各写一遍,两边漂了没人知道。
     fn registered() -> Vec<&'static str> {
-        let mut all = vec![AVATAR_A, LOGO];
+        let mut all = vec![AVATAR_A, HEADER_LOGO, HEADER_LOGO_DARK];
         all.extend_from_slice(icons::ALL);
         all.extend_from_slice(RESERVED);
         all
@@ -827,6 +844,36 @@ mod tests {
         }
         assert!(total_ink > 1., "显示器不能通过空白图满足对称");
         assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.02);
+    }
+
+    /// 下拉箭头在奇数盒中轴形成单像素实心尖端并左右镜像对称，避免偶数盒把尖端分摊成平底灰块。
+    #[test]
+    fn the_chevron_down_has_a_crisp_centered_tip() {
+        use gpui::AssetSource as _;
+
+        let data = super::Assets.load(icons::CHEVRON_DOWN).unwrap().unwrap();
+        let size = icons::box_px(icons::CHEVRON_DOWN) as u32;
+        assert_eq!(size % 2, 1, "下拉箭头应使用奇数盒以保单像素中轴尖端");
+        let coverage = raster_coverage(&data, size);
+        let center = size / 2;
+        let tip = coverage[(7 * size + center) as usize];
+        assert!(tip >= 0.95, "下拉箭头底部尖端应为单像素实心: {tip}");
+        let mut total_ink = 0.;
+        let mut weighted_x = 0.;
+        for y in 0..size {
+            for x in 0..size {
+                let ink = coverage[(y * size + x) as usize];
+                let mirrored = coverage[(y * size + size - 1 - x) as usize];
+                assert!(
+                    (ink - mirrored).abs() < 0.01,
+                    "下拉箭头左右墨量不对称:({x},{y}) 为 {ink},镜像侧为 {mirrored}"
+                );
+                total_ink += ink;
+                weighted_x += ink * (x as f32 + 0.5);
+            }
+        }
+        assert!(total_ink > 1., "下拉箭头不能为空");
+        assert!((weighted_x / total_ink - size as f32 / 2.).abs() < 0.01);
     }
 
     /// 导航格居中不能保证里面的圆点居中;从真实资源入口量三点墨迹的镜像与重心。

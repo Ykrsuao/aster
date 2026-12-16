@@ -11,15 +11,20 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::*;
-use gpui_component::{h_flex, Icon};
+use gpui::{prelude::FluentBuilder as _, *};
+use gpui_component::h_flex;
 
-use super::{PanelEntry, PanelView, SidebarPanel, PANEL_GUTTER};
-use crate::assets::icons;
+use super::PanelEntry;
+use crate::chrome::BAR_SIZE;
 use crate::theme;
 
 /// 继续沿用原来的 200ms 快起慢停；计时与缓动随模式状态保留，不随元素重建。
 const SLIDE_DURATION: Duration = Duration::from_millis(200);
+/// 主白纸顶缘轻标签尺寸：外框 31px 与顶栏/页头同高，3px 四周留白使内层胶囊与外框完全同心。
+const SWITCHER_H: f32 = BAR_SIZE;
+const SWITCHER_INSET: f32 = 3.;
+const ITEM_W: f32 = 64.;
+const SWITCHER_W: f32 = ITEM_W * 2. + SWITCHER_INSET * 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mode {
@@ -38,10 +43,9 @@ impl Mode {
 
 /// 同一次展示的不可变快照；调用方不再接触动画身份、起点或进度。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ModeView {
-    pub(super) current: Mode,
-    pub(super) selected: Option<PanelEntry>,
-    pub(super) slider_position: f32,
+pub(crate) struct ModeView {
+    pub(crate) current: Mode,
+    pub(crate) slider_position: f32,
 }
 
 struct Slide {
@@ -76,7 +80,7 @@ impl ModeSwitch {
     }
 
     /// 切模式只换模式与滑块;两种模式排同样的入口行,选中项原样保留。
-    pub(super) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+    pub(crate) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.current == mode {
             return;
         }
@@ -99,10 +103,10 @@ impl ModeSwitch {
         cx.notify();
     }
 
-    /// 每次宿主渲染都经过这里，包括切页或面板关闭而没有切换器元素的那一帧。
-    /// shown 表示 Agent 页且面板目标开启；从未展示到展示的同一条规则同时覆盖
-    /// 页面返回、按钮重开与拖拽反向展开，无需各入口再记得复位。
-    pub(super) fn present(&mut self, shown: bool, window: &mut Window, cx: &App) -> ModeView {
+    /// 每次宿主渲染都经过这里，包括切页或切到项目页而没有切换器元素的那一帧。
+    /// shown 表示主白纸上的切换器可见；从未展示到展示的同一条规则同时覆盖
+    /// 页面返回与从项目页回到新建对话，无需各入口再记得复位。
+    pub(crate) fn present(&mut self, shown: bool, window: &mut Window, cx: &App) -> ModeView {
         if cx.reduce_motion() || (shown && !self.was_shown) {
             self.slide = None;
         }
@@ -126,32 +130,28 @@ impl ModeSwitch {
             target
         };
 
-        // 收回中的面板仍可按同一时钟画完滑块，帧由面板收回动画驱动；离页后不空转。
-        // 到点直接清除播放，不排异步收尾任务，也不留下可被重挂载复活的旧起点。
+        // 离页或切到项目页后不再空转；到点直接清除播放，不留下可被重挂载复活的旧起点。
         if shown && self.slide.is_some() {
             window.request_animation_frame();
         }
         ModeView {
             current: self.current,
-            selected: self.selected,
             slider_position,
         }
     }
 }
 
-/// 切换器的一项:图标 + 文字,当前模式通过滑块、深色与字重强调。
+/// 切换器的一项：纯文字轻标签，当前项靠浮起胶囊、深墨与字重强调；未选项悬停轻度加深。
 ///
-/// 两项除模式/图标/文案外完全同构。抽出来不是为了省行数,是为了改样式时不会
-/// 只改一侧——原先两块 36 行逐字复制,漏改一处切换器就左右不对称。
+/// 两项除模式与文案外完全同构，保持左右对称与一致命中区。
 fn mode_item(
     mode: Mode,
     current: Mode,
-    icon: &'static str,
     label: &'static str,
-    entity: &Entity<SidebarPanel>,
+    state: &Entity<ModeSwitch>,
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
-    let e = entity.clone();
+    let state = state.clone();
     let active = mode == current;
     h_flex()
         .id(match mode {
@@ -167,62 +167,46 @@ fn mode_item(
         .h_full()
         .items_center()
         .justify_center()
-        .gap(px(6.))
+        .rounded_full()
         .relative()
+        .text_size(px(13.))
+        .line_height(px(19.))
         .text_color(rgb(if active {
-            colors.panel_icon
+            colors.panel_text
         } else {
             colors.switch_inactive_ink
         }))
+        .font_weight(if active {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
+        .when(!active, |item| {
+            item.hover(|style| style.text_color(rgb(colors.panel_text)))
+        })
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            e.update(cx, |panel, cx| panel.set_mode(mode, cx))
+            state.update(cx, |mode_switch, cx| mode_switch.set_mode(mode, cx))
         })
-        .child(Icon::empty().path(icon).size(px(icons::box_px(icon))))
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(rgb(if active {
-                    colors.panel_text
-                } else {
-                    colors.switch_inactive_ink
-                }))
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .child(label),
-        )
+        .child(label)
 }
 
-/// 模式切换器:中性浅槽与白色滑块,滑块跟随选中项。
-/// 顶部与左右外边距共用 PANEL_GUTTER,两侧与入口行对齐,不额外叠阴影。
-pub(super) fn mode_switcher(
-    v: &PanelView,
-    entity: &Entity<SidebarPanel>,
+/// 主白纸顶部居中轻标签：无外框柔雾底槽 + 同心浮起胶囊，收起侧栏后仍可直接切换。
+pub(crate) fn mode_switcher(
+    mode: ModeView,
+    state: &Entity<ModeSwitch>,
     colors: &'static theme::Palette,
 ) -> impl IntoElement {
-    let mode = v.mode;
     let current = mode.current;
-    let switcher_w = v.width - 2. * PANEL_GUTTER;
-    let switcher_h = 31.;
-    // 四边共用内衬,让滑块在两端停靠时的侧边留白与上下相等。
-    let inset = 2.;
-    // 滑块圆角与槽同心:槽半径减去内衬,两端停靠时转角留白与直边一样宽。
-    let radius = 7.;
-    let item_w = (switcher_w - 2. * inset) / 2.;
 
     h_flex()
-        .w(px(switcher_w))
-        .h(px(switcher_h))
+        .debug_selector(|| "mode-switcher".into())
+        .w(px(SWITCHER_W))
+        .h(px(SWITCHER_H))
         .flex_none()
-        .mx(px(PANEL_GUTTER))
-        .mt(px(PANEL_GUTTER))
         .bg(rgb(colors.switch_track_bg))
-        .rounded(px(radius))
-        .p(px(inset))
+        .rounded_full()
+        .p(px(SWITCHER_INSET))
         .relative()
         .child({
             // 唯一按算出的坐标绝对定位的元素:滑块要停在两项之间的任意插值位置
@@ -230,31 +214,24 @@ pub(super) fn mode_switcher(
             div()
                 .debug_selector(|| "panel-mode-slider".into())
                 .absolute()
-                .left(px(inset + mode.slider_position * item_w))
-                .top(px(inset))
-                .w(px(item_w))
-                .h(px(switcher_h - 2. * inset))
+                .left(px(SWITCHER_INSET + mode.slider_position * ITEM_W))
+                .top(px(SWITCHER_INSET))
+                .w(px(ITEM_W))
+                .h(px(SWITCHER_H - 2. * SWITCHER_INSET))
                 .bg(rgb(colors.switch_slider_bg))
-                .rounded(px(radius - inset))
+                .rounded_full()
                 .border_1()
                 .border_color(rgba(colors.card_border))
+                .shadow(vec![BoxShadow {
+                    color: rgba(colors.card_shadow_near).into(),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
         })
-        .child(mode_item(
-            Mode::Work,
-            current,
-            icons::LIST_TODO,
-            "Work",
-            entity,
-            colors,
-        ))
-        .child(mode_item(
-            Mode::Code,
-            current,
-            icons::CODE_XML,
-            "Code",
-            entity,
-            colors,
-        ))
+        .child(mode_item(Mode::Work, current, "Work", state, colors))
+        .child(mode_item(Mode::Code, current, "Code", state, colors))
 }
 
 #[cfg(test)]

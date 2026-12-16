@@ -5,10 +5,10 @@
 
 ## Reveal 状态模块
 
-`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 4 个实例**共用(`EdgeSpacer` ×3 + `SidebarPanel`)。seam 是 `RevealHost` 的默认方法——`set_target` / `target` / `is_target_open` / `is_occupied` / `open` / `close`——以及展示交接 `render` / `compose`。adapter 实现**控制器存放处**(`reveal_controller` / `reveal_controller_mut`)与**实时端点** `reveal_extent()`(让位块是 `BAR_SIZE`,面板是实时拖拽宽度),调用方不接触转场起点、`epoch` 或释放票据。
+`reveal.rs::RevealController` 是显隐生命周期的深模块,由 **2 个 adapter / 2 个实例**共用(左缘 `EdgeSpacer` + `SidebarPanel`,两者均推宽)。seam 是 `RevealHost` 的默认方法——`set_target` / `target` / `is_target_open` / `is_occupied` / `open` / `close`——以及展示交接 `render` / `compose`。adapter 实现**控制器存放处**(`reveal_controller` / `reveal_controller_mut`)与**实时端点** `reveal_extent()`(让位块是 `BAR_SIZE`,面板是实时拖拽宽度),调用方不接触转场起点、`epoch` 或释放票据。
 
 - **默认方法直接承担转移和接线**:两个 adapter 共用 `open` / `close` 等动词,只有额外记账才覆盖;目前没有 adapter 覆盖(`SidebarPanel::open` 曾在展开时收束模式滑块起点,够不到切页路径,2026-10-15 改由 `ModeSwitch::present` 处理,见 `panels.md`)。`drag_session::ResizeHost` 只管载荷类型与 `drag_to` / `stop_drag`。以前 trait、同名自由函数、控制器形成三层转发,测试绕过调用方的 seam;现在生命周期测试直接调用生产使用的方法。
-- **稳定规格与初始态**:`RevealController::new(RevealSpec { key, dimension, timing }, target, cx)` 在构造时确定元素身份、尺寸维度和档位。初始 Open 直接按实时完整尺寸展示,初始 Closed 不占用;构造本身不启动转场。
+- **稳定规格与初始态**:`RevealController::new(RevealSpec { key, timing }, target, cx)` 在构造时确定元素身份和档位。初始 Open 直接按实时完整尺寸展示,初始 Closed 不占用;构造本身不启动转场。
 - **目标态与占用态**:目标态是用户最近一次意图,指令接受后立即变化；占用态是界面空间排他权,展开立即取得,正常收回到释放期限才交还。收回期间允许 `Closed + Occupied`。底栏按钮与同边反向读目标态,其它边的排他读占用态。`target()` 不需要时钟,`is_occupied(now)` 同时检查释放期限;两者保持独立读口。
 - **档位按位移量级选择**:`Timing::Spacer` 为 150ms `ease_out_quint`,会话面板使用 `Timing::Panel` 的 400ms `ease_in_out`。开合与反向都使用本实例的完整档位。面板曾共用 150ms quint,几百像素的位移集中在前几帧,用户读成硬跳;300ms 减速也被反馈过快,因此改为当前缓入缓出。`Timing::sample` 直接调用 GPUI 缓动函数,插值只在 `lerp_size` 一处。**正常收回的释放期限是本档时长 + 10ms**(`hide_delay()`):面板若沿用让位块的 160ms 期限,会在动画中途退出布局。
 
