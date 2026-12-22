@@ -103,6 +103,11 @@ pub struct Palette {
     pub wordmark_ink: u32,
     /// Work 模式主内容区点阵星波标志的基础墨色，由点阵按垂直梯度叠加透明度。
     pub wordmark_dot_ink: u32,
+    /// 启动开场矢量标志本体与哑光斜波微光的浅深主题配色与最大覆盖率。
+    pub splash_logo_base: u32,
+    pub splash_sheen_outer: u32,
+    pub splash_sheen_core: u32,
+    pub splash_sheen_max_alpha: f32,
     pub icon_current: u32,
     /// 更多的小圆点通过黑白强调色提高对比度,保留原有尺寸。
     pub more_icon_emphasis: u32,
@@ -119,7 +124,7 @@ pub struct Palette {
     pub environment_check: u32,
     /// 卡面附件按钮的悬停底色。
     pub card_bg_hover: u32,
-    /// 输入卡托盘底色：浅色取略深于左面板的 #F9F9F9，深色与左面板一致。
+    /// 输入卡托盘底色：浅色为 #F9F9F9、深色为 #141414，均比各自左面板远离主纸 1 级。
     pub tray_bg: u32,
     /// 次级操作按钮的悬停底色。
     pub tray_bg_hover: u32,
@@ -135,7 +140,7 @@ pub struct Palette {
     pub new_chat_icon_hover: u32,
     pub row_bg_hover: u32,
     pub row_bg_selected: u32,
-    /// 左面板入口选中卡片底色：浅色取极浅灰与纯白主区拉开层次，深色略高于侧栏底色。
+    /// 左面板入口选中卡片底色：浅色为 #F3F3F3、深色为 #1A1A1A，均与各自左面板相差 7 级灰阶。
     pub entry_selected_bg: u32,
     pub switch_track_bg: u32,
     pub switch_inactive_ink: u32,
@@ -149,11 +154,14 @@ pub struct Palette {
     pub selection: u32,
 }
 
-// 浅色悬停在各自底色上每通道压暗 14，避免较深的栏底吞掉反馈。
+// 浅色与深色悬停均按各自底色对称补偿灰阶：左栏 14 级、面板行 6 级。
 const LIGHT_CHROME_BG: u32 = 0xF2F2F2;
 const LIGHT_PANEL_BG: u32 = 0xFAFAFA;
 const LIGHT_HOVER_DELTA: u32 = 0x0E0E0E;
-const DARK_ITEM_HOVER_BG: u32 = 0x232323;
+const DARK_CONTENT_BG: u32 = 0x0E0E0E;
+const DARK_PANEL_BG: u32 = 0x131313;
+const DARK_CHROME_BG: u32 = 0x1B1B1B;
+const DARK_HOVER_DELTA: u32 = 0x0E0E0E;
 
 /// 浅色主内容、左面板与三条栏依次为 #FFFFFF、#FAFAFA、#F2F2F2,明度台阶为 5 / 8。
 pub const LIGHT: Palette = Palette {
@@ -192,6 +200,10 @@ pub const LIGHT: Palette = Palette {
     settings_accent: 0x82916F,
     wordmark_ink: 0x202020,
     wordmark_dot_ink: 0x767484,
+    splash_logo_base: 0x17171A,
+    splash_sheen_outer: 0x6A707F,
+    splash_sheen_core: 0x9CA3B5,
+    splash_sheen_max_alpha: 0.72,
     icon_current: 0x101828,
     more_icon_emphasis: 0x000000,
     bar_bg_hover: LIGHT_CHROME_BG - LIGHT_HOVER_DELTA,
@@ -230,78 +242,83 @@ pub const LIGHT: Palette = Palette {
     selection: 0xD7E0D0,
 };
 
-/// 深色采用中性炭灰;输入卡与滑块稍亮,阴影和细边共同区分表面。
+/// 深色严格镜像浅色的三层背景阶梯：主内容最黑 #0E0E0E，向外逐层略浅（左面板 #131313、左栏 #1B1B1B，台阶 5 / 8）；
+/// 输入卡在深色下独立浮起为柔和哑光深灰 #1E1E1E（高于 #141414 托盘与 #0E0E0E 主纸），避免塌成纯黑洞。
 pub const DARK: Palette = Palette {
-    window_border: 0xFFFFFF26,
-    settings_border: 0xFFFFFF20,
-    settings_theme_border_selected: 0x808080FF,
-    settings_control_bg: 0x282828,
-    settings_switch_bg: 0x646464,
-    settings_switch_thumb: 0xB8B8B8,
-    project_control_bg: 0x303030,
-    dialog_overlay: 0x00000066,
-    app_bg: 0x181818,
-    chrome_bg: 0x181818,
-    content_bg: 0x252525,
-    panel_side_bg: 0x202020,
-    sidebar_scroll_divider: 0x3C3C3C,
-    scrollbar_thumb: 0x494949,
-    scrollbar_thumb_hover: 0x686868,
-    resize_grip: 0x525252,
-    resize_grip_active: 0x858585,
-    card_border: 0xFFFFFF18,
-    input_card_border: 0xFFFFFF24,
-    input_card_shadow: 0x00000033,
-    card_shadow_near: 0x00000033,
-    card_shadow_far: 0x00000040,
+    window_border: 0xFFFFFF24,
+    settings_border: 0xFFFFFF1C,
+    settings_theme_border_selected: 0xE6E6E6FF,
+    settings_control_bg: 0x1A1A1A,
+    settings_switch_bg: 0x555555,
+    settings_switch_thumb: 0xE6E6E6,
+    project_control_bg: 0x1A1A1A,
+    dialog_overlay: 0x00000073,
+    app_bg: DARK_CHROME_BG,
+    chrome_bg: DARK_CHROME_BG,
+    content_bg: DARK_CONTENT_BG,
+    panel_side_bg: DARK_PANEL_BG,
+    sidebar_scroll_divider: 0x2B2B2B,
+    scrollbar_thumb: 0x2D2D2D,
+    scrollbar_thumb_hover: 0x494949,
+    resize_grip: 0x333333,
+    resize_grip_active: 0x606060,
+    card_border: 0xFFFFFF12,
+    input_card_border: 0xFFFFFF1E,
+    input_card_shadow: 0x00000040,
+    card_shadow_near: 0x00000038,
+    card_shadow_far: 0x0000004D,
     send_bg: 0xEAEAEA,
     send_bg_hover: 0xFFFFFF,
     send_bg_active: 0xCFCFCF,
-    send_fg: 0x181818,
-    send_empty_bg: 0x666666,
-    send_empty_fg: 0x181818,
-    send_disabled_bg: 0x383838,
-    send_disabled_fg: 0x858881,
-    icon: 0xA8A8A8,
-    icon_strong: 0xDEDEDE,
+    send_fg: DARK_CONTENT_BG,
+    send_empty_bg: 0x6E6E6E,
+    send_empty_fg: DARK_CONTENT_BG,
+    send_disabled_bg: 0x212220,
+    send_disabled_fg: 0x70736D,
+    icon: 0x9C9C9C,
+    icon_strong: 0xD2DAE6,
     settings_accent: 0xA9B99B,
-    wordmark_ink: 0xE8E6DF,
-    wordmark_dot_ink: 0xDEE0EA,
-    icon_current: 0xF4F4F4,
+    wordmark_ink: 0xE6E6E6,
+    wordmark_dot_ink: 0x9290A2,
+    splash_logo_base: 0x9B9FA9,
+    splash_sheen_outer: 0xDDE1EC,
+    splash_sheen_core: 0xFFFFFF,
+    splash_sheen_max_alpha: 0.80,
+    icon_current: 0xF4F6FA,
     more_icon_emphasis: 0xFFFFFF,
-    bar_bg_hover: DARK_ITEM_HOVER_BG,
-    nav_current_bg: 0x282828,
-    card_ink: 0xDDDDDD,
-    card_ink_hover: 0xF4F4F4,
-    tray_ink: 0xC4C4C4,
-    tray_ink_hover: 0xE3E3E3,
+    bar_bg_hover: DARK_CHROME_BG + DARK_HOVER_DELTA,
+    nav_current_bg: 0x353535,
+    card_ink: 0xD8D8D8,
+    card_ink_hover: 0xF2F2F2,
+    tray_ink: 0x929292,
+    tray_ink_hover: 0xBDBDBD,
     environment_check: 0x70B9EC,
-    card_bg_hover: 0x343434,
-    tray_bg: 0x202020,
-    tray_bg_hover: 0x303030,
-    text_placeholder: 0x989898,
-    input_bg: 0x2D2D2D,
-    caret: 0xD5DACF,
+    card_bg_hover: 0x2C2C2C,
+    tray_bg: 0x141414,
+    tray_bg_hover: 0x212121,
+    text_placeholder: 0x868E9A,
+    input_bg: 0x1E1E1E,
+    caret: 0xC8D0DC,
     panel_text: 0xE6E6E6,
-    entry_inactive_ink: 0xA8A8A8,
-    panel_label: 0xA0A0A0,
+    entry_inactive_ink: 0xA6A6A6,
+    panel_label: 0x949494,
     panel_icon: 0xD4D4D4,
     panel_icon_hover: 0xF2F2F2,
-    new_chat_icon: 0xEAEAEA,
+    new_chat_icon: 0xECECEC,
     new_chat_icon_hover: 0xFFFFFF,
-    row_bg_hover: DARK_ITEM_HOVER_BG,
-    row_bg_selected: 0x2C2C2C,
-    entry_selected_bg: 0x2C2C2C,
-    switch_track_bg: 0x1D1D1D,
-    switch_inactive_ink: 0x9E9E9E,
-    switch_slider_bg: 0x333333,
+    row_bg_hover: 0x191919,
+    row_bg_selected: 0x202020,
+    entry_selected_bg: 0x1A1A1A,
+    switch_track_bg: 0x1A1A1A,
+    switch_inactive_ink: 0x969696,
+    switch_slider_bg: DARK_CONTENT_BG,
     window_ctrl_ink: 0xD4D4D4,
     window_ctrl_ink_hover: 0xF4F4F4,
     window_close_hover_bg: 0xC42B1C,
     window_close_hover_fg: 0xFFFFFF,
-    tooltip_bg: 0xE8E6DF,
-    tooltip_text: 0x202020,
-    selection: 0x485543,
+    tooltip_bg: 0xF2F2F2,
+    tooltip_text: DARK_CONTENT_BG,
+    selection: 0x364232,
 };
 
 pub fn colors(cx: &App) -> &'static Palette {
@@ -463,41 +480,39 @@ mod tests {
 
     #[test]
     fn hover_contrast_tracks_each_surface_and_selection_is_stronger() {
-        // 浅色的栏与面板各自保持清晰的轻量悬停反差。
-        for (name, background, hovered, expected_delta) in [
-            ("左栏", LIGHT.chrome_bg, LIGHT.bar_bg_hover, 14),
-            ("入口行", LIGHT.panel_side_bg, LIGHT.row_bg_hover, 6),
-        ] {
-            assert_eq!(
-                g(background) - g(hovered),
-                expected_delta,
-                "{name}: 悬停应保留约定的背景反差"
-            );
-        }
-        // 选中在浅色下加深、深色下提亮，两套主题都比各自悬停更明确。
-        for (colors, card_hover_delta, nav_selected_delta, row_selected_delta) in
-            [(&LIGHT, 14, 26, 13), (&DARK, -7, -16, -12)]
-        {
+        // 浅色向暗走、深色向亮走，两套主题各表面的悬停与选中灰阶差严格对称。
+        for (colors, sign) in [(&LIGHT, 1), (&DARK, -1)] {
+            for (name, background, hovered, expected_delta) in [
+                ("左栏", colors.chrome_bg, colors.bar_bg_hover, 14),
+                ("入口行", colors.panel_side_bg, colors.row_bg_hover, 6),
+                ("托盘", colors.tray_bg, colors.tray_bg_hover, 13),
+            ] {
+                assert_eq!(
+                    sign * (g(background) - g(hovered)),
+                    expected_delta,
+                    "{name}: 悬停应保留约定的镜像灰阶差"
+                );
+            }
             for (name, background, hovered, selected, selected_delta) in [
                 (
                     "左栏",
                     colors.chrome_bg,
                     colors.bar_bg_hover,
                     colors.nav_current_bg,
-                    nav_selected_delta,
+                    26,
                 ),
                 (
                     "入口行",
                     colors.panel_side_bg,
                     colors.row_bg_hover,
                     colors.row_bg_selected,
-                    row_selected_delta,
+                    13,
                 ),
             ] {
                 assert_eq!(
-                    g(background) - g(selected),
+                    sign * (g(background) - g(selected)),
                     selected_delta,
-                    "{name}: 选中反差"
+                    "{name}: 选中反差应严格镜像"
                 );
                 assert!(
                     contrast(selected, background) > contrast(hovered, background),
@@ -505,9 +520,9 @@ mod tests {
                 );
             }
             assert_eq!(
-                g(colors.input_bg) - g(colors.card_bg_hover),
-                card_hover_delta,
-                "附件: 卡面悬停反差应保持一致"
+                sign * (g(colors.input_bg) - g(colors.card_bg_hover)),
+                14,
+                "附件: 卡面悬停反差应在深浅两套主题间保持对称"
             );
         }
     }
@@ -525,16 +540,18 @@ mod tests {
 
     #[test]
     fn panel_controls_match_the_neutral_paper() {
-        for color in [
-            LIGHT.row_bg_hover,
-            LIGHT.row_bg_selected,
-            LIGHT.entry_selected_bg,
-            LIGHT.switch_track_bg,
-            LIGHT.tray_bg,
-            LIGHT.tray_bg_hover,
-        ] {
-            assert_eq!(r(color), g(color), "行反馈底色与切换槽应保持中性灰");
-            assert_eq!(g(color), b(color), "行反馈底色与切换槽不应偏黄或偏蓝");
+        for colors in [&LIGHT, &DARK] {
+            for color in [
+                colors.row_bg_hover,
+                colors.row_bg_selected,
+                colors.entry_selected_bg,
+                colors.switch_track_bg,
+                colors.tray_bg,
+                colors.tray_bg_hover,
+            ] {
+                assert_eq!(r(color), g(color), "行反馈底色与切换槽应保持中性灰");
+                assert_eq!(g(color), b(color), "行反馈底色与切换槽不应偏黄或偏蓝");
+            }
         }
     }
 
@@ -598,25 +615,35 @@ mod tests {
 
     #[test]
     fn dark_surfaces_and_feedback_keep_their_depth_and_contrast() {
-        let surfaces = [
-            DARK.chrome_bg,
-            DARK.panel_side_bg,
-            DARK.content_bg,
-            DARK.input_bg,
-        ];
-        for color in surfaces {
+        // 深色三层阶梯严格镜像浅色：主内容最暗，左面板与左栏逐层略浅（台阶同样为 5 / 8）。
+        let dark_ladder = [DARK.content_bg, DARK.panel_side_bg, DARK.chrome_bg];
+        for color in dark_ladder {
             assert_eq!(r(color), g(color));
             assert_eq!(g(color), b(color));
         }
-        for pair in surfaces.windows(2) {
-            assert!(g(pair[1]) > g(pair[0]), "浮起表面须比下层更亮");
-        }
+        let dark_steps: Vec<i32> = dark_ladder.windows(2).map(|p| g(p[1]) - g(p[0])).collect();
+        assert_eq!(dark_steps, vec![5, 8], "深色三层阶梯应严格镜像浅色 5 / 8");
+        assert_eq!(DARK.app_bg, DARK.chrome_bg);
+        assert!(
+            g(DARK.input_bg) > g(DARK.tray_bg) && g(DARK.tray_bg) > g(DARK.content_bg),
+            "深色输入卡应浮起于托盘与最黑主内容之上"
+        );
+        assert_eq!(DARK.switch_slider_bg, DARK.content_bg);
+        assert_eq!(
+            g(DARK.tray_bg) - g(DARK.content_bg),
+            g(LIGHT.content_bg) - g(LIGHT.tray_bg),
+            "深浅托盘相对主内容的灰阶差应严格镜像"
+        );
+        assert_eq!(
+            g(DARK.entry_selected_bg) - g(DARK.panel_side_bg),
+            g(LIGHT.panel_side_bg) - g(LIGHT.entry_selected_bg),
+            "深浅选中卡片相对左面板的灰阶差应严格镜像"
+        );
         assert!(g(DARK.row_bg_hover) > g(DARK.panel_side_bg));
         assert!(g(DARK.nav_current_bg) > g(DARK.bar_bg_hover));
         assert!(g(DARK.row_bg_selected) > g(DARK.row_bg_hover));
         assert!(g(DARK.entry_selected_bg) > g(DARK.row_bg_hover));
         assert!(g(DARK.icon_current) > g(DARK.icon_strong));
-        assert!((8..=12).contains(&(g(DARK.bar_bg_hover) - g(DARK.chrome_bg))));
         assert!(g(DARK.resize_grip_active) > g(DARK.resize_grip));
         assert!(g(DARK.scrollbar_thumb_hover) > g(DARK.scrollbar_thumb));
         assert_ne!(DARK.resize_grip, DARK.scrollbar_thumb);
@@ -672,8 +699,7 @@ mod tests {
 
     #[test]
     fn switch_track_sits_softly_below_the_content_paper() {
-        // 主白纸顶部的切换器底槽比纸面略压暗一档，浅色保持 12 级柔雾中性灰层次，
-        // 深色保持下沉槽底与浮起胶囊的明确台阶。
+        // 主纸顶部的切换器底槽相对主纸均错开 12 级灰阶，滑块与主纸同档并用细描边定形。
         assert_eq!(
             g(LIGHT.content_bg) - g(LIGHT.switch_track_bg),
             12,
@@ -681,24 +707,31 @@ mod tests {
             g(LIGHT.content_bg) - g(LIGHT.switch_track_bg),
         );
         assert_eq!(
-            g(DARK.content_bg) - g(DARK.switch_track_bg),
-            8,
-            "深色槽底相对主内容底的 Δ 应为 8,实为 {}",
-            g(DARK.content_bg) - g(DARK.switch_track_bg),
+            g(DARK.switch_track_bg) - g(DARK.content_bg),
+            12,
+            "深色槽底相对最深主纸的 Δ 应镜像为 12,实为 {}",
+            g(DARK.switch_track_bg) - g(DARK.content_bg),
         );
-        assert!(
-            g(DARK.switch_slider_bg) > g(DARK.content_bg),
-            "深色浮起胶囊须比主内容表面更亮"
+        assert_eq!(
+            DARK.switch_slider_bg, DARK.content_bg,
+            "深色胶囊滑块应镜像浅色，与主内容同档最深"
         );
     }
 
     #[test]
     fn slider_and_card_sit_at_the_top_of_the_ladder() {
-        // 主内容、输入卡与滑块都取纯白;卡面用独立轻影与描边,滑块只用边框定形。
-        assert_eq!(LIGHT.input_bg, LIGHT.content_bg, "输入卡与主内容同为纯白");
+        // 浅色主内容、输入卡与滑块同取纯白;深色滑块随最黑主内容,输入卡独立浮起为哑光深灰。
+        assert_eq!(
+            LIGHT.input_bg, LIGHT.content_bg,
+            "浅色输入卡应与主内容同为纯白"
+        );
         assert_eq!(
             LIGHT.switch_slider_bg, LIGHT.input_bg,
-            "滑块应与输入卡同取纯白顶档"
+            "浅色滑块应与输入卡同取纯白顶档"
+        );
+        assert!(
+            g(DARK.input_bg) > g(DARK.content_bg),
+            "深色输入卡应比最黑主内容浮起一层"
         );
     }
 

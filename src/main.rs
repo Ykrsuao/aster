@@ -24,6 +24,7 @@ mod sidebar;
 mod sidebar_panel;
 // 主内容放不下本页内容时让左面板让位(纯决策,见该文件头注释)
 mod space_budget;
+mod splash;
 mod theme;
 mod title_bar;
 mod window_shadow;

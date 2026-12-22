@@ -9,8 +9,8 @@ const SYSTEM_SIZES: &[u32] = &[
     16, 20, 24, 30, 32, 36, 40, 42, 48, 54, 60, 64, 72, 84, 96, 128, 256,
 ];
 const HEADER_LOGO_SIZES: &[u32] = &[21, 26, 32, 37, 42];
-// 与 `theme::DARK.wordmark_ink`（#E8E6DF）一致，供深色中间纸顶带保持高对比度。
-const DARK_HEADER_LOGO_RGB: [u8; 3] = [0xE8, 0xE6, 0xDF];
+// 与 `theme::DARK.wordmark_ink`（#E6E6E6）一致，供深色中间纸顶带保持高对比度。
+const DARK_HEADER_LOGO_RGB: [u8; 3] = [0xE6, 0xE6, 0xE6];
 
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

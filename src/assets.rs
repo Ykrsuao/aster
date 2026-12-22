@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn the_system_icon_fills_its_native_frames() {
+    fn the_system_icon_keeps_transparent_background_across_native_frames() {
         let ico = include_bytes!("../resources/windows/aster.ico");
         for side in [
             16, 20, 24, 30, 32, 36, 40, 42, 48, 54, 60, 64, 72, 84, 96, 128, 256,
@@ -255,29 +255,31 @@ mod tests {
             assert_eq!((frame.width(), frame.height()), (side, side));
             let center = side / 2;
             let last = side - 1;
-            for (x, y) in [(0, center), (last, center), (center, 0), (center, last)] {
-                assert!(
-                    frame.pixel(x, y).unwrap().alpha() >= 240,
-                    "{side}px 图标的底板须贴齐画布直边"
+            for (x, y) in [
+                (0, 0),
+                (last, 0),
+                (0, last),
+                (last, last),
+                (0, center),
+                (last, center),
+                (center, 0),
+                (center, last),
+            ] {
+                assert_eq!(
+                    frame.pixel(x, y).unwrap().alpha(),
+                    0,
+                    "{side}px 图标的边缘 ({x}, {y}) 须保持透明"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn the_taskbar_icon_plate_stands_out_on_dark_backgrounds() {
-        let ico = include_bytes!("../resources/windows/aster.ico");
-        let png = ico_png_frame(ico, 24).expect("缺少 24px 任务栏图标帧");
-        let frame = resvg::tiny_skia::Pixmap::decode_png(png).expect("图标帧应为 PNG");
-        // 比较底板边缘的留白，保证上缘在深色任务栏上可辨，底部仍接近黑色。
-        for x in [5, 18] {
+            let visible = frame
+                .pixels()
+                .iter()
+                .filter(|pixel| pixel.alpha() >= 128)
+                .count();
+            let total = (side * side) as usize;
             assert!(
-                frame.pixel(x, 2).unwrap().green() >= 46,
-                "任务栏图标底板的上缘过暗（x={x}）"
-            );
-            assert!(
-                frame.pixel(x, 20).unwrap().green() <= 18,
-                "任务栏图标底板的下缘过亮（x={x}）"
+                visible * 10 >= total,
+                "{side}px 图标主体像素过少（{visible}/{total}）"
             );
         }
     }

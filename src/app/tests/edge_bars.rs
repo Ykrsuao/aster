@@ -112,3 +112,45 @@ fn a_nav_motion_trigger_fills_its_whole_cell(cx: &mut TestAppContext) {
         assert_eq!(cell.size.width, px(crate::chrome::NAV_ITEM_SIZE));
     }
 }
+
+/// 开场动画覆盖窗口期间屏蔽左缘自动展开手势，播完卸载后恢复正常唤出。
+#[gpui::test]
+fn startup_splash_blocks_left_rail_until_it_finishes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::settings::init(cx);
+        crate::theme::apply(gpui_component::ThemeMode::Light, cx);
+        cx.set_reduce_motion(false);
+    });
+    let mut app = None;
+    let window = cx.open_window(size(px(1600.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| AsterApp::new(window, cx));
+        app = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let app = app.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(cx.debug_bounds("startup-splash").is_some());
+    push_left(&mut cx);
+    cx.read(|cx| {
+        assert!(
+            !app.read(cx).left_spacer.read(cx).is_target_open(),
+            "开场播放期间左缘推动不应唤出左栏"
+        );
+    });
+
+    wait(&mut cx, crate::splash::TOTAL_DURATION.as_millis() as u64);
+    assert!(
+        cx.debug_bounds("startup-splash").is_none(),
+        "开场结束后应卸载覆盖层"
+    );
+    push_left(&mut cx);
+    cx.read(|cx| {
+        assert!(
+            app.read(cx).left_spacer.read(cx).is_target_open(),
+            "开场结束后左缘推动应恢复唤出左栏"
+        );
+    });
+}

@@ -13,6 +13,7 @@ use crate::reveal::RevealHost as _;
 use crate::sidebar::sidebar_rail;
 use crate::sidebar_panel::{ModeSwitch, SidebarPanel};
 use crate::space_budget;
+use crate::splash::Splash;
 use crate::theme;
 use crate::title_bar::title_bar;
 
@@ -43,6 +44,8 @@ pub struct AsterApp {
     router: Entity<Router>,
     /// 左缘自动展开手势(纯决策,规则与测试见 edge_gesture.rs)。
     gesture: EdgeGesture,
+    /// 启动开场 Logo 加载动画；播完或开启减少动态效果后自动卸载。
+    splash: Splash,
 }
 
 impl AsterApp {
@@ -79,6 +82,7 @@ impl AsterApp {
             main_content,
             router,
             gesture: EdgeGesture::new(),
+            splash: Splash::new(cx),
         }
     }
 
@@ -90,6 +94,9 @@ impl AsterApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.splash.is_active(cx) {
+            return;
+        }
         let target_open = self.left_spacer.read(cx).is_target_open();
         // 读取弹层与对话框自身持有的注册事实,避免另存开合标记漏掉关闭或卸载。
         let popup_active =
@@ -248,13 +255,15 @@ impl Render for AsterApp {
         let page = self.router.read(cx).current();
         let colors = theme::colors(cx);
         crate::window_shadow::set_border(window, colors.window_border);
+        let splash = self.splash.render(colors, window, cx);
         let surface = div()
             .size_full()
             .relative()
             .bg(rgb(colors.app_bg))
             .child(self.edge_mouse_events(cx))
             .child(self.chrome_layer(cx))
-            .child(self.paper_layer(page, colors, window, cx));
+            .child(self.paper_layer(page, colors, window, cx))
+            .children(splash);
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归
         // `drag_session`(见该模块头注释)。
         drag_session::track_resize(&self.sidebar_panel, surface)

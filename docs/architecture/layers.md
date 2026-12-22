@@ -15,6 +15,7 @@
 - **图层2 中间纸**:`middle-paper` 上下顶满窗口,统一绘制 `panel_side_bg` 底色，不绘制阴影。最上方是融为一体的 `chrome::WINDOW_HEADER_H`（39px）顶带(`title_bar.rs::title_bar`),容纳左侧标志、标志右侧的会话面板开关、窗口拖拽区与右侧自绘窗控,全部在顶带内垂直居中;下方并排左侧会话面板与主内容白纸。左柱唤出时,整张中间纸连同标志与面板开关一起向右让开 31px。纸面同时遮挡下层左柱的鼠标命中，避免左侧文字覆盖导航图标时点击穿透；左缘手势仍由全窗捕获阶段接收。
 - **图层3 主内容白纸**:覆盖在中间纸上方,展开左侧区域时缩小自身占位,露出其下的中间纸。通过 `deferred` 的默认优先级 0 延后绘制。纸面用 1px 的 `theme::Palette` 中 `card_border` 淡色描边勾出完整圆角轮廓，内容排在描边内侧；主内容白纸与中间纸均不投影。
 - **左面板骑线的调宽柄压在主内容浮层之上**:柄的右半落在主内容上,绘制与命中都要在主内容的 deferred 浮层(输入卡的卡面与托盘,`chrome::CONTENT_FLOAT_PRIORITY`)之上。只提高优先级管得住绘制、管不住命中:gpui 的 deferred 逐轮 prepaint(嵌套的等下一轮,同一轮内才按优先级排),命中按 prepaint 顺序叠放,而浮层嵌在主内容的 deferred 里、在第二轮;所以柄外面再包一层默认优先级的 deferred 推到第二轮,再高一档(`drag_session::STRADDLE_PRIORITY`)。这套层级是为旧右面板定的(它全屏时左缘正好压在分界线上);现在主内容里没有浮层够得着分界线,层级照留,守它的整窗测试随右面板一起删了,新的右面板再贴到分界线上时要补回。
+- **启动开场覆盖层(`splash.rs::Splash`)**:主窗口首次绘制时播放一次性 Logo 哑光微光过场,使用 `absolute().inset_0()` 吸满窗口并通过双层 `deferred` 推入第二轮 prepaint(优先级高于浮层与调宽柄,仍低于系统弹层与提示);开场期间遮挡下层命中并屏蔽左缘自动展开手势,播完或系统开启减少动态效果时卸载并停帧。
 
 前景 `h_flex` 由左垫片 + 工作区构成;工作区内的中间纸是纵向 `v_flex`,顶部排一体顶带(`title_bar.rs::title_bar`,高 39px),下方排左侧会话面板与主内容白纸,主内容内部排页面内容。**主内容纸面采用 `chrome::CONTENT_PAPER_RADIUS` 的 12px 圆角，紧贴顶带下方，下、右侧各留 `chrome::CONTENT_PAPER_GAP` 的 8px 外边距**，左侧展开面板时贴着会话面板，收起面板后通过会话面板外层的 `min_w(CONTENT_PAPER_GAP)` 同样留出 8px 左缘留白（开合动画末段平滑止于 8px）。中间纸下段沿交叉轴拉伸主内容，扣除底部外边距后再让内部页面填满纸面，避免完整高度与外边距相加导致越界；圆角和留白共用所有页面、模式与边栏开合状态。中间纸与左栏之间只靠底色色差区分，不绘制阴影。输入卡的独立两层柔影由 `ai_input.rs` 绘制。
 
@@ -24,7 +25,7 @@ Code 模式共用输入卡的卡面样式与编辑状态，卡内按「附件、
 
 Code 新会话页由顶部标题、中央环境与目录入口、底部输入区组成。标题容器高复用 `chrome::BAR_SIZE`，字号与模式切换同为 13px、文字行高同为 19px，在容器内按整数像素居中；纸面内顶部留白与模式切换共用 `chrome::PANEL_GUTTER`（12px）；中央入口最多 320px 宽，在输入卡上方的剩余区域内居中；两行外框复用 `ai_input::card_surface` 的圆角、底色与描边，阴影仅保留使用 `card_shadow_near` 的单层轻影，向下 1px、模糊 3px。按钮悬停底色在外框内再留 4px，保持同心圆角。未选目录时，文件夹入口旁显示与输入空态共用 `text_placeholder` 的“开始前必选”；选定目录后提示隐藏，并在环境行上方显示名称。两处目录入口都调用共享的 `Project::pick`，与 Work 托盘和侧栏同步。环境弹层与中央选择框等宽；中央入口以包含描边的卡片外框为锚点向下展开，使菜单的不透明背景完整覆盖下方目录卡的两侧描边；底部入口以工具栏按钮为锚点向上展开。搜索、分组、带右侧选中勾的环境行、WSL 子菜单与新建入口由 `ai_input/environments/menu.rs` 绘制，主菜单与 WSL 子菜单均保留细轮廓并去掉模糊阴影，定位与弹层占用沿用组件库。页面构件在 `ai_input/code_page.rs`，不新增目录或模式状态。全页使用 flex，中央区域允许收缩，输入卡继续按原宽度上限停靠底部，不创建标语或 Logo。底栏开合、窗口缩放和多行草稿都经正常布局传递尺寸。模式变化只更新输入提示语，保留原编辑实体和草稿。验证见 `app/tests/input_card.rs::code_mode_docks_the_card_without_a_tray_and_restores_work`、`app/tests/input_card.rs::code_setup_stays_above_the_composer_with_a_long_folder`、`app/tests/workspace.rs::code_folder_entries_share_the_work_selection_and_keep_the_draft` 与 `ai_input/environments/tests.rs`。
 
-托盘背景独立使用 `tray_bg`（浅色 #F9F9F9、深色 #202020），与侧面板分开调节明度。电脑、文件夹、下拉箭头与同排文字共用 `tray_ink`；目录悬停时共用 `tray_ink_hover` 同步加强对比，底框沿用 `row_bg_hover`。
+托盘背景独立使用 `tray_bg`（浅色 #F9F9F9、深色 #141414），与侧面板分开调节明度。电脑、文件夹、下拉箭头与同排文字共用 `tray_ink`；目录悬停时共用 `tray_ink_hover` 同步加强对比，底框沿用 `row_bg_hover`。
 
 中间纸下段 `h_flex` 必须同时使用 `flex_1` 与 `min_h_0`，按顶带之外的窗口余高布局；默认自动最小高度会被长工作区列表撑大，使主内容和输入卡也跟着向下移动。各层的 `h_full` 承接这一边界，侧栏列表在自己的滚动容器内滚动。`app/tests/session_lists.rs::a_long_workspace_list_lays_out_inside_its_own_viewport` 用大量工作文件夹守住主内容边界与输入卡位置。
 
