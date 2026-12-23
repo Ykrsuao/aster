@@ -301,7 +301,7 @@ impl EnvironmentForm {
                             .text_ellipsis()
                             .child(self.target.label()),
                     )
-                    .child(icon(icons::CHEVRON_RIGHT).rotate(radians(std::f32::consts::FRAC_PI_2))),
+                    .child(icon(icons::CHEVRON_DOWN)),
             )
             .dropdown_menu(move |menu, _, _| {
                 std::iter::once(ExecutionTarget::Computer)
@@ -377,7 +377,7 @@ impl EnvironmentForm {
                     .mr(px(-NAV_ITEM_INSET * 2.))
                     .p_0()
                     .border_0()
-                    .child(icon(icons::X_DIALOG)),
+                    .child(icon(icons::X_PROJECT)),
                 cx.listener(|form, _, window, cx| {
                     form.closed = true;
                     window.close_dialog(cx);

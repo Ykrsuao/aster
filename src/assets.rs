@@ -205,6 +205,33 @@ mod tests {
             let ink = coverage[(y * side + x) as usize];
             assert!(ink >= 0.7, "共用 12px 加号主线覆盖率过低: {ink}");
         }
+
+        // 18px 偶数盒加号同样需补足描边，避免双列平摊成半透明灰线。
+        let big_side = icons::box_px(icons::PLUS_ATTACHMENT) as u32;
+        let big = raster_coverage(&original, big_side);
+        for (x, y) in [(8, 5), (9, 5), (5, 8), (5, 9)] {
+            let ink = big[(y * big_side + x) as usize];
+            assert!(ink >= 0.7, "18px 偶数盒加号主线覆盖率过低: {ink}");
+        }
+
+        // 奇数盒加号（13px / 15px）单列落满，选中勾主线具备满实像素。
+        for path in [icons::PLUS, icons::PLUS_SMALL] {
+            let data = super::Assets.load(path).unwrap().unwrap();
+            let s = icons::box_px(path) as u32;
+            let cov = raster_coverage(&data, s);
+            let center = s / 2;
+            assert!(
+                cov[(center * s + center) as usize] >= 0.95,
+                "{path} 奇数盒中心应为实心像素"
+            );
+        }
+        let check_data = super::Assets.load(icons::CHECK).unwrap().unwrap();
+        let check_cov = raster_coverage(&check_data, icons::box_px(icons::CHECK) as u32);
+        let max_check = check_cov.iter().copied().fold(0_f32, f32::max);
+        assert!(
+            max_check >= 0.9,
+            "选中勾主斜线应包含满实像素，实测最大覆盖率 {max_check}"
+        );
     }
 
     #[test]
@@ -369,8 +396,6 @@ mod tests {
         // 旧新聊天图标的 square-pen 拆层保留备查。
         "icons/square-pen-box.svg",
         "icons/square-pen-nib.svg",
-        // 项目入口复用附件加号，普通加号保留备用。
-        "icons/plus.svg",
         // 托盘不显示右侧信息图标，原图留作备用。
         "icons/info-tray.svg",
         // 三横线排序图标保留备查。
@@ -643,13 +668,10 @@ mod tests {
         use crate::icon_hint::axis_aligned_segments;
         use gpui::AssetSource as _;
 
-        // 用上游原图验证最终装载结果，源文件和准备策略任一改形都会失败。
+        // 保留原版几何的项目/弹窗图标对照上游原图验证源文件与最终装载轮廓；
+        // 含轴向直边的文件夹、排序与奇数盒加号走普通像素吸附，由下方直边断言统一守住。
         let project_icons = [
             ("icons/x-project.svg", "icons/x.svg"),
-            ("icons/x-dialog.svg", "icons/x.svg"),
-            ("icons/plus-small.svg", "icons/plus.svg"),
-            ("icons/folder-project.svg", "icons/folder.svg"),
-            ("icons/arrow-down-up.svg", "icons/arrow-down-up.svg"),
             ("icons/chevron-right.svg", "icons/chevron-right.svg"),
             ("icons/info.svg", "icons/info.svg"),
             ("icons/brain.svg", "icons/brain.svg"),

@@ -65,13 +65,11 @@ macro_rules! catalog {
             SEARCH_HANDLE = "search-handle" @ 13., 0.9 => SearchHandle;
             SEARCH_LENS = "search-lens" @ 13., 0.9 => SearchLens;
 
-            // ── 聊天项目页(chat_projects.rs) ──
-            // 直接沿用组件库的 Lucide 原图，保留曲线与直线的接点和对称中轴。
-            // 排序与工作区共用默认 13px；文件夹使用 20px，其余操作图标使用 16px。
-            // 两个来源入口复用附件和托盘图标。
+            // ── 聊天项目页(chat_projects.rs)与通用弹窗 ──
+            // 斜线/曲线为主的图标保留 Lucide 原版几何；含轴向直边的文件夹与排序走像素吸附。
             X_PROJECT = "x-project" @ 16. => PreserveGeometry;
-            FOLDER_PROJECT = "folder-project" @ 20. => PreserveGeometry;
-            ARROW_DOWN_UP = "arrow-down-up" => PreserveGeometry;
+            FOLDER_PROJECT = "folder-project" @ 20.;
+            ARROW_DOWN_UP = "arrow-down-up";
             CHEVRON_RIGHT = "chevron-right" @ 16. => PreserveGeometry;
             INFO = "info" @ 16. => PreserveGeometry;
             BRAIN = "brain" @ 16. => PreserveGeometry;
@@ -106,14 +104,16 @@ macro_rules! catalog {
             ARROW_UP = "arrow-up" @ 16., 2. => CenteredArrow;
             // 显示器带居中竖杆，沿用 13px 奇数盒才能让支架落在像素中心并保持左右对称。
             MONITOR = "monitor";
-            CHECK = "check" @ 16.;
+            // 15px 奇数盒与 1.25px 描边让 45° 对勾主线落出实心像素，避免 16px 1px 全灰。
+            CHECK = "check" @ 15., 1.25;
 
-            // 偶数盒与 26px 工具行同轴;保留几何避免中轴再被吸偏半像素。
-            PLUS_ATTACHMENT = "plus-attachment" @ 18. => PreserveGeometry;
-            // 紧凑图文按钮使用小一档加号，描边按显示尺寸独立准备。
-            PLUS_SMALL = "plus-small" @ 16., 1.25 => PreserveGeometry;
-            // 弹窗标题的关闭图标使用较大的盒子，独立于项目列表的行尾操作。
-            X_DIALOG = "x-dialog" @ 20., 1.25 => PreserveGeometry;
+            // 18px 偶数盒中轴落在像素缝，补足 1.5px 描边避免平摊成半透明灰线；
+            // 输入卡附件与新建对话通过 NEW_CHAT_PLUS_SVG 派生 12px/1.5px 变体。
+            PLUS_ATTACHMENT = "plus-attachment" @ 18., 1.5 => PreserveGeometry;
+            // 13px 奇数盒像素对齐加号，用于环境菜单等 13px 图标槽。
+            PLUS = "plus";
+            // 15px 奇数盒像素对齐加号，用于紧凑图文按钮。
+            PLUS_SMALL = "plus-small" @ 15.;
             // 三点的 17px 盒也作为目录行尾操作的共用命中尺寸。
             ELLIPSIS = "ellipsis" @ 17. => Dots;
             // 工作文件夹行的新建按钮使用完整原图,保持静态。

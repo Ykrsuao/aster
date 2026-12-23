@@ -290,7 +290,7 @@ impl ChatProjects {
                     "搜索项目"
                 };
                 let search_icon = if self.search.is_some() {
-                    panel_label_icon(icons::X_PROJECT, search_label, Placement::Top)
+                    panel_label_icon(icons::X, search_label, Placement::Top)
                 } else {
                     panel_label_icon(icons::SEARCH, search_label, Placement::Top).with_motion(
                         RowIcon::HandleFlip {

@@ -226,7 +226,7 @@ fn contents(
     menu.separator().item(
         PopupMenuItem::element(|_, cx| {
             row("code-environment-new".into(), "新建环境".into(), cx)
-                .child(menu_icon(icons::PLUS_ATTACHMENT))
+                .child(menu_icon(icons::PLUS))
                 .child("新建环境")
         })
         .on_click(move |_, window, cx| {
