@@ -126,16 +126,16 @@ impl AsterApp {
         .inset_0()
     }
 
-    /// 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——左柱(导航图标 + 底部头像)
+    /// 图层1:一整张 chrome 浅灰底铺满全窗,永远渲染——左柱(顶部标志 + 导航图标 + 底部头像)
     /// 钉死在这张底的左缘。中间纸(图层2)盖在上面,左垫片右推中间纸时露出左柱;
     /// 图标全程不动、不卸载、不交接。
-    fn chrome_layer(&self, cx: &App) -> impl IntoElement {
+    fn chrome_layer(&self, window: &Window, cx: &App) -> impl IntoElement {
         let colors = theme::colors(cx);
         div()
             .absolute()
             .inset_0()
             .bg(rgb(colors.chrome_bg))
-            // 左柱:左缘 31px(导航图标 + 底部头像)
+            // 左柱:左缘 31px(顶部标志 + 导航图标 + 底部头像)
             .child(
                 div()
                     .absolute()
@@ -143,12 +143,12 @@ impl AsterApp {
                     .top_0()
                     .bottom_0()
                     .w(px(BAR_SIZE))
-                    .child(sidebar_rail(&self.router, cx)),
+                    .child(sidebar_rail(&self.router, window, cx)),
             )
     }
 
     /// 图层2:左缘垫片推开一整张上下顶满窗口的中间纸;
-    /// 中间纸上方是融为一体的顶带(标志 + 拖拽区 + 窗控),下方并排会话面板与主内容白纸。
+    /// 中间纸上方是融为一体的顶带(菜单 + 面板开关 + 拖拽区 + 窗控),下方并排会话面板与主内容白纸。
     fn paper_layer(
         &self,
         page: Page,
@@ -261,7 +261,7 @@ impl Render for AsterApp {
             .relative()
             .bg(rgb(colors.app_bg))
             .child(self.edge_mouse_events(cx))
-            .child(self.chrome_layer(cx))
+            .child(self.chrome_layer(window, cx))
             .child(self.paper_layer(page, colors, window, cx))
             .children(splash);
         // 面板卸载后仍保留本轮拖拽:监听挂在窗口根表面上,接线与载荷类型归

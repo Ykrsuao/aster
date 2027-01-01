@@ -55,7 +55,8 @@ macro_rules! catalog {
             // 左栏三点保留导航盒的中轴,点距取整;目录行的 17px 版本独立对齐像素边缘。
             ELLIPSIS_RAIL = "ellipsis-rail" => CenteredDots;
 
-            // ── 中间纸顶带(title_bar.rs);面板开关图标随开合翻转 ──
+            // ── 中间纸顶带(title_bar.rs);菜单入口与随开合翻转的面板开关 ──
+            MENU = "menu";
             PANEL_LEFT = "panel-left";
             PANEL_LEFT_FILLED = "panel-left-filled";
 
@@ -66,10 +67,9 @@ macro_rules! catalog {
             SEARCH_LENS = "search-lens" @ 13., 0.9 => SearchLens;
 
             // ── 聊天项目页(chat_projects.rs)与通用弹窗 ──
-            // 斜线/曲线为主的图标保留 Lucide 原版几何；含轴向直边的文件夹与排序走像素吸附。
+            // 斜线/曲线为主的图标保留 Lucide 原版几何；含轴向直边的文件夹走像素吸附。
             X_PROJECT = "x-project" @ 16. => PreserveGeometry;
             FOLDER_PROJECT = "folder-project" @ 20.;
-            ARROW_DOWN_UP = "arrow-down-up";
             CHEVRON_RIGHT = "chevron-right" @ 16. => PreserveGeometry;
             INFO = "info" @ 16. => PreserveGeometry;
             BRAIN = "brain" @ 16. => PreserveGeometry;

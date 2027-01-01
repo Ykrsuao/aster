@@ -185,7 +185,7 @@ impl IconEmphasis {
 pub enum IconSurface {
     /// 图层1 左柱的中性背景。
     Bar,
-    /// 图层2 中间纸顶带的交互控件（面板开关）。
+    /// 图层2 中间纸顶带的交互控件（菜单与面板开关）。
     MiddlePaper,
     /// 顶带与设置标题栏窗控钮,非关闭按钮悬停加强前景对比度。
     WindowControl,
@@ -449,6 +449,23 @@ pub fn attachment_icon(colors: &'static theme::Palette) -> impl IntoElement {
     .rounded_full()
 }
 
+/// 中间纸顶带的静态可悬停图标入口（与 [`chrome_toggle`] 共用命中尺寸、底框、强调前景色与提示方向）。
+pub fn header_icon(
+    id: &'static str,
+    path: &'static str,
+    tooltip: &'static str,
+    colors: &'static theme::Palette,
+) -> impl IntoElement {
+    header_cell(
+        id,
+        path,
+        tooltip,
+        Placement::Bottom,
+        IconEmphasis::Active,
+        colors,
+    )
+}
+
 /// 可切换的 chrome 图标:比 [`chrome_icon`] 多一个 active 常亮态与一个点击回调。
 ///
 /// **`id` 与 `path` 分开传。** 开关图标的渲染路径随状态翻转
@@ -473,6 +490,18 @@ pub fn chrome_toggle(
     } else {
         IconEmphasis::Idle
     };
+    header_cell(id, path, tooltip, placement, emphasis, colors)
+        .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+fn header_cell(
+    id: &'static str,
+    path: &'static str,
+    tooltip: &'static str,
+    placement: Placement,
+    emphasis: IconEmphasis,
+    colors: &'static theme::Palette,
+) -> Stateful<Div> {
     icon_shell(
         id,
         path,
@@ -488,7 +517,6 @@ pub fn chrome_toggle(
     .items_center()
     .justify_center()
     .rounded(px(5.))
-    .on_click(move |_, window, cx| on_click(window, cx))
 }
 
 /// 图标入口共用的骨架。只在模块内部开放点击接线与命中尺寸调整,

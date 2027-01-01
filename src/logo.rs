@@ -1,4 +1,4 @@
-//! 主窗口顶带单色标志的图像入口。
+//! 左栏顶部单色标志的图像入口。
 
 use gpui::*;
 use gpui_component::Theme;

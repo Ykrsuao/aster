@@ -3,19 +3,18 @@ use gpui_component::{h_flex, Icon, Placement};
 
 use crate::assets::icons;
 use crate::chrome::{
-    chrome_toggle, IconSurface, BAR_SIZE, ICON_SIZE, NAV_ITEM_INSET, PANEL_GUTTER,
+    chrome_toggle, header_icon, IconSurface, BAR_SIZE, NAV_ITEM_INSET, PANEL_GUTTER,
     WINDOW_CONTROL_WIDTH, WINDOW_HEADER_H,
 };
 // `as _`:只为把 `RevealHost` 的默认方法(目标态读口)带进作用域。
 use crate::reveal::RevealHost as _;
 use crate::sidebar_panel::{SidebarPanel, PANEL_CONTENT_INSET};
-use crate::{logo, theme};
+use crate::theme;
 
-const LOGO_SIZE: f32 = 21.;
-/// 顶带标志左缘：使 21px 标志的水平中轴与下方入口行的 13px 图标列（+ 与项目）对齐。
-const LOGO_LEFT: f32 = PANEL_CONTENT_INSET + (ICON_SIZE - LOGO_SIZE) / 2.;
-/// 标志右缘到面板开关外框的间距:扣掉开关内衬后,标志到图标的目视间距与 `PANEL_GUTTER` 一致。
-const LOGO_TOGGLE_GAP: f32 = PANEL_GUTTER - NAV_ITEM_INSET;
+/// 顶带左侧菜单按钮外框左缘：使 21px 命中盒内居中的 13px 图标与下方入口行图标列（+ 与项目）对齐。
+const HEADER_LEFT_INSET: f32 = PANEL_CONTENT_INSET - NAV_ITEM_INSET;
+/// 顶带左侧相邻按钮外框间距：扣掉两侧内衬后，两枚 13px 图标的目视间距与 `PANEL_GUTTER` 一致。
+const HEADER_CONTROL_GAP: f32 = PANEL_GUTTER - NAV_ITEM_INSET * 2.;
 
 /// 窗口控制按钮(— □ ×):自绘以统一尺寸、清晰度和独立的实墨色。
 /// 图标自绘在 Lucide 的 24 网格上
@@ -67,7 +66,7 @@ fn control_button(
         )
 }
 
-/// 面板开关:放在标志右侧、顶带内垂直居中;图标、提示与 active 基色同源于目标态 `open`。
+/// 面板开关:放在菜单图标右侧、顶带内垂直居中;图标、提示与 active 基色同源于目标态 `open`。
 ///
 /// - 元素 `id` 取稳定串,避免图标路径随状态翻转时重置悬停态与托管 tooltip;
 /// - 提示向下弹出,避免顶缘截断。
@@ -94,15 +93,11 @@ fn panel_switch(
 }
 
 /// 主窗口顶带:融在图层 2 中间纸最上方,共用中间纸底色,随中间纸一起受左垫片推移。
-/// 左侧标志水平中轴与下方会话面板入口图标列（+ / 项目）对齐,紧邻其右侧放置会话面板开关;
-/// 开关区域不设系统拖拽区(避免 Windows `HTCAPTION` 吃掉点击),其余空白段为系统拖拽区,
+/// 左侧菜单图标水平中轴与下方会话面板入口图标列（+ / 项目）对齐,紧邻其右侧放置会话面板开关;
+/// 按钮区域不设系统拖拽区(避免 Windows `HTCAPTION` 吃掉交互),其余空白段为系统拖拽区,
 /// 右侧为自绘窗控,全部在顶带内垂直居中。
 pub fn title_bar(panel: &Entity<SidebarPanel>, window: &Window, cx: &App) -> impl IntoElement {
     let colors = theme::colors(cx);
-    let vertical_inset = (WINDOW_HEADER_H - LOGO_SIZE) / 2.;
-    // 分别吸附两条边，保证绘制盒和 ICO 帧使用相同的物理边长。
-    let logo_size =
-        window.pixel_snap(px(vertical_inset + LOGO_SIZE)) - window.pixel_snap(px(vertical_inset));
     h_flex()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -111,22 +106,23 @@ pub fn title_bar(panel: &Entity<SidebarPanel>, window: &Window, cx: &App) -> imp
         .flex_none()
         .items_center()
         .child(
+            div()
+                .h_full()
+                .w(px(HEADER_LEFT_INSET))
+                .flex_none()
+                .window_control_area(WindowControlArea::Drag),
+        )
+        .child(
             h_flex()
                 .h_full()
                 .flex_none()
-                .items_start()
-                .pl(px(LOGO_LEFT))
-                .pt(px(vertical_inset))
-                .window_control_area(WindowControlArea::Drag)
-                .child(
-                    logo::header_image(logo_size, window, cx)
-                        .debug_selector(|| "title-bar-logo".into()),
-                ),
+                .items_center()
+                .child(header_icon("header-menu", icons::MENU, "菜单", colors)),
         )
         .child(
             div()
                 .h_full()
-                .w(px(LOGO_TOGGLE_GAP))
+                .w(px(HEADER_CONTROL_GAP))
                 .flex_none()
                 .window_control_area(WindowControlArea::Drag),
         )

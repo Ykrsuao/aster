@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::chrome::{
-    ICON_SIZE, NAV_ITEM_INSET, NAV_ITEM_SIZE, PANEL_GUTTER, WINDOW_CONTROL_WIDTH, WINDOW_HEADER_H,
+    NAV_ITEM_INSET, NAV_ITEM_SIZE, PANEL_GUTTER, WINDOW_CONTROL_WIDTH, WINDOW_HEADER_H,
 };
 use crate::sidebar_panel::PANEL_CONTENT_INSET;
 use gpui_component::GlobalState;
@@ -16,39 +16,39 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
-fn the_middle_paper_header_centers_the_logo_and_window_controls(cx: &mut TestAppContext) {
+fn the_middle_paper_header_centers_the_menu_toggle_and_window_controls(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
     let header = bounds(&mut cx, "title-bar");
     let middle = bounds(&mut cx, "middle-paper");
-    let logo = bounds(&mut cx, "title-bar-logo");
+    let menu = bounds(&mut cx, "header-menu");
     let toggle = bounds(&mut cx, "header-panel-toggle");
-    let logo_left = PANEL_CONTENT_INSET + (ICON_SIZE - 21.) / 2.;
+    let menu_left = PANEL_CONTENT_INSET - NAV_ITEM_INSET;
     assert_eq!(header.origin, middle.origin);
     assert_eq!(header.size.height, px(WINDOW_HEADER_H));
-    assert_eq!(logo.origin, point(px(logo_left), px(9.)));
+    assert_eq!(menu.origin, point(px(menu_left), px(9.)));
     assert_eq!(
-        logo.center().x,
+        menu.center().x,
         bounds(&mut cx, "panel-entry-new-chat-icon").center().x,
-        "顶带标志水平中轴应与下方新建对话的加号图标对齐"
+        "顶带菜单图标水平中轴应与下方新建对话的加号图标对齐"
     );
-    assert_eq!(logo.size, size(px(21.), px(21.)));
-    assert_eq!(logo.center().y, header.center().y);
+    assert_eq!(menu.size, size(px(NAV_ITEM_SIZE), px(NAV_ITEM_SIZE)));
+    assert_eq!(menu.center().y, header.center().y);
     assert_eq!(
         toggle.size,
         size(px(NAV_ITEM_SIZE), px(NAV_ITEM_SIZE)),
         "面板开关保持 21×21 命中区"
     );
     assert_eq!(
-        toggle.left() - logo.right(),
-        px(PANEL_GUTTER - NAV_ITEM_INSET),
-        "面板开关应紧邻标志右侧并保持对称目视间距"
+        toggle.left() - menu.right(),
+        px(PANEL_GUTTER - NAV_ITEM_INSET * 2.),
+        "面板开关应紧邻菜单右侧并保持对称目视间距"
     );
     assert_eq!(
         toggle.center().y,
-        logo.center().y,
-        "面板开关应与标志垂直居中同线"
+        menu.center().y,
+        "面板开关应与菜单图标垂直居中同线"
     );
-    for selector in ["sign-in", "sign-in-label", "sign-in-menu"] {
+    for selector in ["title-bar-logo", "sign-in", "sign-in-label", "sign-in-menu"] {
         assert!(
             cx.debug_bounds(selector).is_none(),
             "顶带不应再绘制 {selector}"
@@ -84,15 +84,15 @@ fn the_middle_paper_header_centers_the_logo_and_window_controls(cx: &mut TestApp
         );
     });
 
-    // 唤出左栏时，标志与面板开关随中间纸整体右移，并与左栏顶部首枚导航共用水平中线。
+    // 唤出左栏时，菜单与面板开关随中间纸整体右移，并与左栏顶部标志共用水平中线。
     push_left(&mut cx);
-    let shifted_logo = bounds(&mut cx, "title-bar-logo");
+    let shifted_menu = bounds(&mut cx, "header-menu");
     let shifted_toggle = bounds(&mut cx, "header-panel-toggle");
-    let first_nav = bounds(&mut cx, Page::Agent.icon());
-    assert_eq!(shifted_logo.origin, point(px(BAR_SIZE + logo_left), px(9.)));
+    let rail_logo = bounds(&mut cx, "rail-logo");
+    assert_eq!(shifted_menu.origin, point(px(BAR_SIZE + menu_left), px(9.)));
     assert_eq!(shifted_toggle.left(), toggle.left() + px(BAR_SIZE));
-    assert_eq!(shifted_logo.center().y, first_nav.center().y);
-    assert_eq!(shifted_toggle.center().y, shifted_logo.center().y);
+    assert_eq!(shifted_menu.center().y, rail_logo.center().y);
+    assert_eq!(shifted_toggle.center().y, shifted_menu.center().y);
     assert_eq!(bounds(&mut cx, "win-close").right(), viewport_width);
 }
 

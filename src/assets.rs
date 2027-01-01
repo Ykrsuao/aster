@@ -55,7 +55,7 @@ impl AssetSource for Assets {
 #[path = "../examples/svgsim/input.rs"]
 mod svgsim_input;
 
-/// 主窗口顶带左上角的单色透明标志，浅色取墨黑、深色取浅墨，按物理像素边长选取 ICO 中的 PNG 帧。
+/// 左栏顶部的单色透明标志，浅色取墨黑、深色取浅墨，按物理像素边长选取 ICO 中的 PNG 帧。
 pub const HEADER_LOGO: &str = "logo-mono.ico";
 pub const HEADER_LOGO_DARK: &str = "logo-mono-dark.ico";
 
@@ -398,8 +398,9 @@ mod tests {
         "icons/square-pen-nib.svg",
         // 托盘不显示右侧信息图标，原图留作备用。
         "icons/info-tray.svg",
-        // 三横线排序图标保留备查。
+        // 三横线与上下箭头排序图标保留备查。
         "icons/list-sort-descending.svg",
+        "icons/arrow-down-up.svg",
         "icons/file-diff.svg",
         "icons/folders.svg",
         "icons/square-browser.svg",

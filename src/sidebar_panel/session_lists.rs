@@ -296,7 +296,7 @@ fn workspace_header(
                 ))
                 .child(header_action(
                     "workspace-section-sort",
-                    panel_label_icon(icons::ARROW_DOWN_UP, "排序", Placement::Top),
+                    panel_label_icon(icons::SLIDERS_HORIZONTAL, "排序", Placement::Top),
                     colors,
                 )),
         )

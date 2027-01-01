@@ -43,22 +43,31 @@ fn selected_cells(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
 }
 
 #[gpui::test]
-fn the_rail_places_nav_at_top_and_avatar_at_bottom(cx: &mut TestAppContext) {
+fn the_rail_places_logo_and_nav_at_top_and_avatar_at_bottom(cx: &mut TestAppContext) {
     let (_, mut cx) = open_app(cx);
     reveal_rail(&mut cx);
     let viewport_h = cx.update(|window, _| window.viewport_size().height);
+    let logo = bounds(&mut cx, "rail-logo");
     let first_nav = bounds(&mut cx, Page::Agent.icon());
-    let logo = bounds(&mut cx, "title-bar-logo");
+    let menu = bounds(&mut cx, "header-menu");
+    let new_chat_icon = bounds(&mut cx, "panel-entry-new-chat-icon");
     let avatar = bounds(&mut cx, "rail-avatar");
+    assert_eq!(logo.size, size(px(21.), px(21.)));
     assert_eq!(
-        first_nav.center(),
+        logo.center(),
         point(px(BAR_SIZE / 2.), px(WINDOW_HEADER_H / 2.)),
-        "首枚导航应在左栏顶部 39px 高度内居中"
+        "标志应在左栏顶部 39px 高度内居中"
     );
     assert_eq!(
-        first_nav.center().y,
         logo.center().y,
-        "左栏首枚导航与中间纸标志应处于同一水平中线"
+        menu.center().y,
+        "左栏标志与中间纸顶带菜单图标应处于同一水平中线"
+    );
+    assert_eq!(first_nav.center().x, logo.center().x);
+    assert_eq!(
+        first_nav.center().y,
+        new_chat_icon.center().y,
+        "左栏首枚导航应与面板新建对话图标处于同一水平中线"
     );
     assert_eq!(
         avatar.size,

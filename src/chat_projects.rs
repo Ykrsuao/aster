@@ -341,7 +341,7 @@ impl ChatProjects {
                                 "chat-projects-sort",
                                 "排序",
                                 align_icon(panel_label_icon(
-                                    icons::ARROW_DOWN_UP,
+                                    icons::SLIDERS_HORIZONTAL,
                                     "排序",
                                     Placement::Top,
                                 )),
